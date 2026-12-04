@@ -21,6 +21,7 @@ export const EVENT_KINDS = [
   "line.tried",
   "item.sent",
   "item.answered",
+  "item.asked",
   "item.said",
   "item.cancelled",
   "item.outcome",

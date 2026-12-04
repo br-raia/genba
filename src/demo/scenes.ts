@@ -32,7 +32,7 @@ export interface SceneLine {
   /** For a line that needs a person: how long its first item has waited, in minutes, and its issue number. */
   waits?: { minutes: number; number?: number; title?: string };
   /** For a line that needs a person: one more item, where the first station asks before it acts. */
-  asks?: { minutes: number; number?: number; title: string; why: string };
+  asks?: { minutes: number; number?: number; title: string; why: string; handed?: SceneHanded };
   /** For a line that stopped: the reason its last three items failed with. */
   fails_with?: string;
   /** True: nobody said no on this line and none of its pull requests was closed, so Genba has an offer for it. */
@@ -40,6 +40,30 @@ export interface SceneLine {
   /** True: one of its pull requests was closed without merging, and one has failing checks. */
   fates?: boolean;
 }
+
+/** A question that was handed to someone else before the demo opens: to whom, how long ago, and the note that went with it. */
+export interface SceneHanded {
+  to: string;
+  minutes: number;
+  note?: string;
+}
+
+/** A made-up person of the demo's account, beside the one who made the key. */
+export interface ScenePerson {
+  /** Null: the person has no name on Sensei. */
+  name: string | null;
+  /** `developer` and `admin` can answer an item. Any other role cannot. */
+  role: string;
+}
+
+/** The demo's people. None of them is anyone. */
+export const DEMO_PEOPLE: readonly ScenePerson[] = [
+  { name: "Dara Okafor", role: "developer" },
+  { name: "Sam Reed", role: "admin" },
+  { name: "Noor Haddad", role: "developer" },
+  { name: "Kofi Mensah", role: "user" },
+  { name: null, role: "developer" },
+];
 
 /** An issue that is open when the demo starts, and that no line has worked on. */
 export interface SceneIssue {
@@ -62,6 +86,8 @@ export interface Scene {
   waiting?: SceneIssue[];
   /** True: the demo opens before the sign-in, as Genba does the first time. */
   signed_out?: boolean;
+  /** The account's people, beside the one who made the key. */
+  people?: readonly ScenePerson[];
 }
 
 // ---------------------------------------------------------------- the lines' files
@@ -192,12 +218,20 @@ function floorScene(): Scene {
   return {
     name: "floor",
     repos: ["acme/app"],
+    people: DEMO_PEOPLE,
     lines: [
       shaped("issues-to-prs", "fix-it", "Issues to pull requests", "acme/app", "genba", {
         mood: "needs_person",
         week: [2, 3, 3, 5, 4, 6, 7],
         waits: { minutes: 38, number: 482, title: "Discount rounds wrong" },
-        asks: { minutes: 6, number: 485, title: "Timezone on due dates", why: "The issue does not say which timezone the due dates are in. It wants to ask the author." },
+        asks: {
+          minutes: 6,
+          number: 485,
+          title: "Timezone on due dates",
+          why: "The issue does not say which timezone the due dates are in. It wants to ask the author.",
+          // Its question was handed on before the demo opens, so that state is there to see at once.
+          handed: { to: "Dara Okafor", minutes: 4, note: "You wrote the due dates. Should it ask the author, or do you know the answer?" },
+        },
         fates: true,
       }),
       shaped("bugs-reproduced-first", "reproduce-first", "Bugs, reproduced first", "acme/app", "bug", {
@@ -215,6 +249,7 @@ function manyScene(): Scene {
   return {
     name: "many",
     repos: ["acme/app", "acme/web", "acme/billing", "acme/docs"],
+    people: DEMO_PEOPLE,
     lines: [
       // Three need someone.
       shaped("app-issues-to-prs", "fix-it", "Issues to pull requests", "acme/app", "genba", {

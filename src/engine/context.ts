@@ -7,6 +7,7 @@ import type { Schedule } from "@senselab-ai/sensei";
 import type { SignIn } from "../shared/api.js";
 import type { Line, Problem } from "../shared/lines.js";
 import { DataFolder, type LineRecord } from "../data/state.js";
+import type { KeptPeople } from "../floor/people.js";
 import { FloorStore } from "../floor/store.js";
 import { compile, type Compiled, type StationRef } from "../lines/compile.js";
 import { LinesFolder } from "../lines/folder.js";
@@ -73,6 +74,10 @@ export class Context {
     schedules: null,
     sources: null,
   };
+  /** The account's people, as last read. Null: not read, or Sensei has no such list. */
+  people: KeptPeople | null = null;
+  /** Names Sensei gave for people its list does not hold: the few asked from here beyond the 200 listed. Bounded. */
+  named = new Map<string, string | null>();
   /** When Genba last heard from Sensei. */
   read_at: string | null = null;
   /** Set while Sensei cannot be reached: what is shown may be old. */

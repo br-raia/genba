@@ -85,7 +85,7 @@ export interface SignedIn extends Done {
 
 // ---------------------------------------------------------------- abilities
 
-export type AbilityId = "step_policy" | "sources" | "rules" | "whoami" | "pull_request_fate" | "usage_events";
+export type AbilityId = "step_policy" | "sources" | "rules" | "whoami" | "pull_request_fate" | "usage_events" | "ask_someone";
 
 export interface Ability {
   id: AbilityId;
@@ -145,6 +145,21 @@ export interface Question {
   station: string | null;
   since: string | null;
   choices: Choice[];
+}
+
+/**
+ * Who a waiting item waits for. Sensei says it: the person its question
+ * was last handed to, else the person who started it.
+ */
+export interface WaitsFor {
+  /** True when it waits for you. Also true when Sensei does not say who you are, or names nobody. */
+  you: boolean;
+  /** The word to show when it is not you: a name, "a person with no name", or "someone else". Other people's text. */
+  name: string | null;
+  /** When the question was handed on. Null: nobody handed it on. */
+  asked_at: string | null;
+  /** `Dara Okafor was asked`, with no full stop: the page puts the time after it. Null: nobody handed it on. */
+  sentence: string | null;
 }
 
 export type StationRunState =
@@ -240,7 +255,67 @@ export interface ItemDetail extends ItemBrief {
   waited_s: number | null;
   /** When Genba last read the stations from Sensei. Null: only the outline is known. */
   read_at: string | null;
-  can: { answer: boolean; say: boolean; cancel: boolean; say_outcome: boolean };
+  /** Who it waits for. Null when it does not wait. */
+  waits_for: WaitsFor | null;
+  /** `ask`: its question can be handed to someone else. False on a Sensei without that. */
+  can: { answer: boolean; ask: boolean; say: boolean; cancel: boolean; say_outcome: boolean };
+}
+
+/** One person who can be asked. There is never an address in it. */
+export interface AskPerson {
+  id: string;
+  /** Other people's text. Null: the person has no name on Sensei. */
+  name: string | null;
+  /** What to show: the name, or `A person with no name`. */
+  label: string;
+  /** A short piece of the id, shown only where two people would otherwise read the same. */
+  mark: string | null;
+  you: boolean;
+  /** True for the person the item waits for now. */
+  asked_now: boolean;
+}
+
+/** `GET /api/items/:id/ask` */
+export interface AskOptions {
+  item: ItemBrief;
+  /** The people who can answer, by name. People who cannot answer are not listed. */
+  people: AskPerson[];
+  /** True when the account has more people than Sensei lists: the list is not whole. */
+  truncated: boolean;
+  /** How many listed people cannot answer, so were left out. */
+  cannot_answer: number;
+  waits_for: WaitsFor;
+  /** How often this wait was handed on, and how often it still can be. */
+  handed: number;
+  left: number;
+  /** One sentence about where the question is now. */
+  sentence: string;
+}
+
+/** `POST /api/items/:id/ask` */
+export interface AskRequest {
+  /** The person's id, from `GET /api/items/:id/ask`. */
+  person: string;
+  /** At most 500 characters. It goes to Sensei and is kept nowhere here. */
+  note?: string;
+}
+
+export interface AskDone extends ItemDone {
+  waits_for: WaitsFor;
+}
+
+/** One line of `genba people`. */
+export interface PersonRow {
+  id: string;
+  label: string;
+  can_answer: boolean;
+  you: boolean;
+}
+
+export interface PeopleList {
+  people: PersonRow[];
+  truncated: boolean;
+  sentence: string;
 }
 
 /** `GET /api/items/:id/change` */
@@ -303,6 +378,8 @@ export interface FloorStation {
   on: number;
   /** The first few of them, to draw as boxes. */
   items: ItemBrief[];
+  /** For a station that asks, when nothing on it waits for you: who it waits for, as `Dara Okafor`. Null otherwise. */
+  waits_for: string | null;
 }
 
 export type SyncStateName =
@@ -464,8 +541,8 @@ export interface FloorLine {
   stopping: boolean;
   /** The open offer to let the line do more. */
   offer: OfferView | null;
-  /** The first thing on this line that waits for someone. */
-  needs: { item: ItemBrief | null; station: string | null; since: string | null; sentence: string } | null;
+  /** The first thing on this line that waits for someone. `for_you` is false when it is an item that waits for someone else. */
+  needs: { item: ItemBrief | null; station: string | null; since: string | null; sentence: string; for_you: boolean } | null;
   /** What is wrong in the line's file. A line with problems cannot be turned on. */
   problems: Problem[];
 }
@@ -502,7 +579,8 @@ export interface StationDetail {
     does: string | null;
     passes_when: string | null;
   };
-  waiting: ItemBrief[];
+  /** What waits here. For an item that waits for a person, `waits_for` says who. */
+  waiting: (ItemBrief & { waits_for: WaitsFor | null })[];
   on_the_bench: (ItemBrief & { doing: string | null; progress: number | null; tries: number; minutes: number })[];
   passed: { today: number; recent: ItemBrief[] };
   sent_back: { today: number; recent: ItemBrief[] };
@@ -692,6 +770,9 @@ export type Need =
       dots: Dot[];
       item: ItemBrief;
       question: Question;
+      waits_for: WaitsFor;
+      /** True when its question can be handed to someone else. */
+      can_ask: boolean;
     }
   | {
       kind: "line";
@@ -719,6 +800,9 @@ export type Need =
 /** `GET /api/needs-you` */
 export interface NeedsYouResponse extends Page<Need> {
   demo: boolean;
+  /** Of `total`: how many wait for you, and how many wait for someone else. The second come last in the list. */
+  for_you: number;
+  for_others: number;
 }
 
 // ---------------------------------------------------------------- numbers

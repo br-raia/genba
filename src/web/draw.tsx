@@ -188,10 +188,14 @@ export interface StationBoxProps {
   compact?: boolean;
   /** Show it as done with its part, as a try does. */
   done?: boolean;
+  /** Who it waits for, when it asks and that is not you. Said in words beside the lamp. */
+  who?: string | null;
+  /** How wide the words beside the lamp may be. */
+  whoRoom?: number;
 }
 
 /** A station: a machine the belt runs through, with its lamp above. */
-export function StationBox({ cx, top, w, name, kind, lamp, on, of, focus = false, compact = false, done = false }: StationBoxProps) {
+export function StationBox({ cx, top, w, name, kind, lamp, on, of, focus = false, compact = false, done = false, who = null, whoRoom = 0 }: StationBoxProps) {
   const tone: Tone = done ? "done" : LAMP_TONE[lamp];
   const c = C[tone];
   const x = cx - w / 2;
@@ -206,9 +210,15 @@ export function StationBox({ cx, top, w, name, kind, lamp, on, of, focus = false
   const border = tone === "bad" ? "#f1b5b7" : tone === "ask" ? "#f3d59a" : "#d9d9e4";
   return (
     <g className="st">
-      <title>{`${name}: ${done ? "done" : LAMP_WORD[lamp]}, ${on} on it`}</title>
+      <title>{`${name}: ${done ? "done" : lamp === "asks" && who ? `asks ${who}` : LAMP_WORD[lamp]}, ${on} on it`}</title>
       {focus && <rect x={x - 7} y={top - 7} width={w + 14} height={h + 14} rx="20" fill="none" stroke={C.work} strokeWidth="2" strokeDasharray="5 5" />}
-      <Lamp x={cx} y={top - 16} c={c} pulse={tone === "ask" || tone === "bad"} />
+      {/* A lamp that asks someone else is lit and still: it is not yours to do. */}
+      <Lamp x={cx} y={top - 16} c={c} pulse={(tone === "ask" && !who) || tone === "bad"} />
+      {lamp === "asks" && who && !done && (
+        <text x={cx + 13} y={top - 12} className="t11a" data-waits-for={who}>
+          {cut(`asks ${who}`, lettersIn(Math.max(60, whoRoom || w / 2 + 40), 6.2))}
+        </text>
+      )}
       <rect x={x} y={top} width={w} height={h} rx="14" fill="#fff" stroke={border} strokeWidth="1.5" />
       {!compact && <rect x={x + 10} y={top + 17} width="42" height="42" rx="11" fill={c} fillOpacity=".1" />}
       {!compact &&
@@ -420,6 +430,8 @@ export function LinePicture({ layout, source, stations, atOnce, out, outWord, of
             focus={focus === station.id}
             compact={layout.compact}
             done={doneWhenEmpty && station.on === 0 && station.lamp === "idle"}
+            who={station.waits_for}
+            whoRoom={(layout.stations[at + 1]?.cx ?? layout.dockOut.cx) - place.cx - 30}
           />
         );
         return <g key={station.id}>{link ? link(station, drawn) : drawn}</g>;

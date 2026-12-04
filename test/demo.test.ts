@@ -56,6 +56,37 @@ describe("the demo", () => {
     expect(checks.stations.map((station) => station.name)).toEqual(["Read it", "Fix", "Review"]);
   });
 
+  it("has a few made-up people and one question already handed to one of them, at any hour", async () => {
+    for (const hour of [15, 0, 23]) {
+      vi.setSystemTime(new Date(2026, 11, 4, hour, hour === 0 ? 5 : 0, 0));
+      const { engine, fake } = await demo("floor");
+      // Who the made-up Sensei says there is: one cannot answer, one has no name.
+      const people = fake.world.people.filter((person) => !person.removed);
+      expect(people.map((person) => [person.name, person.role])).toEqual([
+        ["Ana Lima", "admin"],
+        ["Dara Okafor", "developer"],
+        ["Sam Reed", "admin"],
+        ["Noor Haddad", "developer"],
+        ["Kofi Mensah", "user"],
+        [null, "developer"],
+      ]);
+      const needs = needsYou(engine.ctx, 50, 0);
+      // The handed-on item is the last, and is not counted as yours.
+      const last = needs.items.at(-1)!;
+      expect(last).toMatchObject({ kind: "item", sentence: "#485 waits for Dara Okafor at Triage.", waits_for: { you: false, name: "Dara Okafor", sentence: "Dara Okafor was asked" } });
+      expect(needs.for_others).toBe(1);
+      expect(session(engine.ctx, "http://127.0.0.1:4800", "t").needs_you).toBe(needs.total - 1);
+      // Asked four minutes before the demo opened, after the item began to wait.
+      const asked = Date.parse(last.kind === "item" ? (last.waits_for.asked_at ?? "") : "");
+      expect(Math.round((Date.now() - asked) / 60_000)).toBe(4);
+      const [issues] = floor(engine.ctx, { limit: 50, cursor: 0 }).items;
+      expect(issues.stations.map((station) => station.waits_for)).toEqual(["Dara Okafor", null, null]);
+      // What waits for you is named first, as before.
+      expect(issues.sentence).toBe("#482 waits for you at Review, and 1 more waits.");
+      demos.pop()!.stop();
+    }
+  });
+
   it("shows a floor where things came out today when it is opened soon after midnight", async () => {
     vi.setSystemTime(new Date(2026, 11, 5, 0, 40, 0));
     const { engine } = await demo("floor");

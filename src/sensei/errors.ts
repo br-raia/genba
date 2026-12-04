@@ -40,6 +40,13 @@ const BY_CODE: Record<string, string> = {
   too_many_rules: "The project has as many rules as Sensei allows, which is 20. Turn a line off first.",
   invalid_items: "Give 1 to 5 different issue numbers.",
   item_refused: "Sensei will not work on an issue written by someone who cannot push to the repository.",
+  missing_person: "Pick who to ask.",
+  invalid_note: "The note is too long. Keep it to 500 characters.",
+  person_not_found: "Sensei does not have this person any more. Pick someone else.",
+  person_cannot_answer: "This person cannot answer items on Sensei. Pick someone who can.",
+  asked_too_often: "This question was handed on five times. It must be answered now.",
+  body_too_large: "That is too much for Sensei to take at once. Make it shorter.",
+  invalid_json: "Sensei could not read what Genba sent. Try again.",
   rule_cannot_start: "Sensei no longer has what this line's rule starts. Turn the line on again.",
 };
 

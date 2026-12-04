@@ -208,3 +208,32 @@ export const FINISHED: readonly string[] = ["verified", "done", "unverified", "f
 export function isFinished(run: Pick<Run, "status">): boolean {
   return FINISHED.includes(run.status);
 }
+
+/**
+ * One person of the account, from `GET /v1/people`. There is never an
+ * email address in it: `name` is null when the person has no name, or when
+ * the name is an address.
+ */
+export interface Person {
+  id: string;
+  name: string | null;
+  /** A raw word: `admin`, `developer`, `user`, `ops`, `security`, or one Genba has not heard of. */
+  role: string;
+  /** Only a person with `change` can answer a run, so only they can be asked. */
+  can: { change: boolean; admin: boolean };
+  /** True for the person who made the key. False for all when nobody made it. */
+  you: boolean;
+}
+
+/** `GET /v1/people`: 200 people at most, and `truncated` when the account has more. */
+export interface People {
+  object: "list";
+  data: Person[];
+  truncated: boolean;
+}
+
+/** What `POST /v1/runs/{id}/ask` answers: who was asked, and the run that waits (a step of the item). */
+export interface Asked {
+  asked: { id: string; name: string | null };
+  run_id: string;
+}

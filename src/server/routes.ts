@@ -3,6 +3,7 @@
  * example of each answer: keep the two together.
  */
 import type { Engine } from "../engine/engine.js";
+import { askOptions, askSomeone } from "../actions/ask.js";
 import { answerItem, cancelItem, mustItem, sayOutcome, sayToItem, sendItem } from "../actions/items.js";
 import {
   changeLimits,
@@ -190,6 +191,8 @@ export const ROUTES: Route[] = [
   }),
   route("GET", "/api/items/:id/change", ({ engine, params }) => changeOf(engine, params[0])),
   route("POST", "/api/items/:id/answer", ({ engine, params, body }) => answerItem(engine, params[0], body as never)),
+  route("GET", "/api/items/:id/ask", ({ engine, params }) => askOptions(engine, params[0])),
+  route("POST", "/api/items/:id/ask", ({ engine, params, body }) => askSomeone(engine, params[0], body as never)),
   route("POST", "/api/items/:id/say", ({ engine, params, body }) => sayToItem(engine, params[0], body.text)),
   route("POST", "/api/items/:id/cancel", ({ engine, params }) => cancelItem(engine, params[0])),
   route("POST", "/api/items/:id/outcome", ({ engine, params, body }) => sayOutcome(engine, params[0], body as never)),

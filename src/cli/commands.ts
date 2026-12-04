@@ -5,6 +5,7 @@
  *
  * Nothing here reads or prints the Sensei key.
  */
+import { askSomeone, mustHaveAsk, peopleList, personNamed } from "../actions/ask.js";
 import { answerItem } from "../actions/items.js";
 import { changeLevel, considerOffer, declineOffer, planLevel } from "../actions/levels.js";
 import { planLine, turnOn } from "../actions/lines.js";
@@ -27,7 +28,7 @@ export interface Io {
   wait(ms: number): Promise<void>;
 }
 
-export type LineCommand = Extract<Command, { name: "needs" | "answer" | "plan" | "push" | "try" | "numbers" | "may" }>;
+export type LineCommand = Extract<Command, { name: "needs" | "answer" | "people" | "ask" | "plan" | "push" | "try" | "numbers" | "may" }>;
 
 /** The name a usage event gives a command: `may.accept`, `push`. Never what was typed after it. */
 export function commandCode(command: Exclude<Command, { name: "serve" | "help" | "version" }>): string {
@@ -94,6 +95,16 @@ async function needs(engine: Engine, io: Io): Promise<void> {
   if (kinds.has("item")) io.say("Answer an item with: genba answer <item> approve|correct|reject [words]");
   if (kinds.has("line")) io.say("Start a line again with: genba resume <line>");
   if (kinds.has("offer")) io.say("Answer an offer with: genba may <line> accept, or genba may <line> decline");
+}
+
+/** Who can be asked, and who cannot. An id is printed so that one of two people with the same name can be named. */
+async function people(engine: Engine, io: Io): Promise<void> {
+  const found = await peopleList(engine);
+  const wide = Math.max(0, ...found.people.map((person) => person.label.length));
+  for (const person of found.people) {
+    io.say(`${person.label.padEnd(wide)}  ${(person.can_answer ? "can be asked" : "cannot answer").padEnd(13)}  ${(person.you ? "you" : "").padEnd(3)}  ${person.id}`);
+  }
+  io.say(found.sentence);
 }
 
 async function plan(engine: Engine, io: Io, id: string): Promise<Plan> {
@@ -221,6 +232,14 @@ export async function runCommand(engine: Engine, command: LineCommand, io: Io): 
       return needs(engine, io);
     case "answer": {
       const done = await answerItem(engine, itemNamed(engine, command.item), { decision: command.decision, text: command.text || undefined });
+      return io.say(done.sentence);
+    }
+    case "people":
+      return people(engine, io);
+    case "ask": {
+      mustHaveAsk(engine);
+      const person = await personNamed(engine, command.person);
+      const done = await askSomeone(engine, itemNamed(engine, command.item), { person, note: command.note || undefined });
       return io.say(done.sentence);
     }
     case "plan":
