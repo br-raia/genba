@@ -588,6 +588,49 @@ describe("The clock moved", () => {
     await comeOut(stage, 10);
     expect(level(stage.engine).offer).toMatchObject({ id: `${LINE}-o2` });
   });
+
+  it.each([
+    ["put back an hour", -3600_000],
+    ["put ahead an hour", 3600_000],
+  ])("The clock moved (%s) after a pause: a resume made on Sensei is seen at the next reading of the rules, with no wait", async (_what, off) => {
+    const ms = { value: 0 };
+    const stage = await offBy(ms);
+    await pauseLine(stage.engine, LINE);
+    expect(record(stage.engine).paused).toMatchObject({ by: "person" });
+    ms.value = off;
+    stage.fake.rules.resume(stage.fake.rules.list()[0].id);
+    // No time passes on Sensei, and this machine's clock is wrong: only the order of what was read counts.
+    await rounds(stage.engine, 2);
+    expect(record(stage.engine).paused).toBeNull();
+    expect(shown(stage.engine).state).not.toBe("stopped");
+  });
+
+  it("The clock moved: a list of rules that was on its way when the line was paused is older than the pause, so it does not undo it", async () => {
+    const fake = fakeWith({}, 40);
+    const held: { engine?: Engine } = {};
+    let slow = false;
+    // The answer to one reading of the rules is held back, and the line is paused before it arrives.
+    const fetch: typeof fake.fetch = async (url, init) => {
+      const answer = await fake.fetch(url, init);
+      if (slow && new URL(url).pathname === "/v1/rules" && (init?.method ?? "GET") === "GET") {
+        slow = false;
+        await pauseLine(held.engine!, LINE);
+      }
+      return answer;
+    };
+    const stage = await ready({ use: fake, engine: { fetch, now: () => new Date(fake.world.clock.now + 24 * 3600_000) } });
+    const engine = (held.engine = stage.engine);
+    await rounds(engine, 2);
+    slow = true;
+    await rounds(engine, 2);
+    expect(slow).toBe(false);
+    expect(paused(fake)).toBe(true);
+    expect(record(engine).paused).toMatchObject({ by: "person" });
+    // The next list is newer than the pause, and agrees with it.
+    await rounds(engine, 4);
+    expect(record(engine).paused).toMatchObject({ by: "person" });
+    expect(shown(engine).state).toBe("stopped");
+  });
 });
 
 /** The data file as Stage 1 wrote it: no stops, no levels, no rules, and this machine's time as the note. */

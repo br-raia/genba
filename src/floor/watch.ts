@@ -52,9 +52,6 @@ const OLDER_FOR_MS = 7 * 24 * 3600 * 1000;
 /** Of a line's last finished items, how many of the newest are read this way. */
 const OLDER_OF_A_LINE = 30;
 
-/** How long a pause made here is trusted over a list read from Sensei. */
-const SETTLE_MS = 10_000;
-
 /** An open pull request the list no longer holds is read again every this many rounds, one at a time, for this long. */
 const FATE_EVERY = 10;
 const FATE_FOR_MS = 30 * 24 * 3600 * 1000;
@@ -85,6 +82,12 @@ export class Watcher {
   #topics = new Set<string>();
   /** Finished items asked for once to fill a station's numbers. Each is asked for once, whether or not it could be read. */
   #askedOnce = new Set<string>();
+  /**
+   * For each list in hand: the pause notes that were there before Genba
+   * began to read it. Such a list is newer than those pauses, so it is
+   * believed over them. The order is what counts: no clock is asked.
+   */
+  #before: { rules: Set<string>; schedules: Set<string> } = { rules: new Set(), schedules: new Set() };
 
   constructor(ctx: Context, options: WatchOptions = {}) {
     this.#ctx = ctx;
@@ -195,17 +198,28 @@ export class Watcher {
     return item;
   }
 
+  /** The pause notes Genba holds now, each named by its line and when it was made. */
+  #notes(): Set<string> {
+    const notes = new Set<string>();
+    for (const line of this.#ctx.lines()) {
+      if (line.record.paused) notes.add(`${line.id} ${line.record.paused.at}`);
+    }
+    return notes;
+  }
+
   /**
    * Genba's own note of a pause gives way to what Sensei says: a line that
    * someone resumed on Sensei is running, whatever was written down here.
+   * A list is believed only over a note that was there before the list was
+   * asked for: a pause made while the list was on its way is newer than it.
    */
   #reconcile(): void {
     const ctx = this.#ctx;
     for (const line of ctx.lines()) {
-      // A pause just made may be newer than the list that was read: give Sensei's list time to show it.
-      if (!line.record.paused || ctx.now().getTime() - Date.parse(line.record.paused.at) < SETTLE_MS) continue;
+      if (!line.record.paused) continue;
+      const note = `${line.id} ${line.record.paused.at}`;
       const { rule, schedule } = ctx.starts(line);
-      if ((rule && !rule.paused) || (schedule && schedule.enabled)) {
+      if ((rule && !rule.paused && this.#before.rules.has(note)) || (schedule && schedule.enabled && this.#before.schedules.has(note))) {
         // Someone resumed it on Sensei. Only items made after that count again, told by Sensei's clock.
         const newest = [rule?.updated_at ?? "", ctx.store.newest(line.id)].sort().at(-1) ?? "";
         ctx.data.setLine(line.id, { paused: null, failures_after: newest });
@@ -222,13 +236,13 @@ export class Watcher {
     const round = this.#round;
     if (ctx.have.rules === true && (round % 2 === 1 || !ctx.lists.rules)) {
       const before = JSON.stringify(ctx.lists.rules);
-      ctx.lists.rules = await client.rules();
+      await this.#readRules();
       if (JSON.stringify(ctx.lists.rules) !== before) this.#topics.add("floor").add("settings");
       this.#reconcile();
     }
     if (round % 10 !== 1) return;
     const before = JSON.stringify([ctx.lists.agents?.map((agent) => [agent.name, agent.version]), ctx.lists.schedules, ctx.lists.sources]);
-    ctx.lists.schedules = await client.schedules();
+    await this.#readSchedules();
     ctx.lists.agents = await client.agents();
     if (ctx.have.sources === true) ctx.lists.sources = await client.sources();
     const after = JSON.stringify([ctx.lists.agents.map((agent) => [agent.name, agent.version]), ctx.lists.schedules, ctx.lists.sources]);
@@ -242,13 +256,26 @@ export class Watcher {
     }
   }
 
+  /** Reads the rules, and keeps with them which pause notes were there before the reading began. */
+  async #readRules(): Promise<void> {
+    const notes = this.#notes();
+    this.#ctx.lists.rules = await this.#ctx.must().rules();
+    this.#before.rules = notes;
+  }
+
+  async #readSchedules(): Promise<void> {
+    const notes = this.#notes();
+    this.#ctx.lists.schedules = await this.#ctx.must().schedules();
+    this.#before.schedules = notes;
+  }
+
   /** Reads the lists again now: an action just changed something on Sensei. */
   async refreshLists(): Promise<void> {
     const ctx = this.#ctx;
     if (!ctx.client) return;
     try {
-      if (ctx.have.rules === true) ctx.lists.rules = await ctx.client.rules();
-      ctx.lists.schedules = await ctx.client.schedules();
+      if (ctx.have.rules === true) await this.#readRules();
+      await this.#readSchedules();
       ctx.lists.agents = await ctx.client.agents();
       if (ctx.have.sources === true) ctx.lists.sources = await ctx.client.sources();
     } catch {
