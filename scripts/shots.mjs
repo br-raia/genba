@@ -85,17 +85,65 @@ async function floorPages(browser, size) {
     await page.waitForSelector("[data-answer]");
     await shot(page, size, "item-waiting");
 
+    // What became of a pull request: one merged, one closed without merging, one whose checks fail.
+    const withPull = stage.demo.engine.ctx.store.recent("issues-to-prs").filter((item) => item.pull);
+    const fates = {
+      "item-merged": withPull.find((item) => item.pull.state === "merged"),
+      "item-closed": withPull.find((item) => item.pull.state === "closed"),
+      "item-checks-failing": withPull.find((item) => item.pull.state === "open" && item.pull.checks === "failing"),
+    };
+    for (const [name, item] of Object.entries(fates)) {
+      if (!item) throw new Error(`The demo has no item for the picture ${name}.`);
+      await page.goto(`${address}/items/${item.id}`);
+      await page.waitForSelector(".route svg");
+      await page.waitForSelector("[data-fate]");
+      await shot(page, size, name);
+    }
+
     await page.goto(`${address}/items/${out.id}?tab=change`);
     await page.waitForSelector(".patch, .why");
     await shot(page, size, "item-change");
 
-    await page.goto(address + "/needs-you");
+    await page.goto(`${address}/needs-you?at=${waiting.id}`);
     await page.waitForSelector(".nqd .journey svg");
     await shot(page, size, "needs-you");
 
+    // A line that stopped itself, where it waits for someone.
+    await page.goto(address + "/needs-you?at=fix-failing-checks");
+    await page.waitForSelector("[data-need=fix-failing-checks] [data-do=resume]");
+    await shot(page, size, "needs-stopped");
+
+    // An offer to let a line do more, with its numbers.
+    const offer = needs.find((need) => need.kind === "offer");
+    await page.goto(`${address}/needs-you?at=${offer.id}`);
+    await page.waitForSelector(".nqd .ladder");
+    await shot(page, size, "needs-offer");
+
+    // What a line may do: the steps, the one it is on, and the offer.
+    await page.goto(`${address}/lines/${offer.line}?tab=may`);
+    await page.waitForSelector(".may .ladder");
+    await shot(page, size, "line-may");
+    await page.click(".may [data-do=accept]");
+    await page.waitForSelector("[data-dialog=level] .plan-steps");
+    await shot(page, size, "line-may-plan");
+    await page.keyboard.press("Escape");
+
+    // The same for the line that stopped itself: no offer, and when it stopped.
+    await page.goto(address + "/lines/fix-failing-checks?tab=may");
+    await page.waitForSelector(".may .ladder");
+    await shot(page, size, "line-may-stopped");
+
     await page.goto(address + "/numbers");
     await page.waitForSelector("[data-chart=out] svg");
+    await page.waitForSelector("[data-chart=fates] .fbar");
     await shot(page, size, "numbers");
+    // On a small window the pull requests are a scroll away.
+    await page.locator("[data-chart=fates]").scrollIntoViewIfNeeded();
+    await shot(page, size, "numbers-fates");
+
+    await page.goto(address + "/numbers?line=issues-to-prs");
+    await page.waitForSelector("[data-chart=fates] .fbar");
+    await shot(page, size, "numbers-line");
 
     await page.goto(address + "/sources");
     await page.waitForSelector("[data-list=issues] .rows li");
