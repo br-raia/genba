@@ -74,6 +74,8 @@ export async function tryLine(engine: Engine, id: string, request: TryRequest): 
   const sensei = await look(client, compiled, ctx.have);
   const saved = await push(client, compiled, sensei, ctx.have, now, false);
   if (!line.record.on) ctx.data.setLine(id, { pushed: saved, on: false });
+  // The stations are on Sensei now. Read the lists again, or the line would look as if part of it were gone.
+  await engine.watcher.refreshLists();
 
   const runs: Record<string, string> = {};
   let stoppedBy: string | null = null;

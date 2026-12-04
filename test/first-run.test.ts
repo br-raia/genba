@@ -186,6 +186,16 @@ describe("the demo of the first run", () => {
     const numbers = bugs.items.filter((item) => item.may_start).slice(0, 2).map((item) => item.number);
     const started = (await genba.api("POST", "/api/lines/bugs/try", { items: numbers })).json as TryStarted;
     expect(started.try_id).toBeTruthy();
+    // A try sends the stations and nothing that starts the line: it stays off, and nothing of it is missing.
+    expect(((await genba.api("GET", "/api/floor")).json as FloorResponse).items.map((one) => [one.id, one.state, one.sync.state])).toEqual([["bugs", "off", "in_sync"]]);
+
+    // The page of the try is told when one of its items moves, not only when the try starts.
+    // What starting it said goes out first, so that what is heard below is about the items.
+    await new Promise((done) => setTimeout(done, 120));
+    const told: string[] = [];
+    const stop = demo.engine.ctx.hub.listen((event) => {
+      if (event.type === "change") told.push(...event.topics);
+    });
 
     // The stations nobody scripted work a few seconds each, so the try ends while a person watches.
     let view = (await genba.api("GET", `/api/tries/${started.try_id}`)).json as TryView;
@@ -195,6 +205,9 @@ describe("the demo of the first run", () => {
       view = (await genba.api("GET", `/api/tries/${started.try_id}`)).json as TryView;
     }
     expect(view.done).toBe(true);
+    await new Promise((done) => setTimeout(done, 120));
+    stop();
+    expect(told).toContain(`try:${started.try_id}`);
     expect(view.items.map((item) => item.result)).toEqual(["would_open", "would_open"]);
     expect(view.items.every((item) => item.change !== null && item.checked !== null)).toBe(true);
     expect(view.cost_usd).toBeGreaterThan(0);

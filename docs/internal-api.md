@@ -2319,3 +2319,5 @@ data: {"type":"change","topics":["abilities","floor","item:00000000-0000-4000-80
 | `sources` | `GET /api/sources` |
 | `settings` | `GET /api/settings` |
 | `telemetry` | `GET /api/telemetry` |
+
+`try:<id>` is said when the try starts and again each time one of its items moves, so the page of a try fills in without asking on a timer.

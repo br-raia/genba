@@ -221,6 +221,13 @@ export class Watcher {
     }
   }
 
+  /** An item of a try changed: the page of that try reads again. */
+  #tellTry(item: Item): void {
+    if (!item.try) return;
+    const record = this.#ctx.data.tries().find((one) => Object.values(one.runs).includes(item.id));
+    if (record) this.#topics.add(`try:${record.id}`);
+  }
+
   /** Takes in one run. `watched` is false for a line's older items, read once to fill the numbers. */
   #take(run: Run, watched: boolean): Item | undefined {
     const ctx = this.#ctx;
@@ -232,6 +239,7 @@ export class Watcher {
     const { item, changed, fresh } = taken;
     if (!changed) return item;
     this.#topics.add("floor").add(`line:${line.id}`).add(`item:${item.id}`).add("needs_you");
+    this.#tellTry(item);
     if (!isLive(item)) {
       this.#topics.add("numbers");
       this.#readIn.delete(item.id);
@@ -300,6 +308,7 @@ export class Watcher {
       this.#readIn.delete(id);
     }
     this.#topics.add(`item:${id}`).add(`line:${line.id}`);
+    if (item) this.#tellTry(item);
     if (!this.#running) this.#tell();
     return item;
   }
