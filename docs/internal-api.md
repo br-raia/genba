@@ -2264,11 +2264,10 @@ Each refusal has its own code and sentence. Those that begin with `sensei_` are 
 | Code | Status | Sentence |
 | --- | --- | --- |
 | `no_ask` | 409 | This Sensei cannot hand a waiting item's question to someone else yet. |
-| `not_waiting` | 409 | This item is not waiting for an answer any more. |
+| `not_waiting` | 409 | This item is not waiting for an answer any more. Or, when Sensei is the one that said so: This item is not waiting for an answer now. If it only just began to wait, ask again in a moment. |
 | `missing_person` | 400 | Pick who to ask. |
 | `invalid_note` | 400 | The note is too long. Keep it to 500 characters. |
 | `sensei_run_not_found` | 502 | Sensei does not have this item. |
-| `sensei_run_not_waiting` | 502 | This item is not waiting for an answer now. If it only just began to wait, ask again in a moment. |
 | `sensei_person_not_found` | 502 | Sensei does not have this person any more. Pick someone else. |
 | `sensei_person_cannot_answer` | 502 | This person cannot answer items on Sensei. Pick someone who can. |
 | `sensei_asked_too_often` | 502 | This question was handed on five times. It must be answered now. |

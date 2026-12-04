@@ -60,6 +60,28 @@ with a mark for you and for the person asked now. People who cannot answer
 are not listed. Above eight people there is a search box. The note has its
 count to 500, counted as Sensei counts it.
 
+![Asking someone else about an item that waits](pictures/ask-dialog.png)
+
+| Where | Words |
+| --- | --- |
+| The action | Ask someone |
+| The dialog's title | Ask someone about #482 |
+| Its first line | It waits for you now. / It waits for Dara Okafor now. / Nobody else on this account can answer items. / This question was handed on five times. It must be answered now. |
+| The list | Who to ask, with the tip "Only people who can answer items on Sensei are listed. 1 person on this account cannot." |
+| Beside a person | you / it waits for you / asked now / it waits for them |
+| The search box | Find a person by name, and "Nobody of that name can be asked." |
+| A list that is not whole | This list is not whole. Sensei lists the first 200 people of the account. |
+| The note | A note for them, if you want one, with "62 of 500" |
+| The buttons | Not now, and Ask Sam Reed. Beside them: You can still answer it yourself. |
+| After asking | Sam Reed was asked. |
+| After taking it back | It waits for you again. |
+| On the item | Sam Reed was asked, 14:05. You can still answer it. |
+| The item's heading | Waits for Sam Reed |
+| Needs you | 3 things wait for you. 1 waits for someone else. The handed-on items come under "Waiting for someone else". |
+| A station on the floor | asks Sam Reed |
+
+![Needs you with an item that waits for someone else](pictures/ask-needs-you.png)
+
 `genba people` lists the account's people. `genba ask <item> <person> [note
 words]` takes a whole name or an id. Both come through the same code as the
 page (`src/actions/ask.ts`).
@@ -114,9 +136,10 @@ the note. `docs/telemetry.md` has the fields.
 ## The demo
 
 The demo's account has a few made-up people: some who can answer, one who
-cannot, one with no name. One waiting item of "Weekly updates" was handed to
-Dara Okafor before the demo starts, so the state is seen right away, at any
-hour.
+cannot, one with no name. On the floor with three lines, #485 of "Issues to
+pull requests" waits at Triage and was handed to Dara Okafor four minutes
+before the demo opens, so the state is seen right away, at any hour.
+`npm run shots` takes the pictures of it.
 
 ## Pressure tests
 
@@ -127,9 +150,9 @@ row's words.
 | --- | --- |
 | Sensei unreachable, or answering 429 or 500, in the middle of asking | The question is sent once. When Sensei does not take it, nothing is written down here, no usage event is recorded, the dialog stays open with the sentence every write gives, and asking again is safe. When Sensei took it and only the reading after it failed, the person Sensei named stands until the next round reads the events. |
 | Asked in two tabs at once | The hand-ons of one item take turns in this Genba. Two different people: both are written on Sensei, the later one is who it waits for, and both tabs read that. The same person twice: Sensei writes nothing the second time, the second tab is told it already waits for them, and one usage event is recorded. |
-| The item answered while the dialog is open | Sensei refuses with `run_not_waiting`. Genba reads the item again, says in one sentence that it is not waiting, and the item moves on. Nothing is written. |
+| The item answered while the dialog is open | Sensei refuses with `run_not_waiting`. Genba reads the item again, says in one sentence that it is not waiting, and the item moves on. Nothing is written. On the page the dialog then offers only to close. When Genba sees the answer before the person presses the button, the item moves on and the dialog goes with it. |
 | The person removed while the dialog is open | Sensei refuses with `person_not_found`. Genba says to pick someone else and reads the people again, so the list no longer holds that person. The same for a person whose role changed so that they cannot answer. |
-| A Sensei without the routes | The action is on no page, the item reads and counts as before, the commands and the local routes refuse in one sentence, and no call about people or who is asked is made. A Sensei that loses the routes while Genba runs is seen at the first refusal, and the action goes away. |
+| A Sensei without the routes | The action is on no page, the item reads and counts as before, the commands and the local routes refuse in one sentence, and no call about people or who is asked is made. A Sensei that loses the routes while Genba runs is seen at the first refusal: the sentence is said once, and the action goes away. |
 | A key with no person | Sensei says nobody is you. Every item counts and sorts as before, nobody in the list is marked as you, a question can still be handed on, and the item then names who was asked. |
 | 200 people, truncated | The list holds the 200 Sensei gives, the answer says it is not whole, and the search finds a person among them. A person beyond the list can be asked by id with the command, and is named by what Sensei answers. |
 | Two people with the same name | The list shows both with a short piece of the id beside each. The command refuses the name in one sentence and takes an id. |

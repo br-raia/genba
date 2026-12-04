@@ -189,6 +189,75 @@ async function floorPages(browser, size) {
   }
 }
 
+/** Made-up names for an account with many people. None of them is anyone. */
+const FIRST = ["Abel", "Bea", "Chidi", "Dana", "Elio", "Farah", "Gus", "Hana", "Ivo", "Jun", "Kira", "Lars"];
+const LAST = ["Arden", "Bakshi", "Castell", "Dvorak", "Eze"];
+
+/** Asking someone else about an item that waits: the floor, Needs you, the item and the dialog. */
+async function askPages(browser, size) {
+  const stage = await startDemo("floor", 4811, { readAll: true });
+  const { address } = stage;
+  try {
+    const page = await openPage(browser, size);
+    // The floor says who a station waits for when that is not you.
+    await page.goto(address + "/");
+    await page.waitForSelector(".lane [data-waits-for]");
+    await shot(page, size, "ask-floor");
+
+    const needs = (await api(address, "/api/needs-you")).items;
+    const handed = needs.find((need) => need.kind === "item" && !need.waits_for.you);
+    const mine = needs.find((need) => need.kind === "item" && need.waits_for.you);
+    if (!handed || !mine) throw new Error("The demo has no item that was handed on, or none that waits for you.");
+
+    // Needs you: the handed-on item is last, under its own words, and open here.
+    await page.goto(`${address}/needs-you?at=${handed.id}`);
+    await page.waitForSelector(".nqd [data-asked]");
+    await shot(page, size, "ask-needs-you");
+
+    // The item says who was asked, and when.
+    await page.goto(`${address}/items/${handed.item.id}`);
+    await page.waitForSelector("[data-now] [data-asked]");
+    await shot(page, size, "ask-item");
+
+    // The station it waits at says who, too.
+    await page.goto(`${address}/lines/issues-to-prs/stations/triage`);
+    await page.waitForSelector(".machine");
+    await shot(page, size, "ask-station");
+
+    // The dialog, on an item that waits for you: a few people, one picked, a note.
+    await page.goto(`${address}/needs-you?at=${mine.id}`);
+    await page.waitForSelector(".nqd [data-do=ask]");
+    await shot(page, size, "ask-needs-mine");
+    await page.click(".nqd [data-do=ask]");
+    await page.waitForSelector("[data-dialog=ask] .people label");
+    await page.locator("[data-dialog=ask] .people label", { hasText: "Sam Reed" }).click();
+    await page.fill("[data-dialog=ask] textarea", "You know the invoice totals best. Is rounding each line right?");
+    await shot(page, size, "ask-dialog");
+    await page.keyboard.press("Escape");
+
+    // The same on an account with many people: a search box, and the list still fits.
+    for (const last of LAST) for (const first of FIRST) stage.demo.fake.person({ name: `${first} ${last}` });
+    await page.click(".nqd [data-do=ask]");
+    await page.waitForSelector("[data-dialog=ask] input[type=search]");
+    await shot(page, size, "ask-dialog-many");
+    await page.fill("[data-dialog=ask] input[type=search]", "ba");
+    await page.locator("[data-dialog=ask] .people label", { hasText: "Dana Bakshi" }).click();
+    await shot(page, size, "ask-dialog-search");
+    await page.keyboard.press("Escape");
+
+    // More people than Sensei lists: the dialog says the list is not whole.
+    for (let number = 0; number < 160; number++) stage.demo.fake.person({ name: `Person ${String(number).padStart(3, "0")}` });
+    await page.click(".nqd [data-do=ask]");
+    await page.waitForSelector("[data-dialog=ask] [data-truncated]");
+    await page.locator("[data-dialog=ask] [data-truncated]").scrollIntoViewIfNeeded();
+    await shot(page, size, "ask-dialog-truncated");
+    await page.keyboard.press("Escape");
+    await page.context().close();
+  } finally {
+    await stage.stop();
+  }
+}
+
 /** The demo with seventeen lines. */
 async function manyPages(browser, size) {
   const stage = await startDemo("many");
@@ -248,9 +317,13 @@ async function firstPages(browser, size) {
 const browser = await openBrowser();
 try {
   for (const size of SIZES) {
-    await floorPages(browser, size);
-    await manyPages(browser, size);
-    await firstPages(browser, size);
+    // With names given, only the demos those pictures come from are started.
+    const asked = ONLY.length === 0 || ONLY.some((name) => name.startsWith("ask-"));
+    const rest = ONLY.length === 0 || ONLY.some((name) => !name.startsWith("ask-"));
+    if (rest) await floorPages(browser, size);
+    if (asked) await askPages(browser, size);
+    if (rest) await manyPages(browser, size);
+    if (rest) await firstPages(browser, size);
   }
 } finally {
   await browser.close();

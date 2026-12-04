@@ -127,6 +127,8 @@ All of this can be done in a terminal too, with the commands above. A command th
 
 An item that waits for a person can be handed to someone else on the account who can answer it: "Ask someone" beside the answers, a name from the list, and a note if you want one. The item then says who was asked and when. It stays in Needs you, after the things that wait for you, and you can still answer it yourself.
 
+![Asking someone else about an item that waits](docs/pictures/ask-dialog.png)
+
 In a terminal, `genba people` lists who can be asked and `genba ask <item> <person>` asks them. Sensei tells the person the way it tells anyone that an item waits. On a Sensei that cannot do this yet, the action is not shown.
 
 [docs/ask.md](docs/ask.md) has the rules in full.
