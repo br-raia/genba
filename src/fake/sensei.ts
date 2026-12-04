@@ -15,8 +15,8 @@ import { check } from "./definitions.js";
 import { Refused, Runs } from "./runs.js";
 import { Rules } from "./rules.js";
 import { Schedules } from "./schedules.js";
-import type { Issue, Parts, Pull, PullReads, StepScript } from "./world.js";
-import { ALL_PARTS, PROJECT_ID, USER_ID, World } from "./world.js";
+import type { FakePerson, Issue, Parts, Pull, PullReads, StepScript } from "./world.js";
+import { ALL_PARTS, PROJECT_ID, World } from "./world.js";
 
 export interface FakeOptions {
   /** The key it accepts. It is made up: it opens nothing anywhere else. */
@@ -29,6 +29,9 @@ export interface FakeOptions {
   /** When this Sensei reads a pull request again. Left out: before it answers. */
   pull_reads?: PullReads;
 }
+
+/** The largest body the fake takes. Sensei's own number may differ: Genba never sends near it. */
+export const BODY_MAX = 1_000_000;
 
 export const FAKE_KEY = "amfs_fake_key_for_the_fake_sensei_only_0000000";
 
@@ -127,6 +130,20 @@ export class FakeSensei {
     return full;
   }
 
+  /** Adds a person to the account. Left out: a developer, who can answer. */
+  person(person: { name: string | null; role?: string; id?: string; removed?: boolean }): FakePerson {
+    const full: FakePerson = { id: person.id ?? this.world.id(), name: person.name, role: person.role ?? "developer", removed: person.removed ?? false };
+    this.world.people.push(full);
+    return full;
+  }
+
+  /** Removes a person from the account, as an admin would on Sensei. */
+  removePerson(id: string): void {
+    const person = this.world.people.find((one) => one.id === id);
+    if (!person) throw new Error(`The fake has no person ${id}.`);
+    person.removed = true;
+  }
+
   /** Says what a station does with an item: `agent` is the station's saved agent, `issue` one item or all. */
   script(agent: string, script: StepScript, issue?: number): void {
     this.world.scripts.set(issue === undefined ? agent : `${agent}#${issue}`, script);
@@ -168,6 +185,7 @@ export class FakeSensei {
     if (this.down) throw new TypeError("fetch failed");
     const target = new URL(url);
     let body: unknown;
+    if (init.body && init.body.length > BODY_MAX) return respond({ status: 413, body: errorBody(413, "body_too_large", "The body is too large.") });
     try {
       body = init.body ? JSON.parse(init.body) : undefined;
     } catch {
@@ -235,6 +253,12 @@ export class FakeSensei {
       this.#server.closeAllConnections();
       this.#server.close(() => done());
     });
+  }
+
+  /** The person who made the key, as `GET /v1/me` says them. A key nobody made, or whose maker was removed, has none. */
+  #maker(): { id: string | null; name: string | null } {
+    const maker = this.world.people.find((one) => one.id === this.world.keyMaker && !one.removed);
+    return maker ? { id: maker.id, name: maker.name } : { id: null, name: null };
   }
 
   // ---------------------------------------------------------------- agents
@@ -371,10 +395,15 @@ export class FakeSensei {
         return ok({
           account: { id: "00000000-0000-4000-8000-0000000acc01" },
           project: { id: PROJECT_ID, name: "Acme", team: false },
-          person: { id: USER_ID, name: "Ana Lima" },
+          person: this.#maker(),
           key: { id: "00000000-0000-4000-8000-00000000c0de", prefix: this.key.slice(0, 9) },
           credits_usd: Math.round(world.credits_usd * 100) / 100,
         });
+      }],
+
+      ["GET", "/v1/people", () => {
+        part("people");
+        return ok(runs.people());
       }],
 
       ["POST", "/v1/runs", (call) => {
@@ -416,6 +445,10 @@ export class FakeSensei {
         const kept = runs.get(id);
         if (kept.run.waiting_for !== "approval") throw new Refused(409, "run_not_waiting", "The run is not waiting.");
         return ok(runs.answer(id, "approve", body(call).guidance), 202);
+      }],
+      ["POST", `/v1/runs/${ID}/ask`, (call, id) => {
+        part("people");
+        return ok(runs.ask(id, body(call).person, body(call).note), 202);
       }],
       ["POST", `/v1/runs/${ID}/say`, (call, id) => ok(runs.say(id, body(call).text), 202)],
       ["POST", `/v1/runs/${ID}/cancel`, (_call, id) => {

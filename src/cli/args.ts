@@ -15,6 +15,8 @@ export type Command =
   | { name: "stop-all" }
   | { name: "needs" }
   | { name: "answer"; item: string; decision: "approve" | "correct" | "reject"; text: string }
+  | { name: "people" }
+  | { name: "ask"; item: string; person: string; note: string }
   | { name: "plan"; line: string }
   | { name: "push"; line: string; yes: boolean }
   | { name: "try"; line: string; issues: number[]; yes: boolean }
@@ -39,6 +41,9 @@ genba status               say how each line is doing
 genba needs                list what waits for you
 genba answer <item> approve|correct|reject [words]
                            answer an item that waits
+genba people               list who can be asked about an item that waits
+genba ask <item> <person> [note words]
+                           hand an item's question to someone else
 genba send <line> <issue>  send one issue to a line
 genba pause <line>         pause a line
 genba resume <line>        start a line again, also one that stopped itself
@@ -64,7 +69,7 @@ genba may <line> raise     step up from only proposing
   --no-open        do not open the browser
   --version        say which Genba this is`;
 
-const COMMANDS = ["status", "send", "pause", "resume", "stop-all", "needs", "answer", "plan", "push", "try", "numbers", "may"];
+const COMMANDS = ["status", "send", "pause", "resume", "stop-all", "needs", "answer", "people", "ask", "plan", "push", "try", "numbers", "may"];
 /** The commands that ask before they change something, so `--yes` goes with them. */
 const ASKING = ["push", "try", "may"];
 const DECISIONS = ["approve", "correct", "reject"] as const;
@@ -131,7 +136,11 @@ export function parseArgs(argv: string[]): Args | { problem: string } {
 
   if (!COMMANDS.includes(name)) return { problem: `Genba does not know the command ${name}. Try genba --help.` };
   if (args.demo) return { problem: "A demo has nothing on Sensei to act on. Leave out --demo." };
-  if (name === "status" || name === "stop-all" || name === "needs") {
+  if (name === "ask") {
+    if (!line || !issue) return { problem: "Say which item and who to ask: genba ask <item> <person> [note words]. Put a name of two words in quotes." };
+    return { ...args, command: { name, item: line, person: issue, note: more.join(" ").trim() } };
+  }
+  if (name === "status" || name === "stop-all" || name === "needs" || name === "people") {
     if (line !== undefined) return { problem: `genba ${name} takes nothing after it.` };
     return { ...args, command: { name } };
   }

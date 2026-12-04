@@ -124,6 +124,8 @@ The status is 422.
 | `GET /api/items/:id` | One item: its stations, its question, its change, its pull request. |
 | `GET /api/items/:id/change` | The text of the item's change. |
 | `POST /api/items/:id/answer` | Answers an item that waits for a person. |
+| `GET /api/items/:id/ask` | Who can be asked about an item that waits, and who it waits for now. |
+| `POST /api/items/:id/ask` | Hands the item's question to someone else. |
 | `POST /api/items/:id/say` | Tells a working item something. |
 | `POST /api/items/:id/cancel` | Cancels an item. |
 | `POST /api/items/:id/outcome` | Says how a pull request turned out, when Sensei does not know. |
@@ -283,7 +285,8 @@ GET /api/abilities
       "have": null,
       "sentence": "Genba will know whether this Sensei says what became of a pull request once a line has an item."
     },
-    {"id": "usage_events", "have": true, "sentence": ""}
+    {"id": "usage_events", "have": true, "sentence": ""},
+    {"id": "ask_someone", "have": true, "sentence": ""}
   ]
 }
 ```
@@ -311,6 +314,11 @@ GET /api/abilities?again=1
       "id": "usage_events",
       "have": false,
       "sentence": "This Sensei does not take usage events yet, so Genba keeps them here and tries again later."
+    },
+    {
+      "id": "ask_someone",
+      "have": false,
+      "sentence": "This Sensei cannot hand a waiting item's question to someone else yet."
     }
   ]
 }
@@ -320,7 +328,7 @@ GET /api/abilities?again=1
 
 ### GET /api/floor
 
-Every line, lines that need someone first. Takes `limit` and `cursor`, `state` (`flowing`, `needs_person`, `stopped`, `quiet`, `off`, `not_pushed`) and `q` (found in the line's name, id or repository).
+Every line, lines that need someone first. A station that asks has `waits_for`: null when something on it waits for you, else who it waits for, as `Dara Okafor` or `Dara Okafor and 2 others`. `needs.for_you` is false when the first thing that waits on the line waits for someone else. `needs_you` counts what waits for you. Takes `limit` and `cursor`, `state` (`flowing`, `needs_person`, `stopped`, `quiet`, `off`, `not_pushed`) and `q` (found in the line's name, id or repository).
 
 `counts` counts every line, whatever was searched for. `week` is how many items came out on each of the last seven days, oldest first. `read_at` is when Genba last heard from Sensei, and `stale` is a sentence when it could not.
 
@@ -340,8 +348,8 @@ GET /api/floor
       "sentence": "#483 waits for you at Review, and 1 more waits.",
       "source": {"kind": "github", "text": "GitHub Issues", "label": "genba", "waiting": 0},
       "stations": [
-        {"id": "triage", "name": "Triage", "kind": "agent", "lamp": "idle", "on": 0, "items": []},
-        {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": []},
+        {"id": "triage", "name": "Triage", "kind": "agent", "lamp": "idle", "on": 0, "items": [], "waits_for": null},
+        {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": [], "waits_for": null},
         {
           "id": "review",
           "name": "Review",
@@ -375,7 +383,8 @@ GET /api/floor
               "started_at": "2026-12-04T10:04:00.000Z",
               "finished_at": null
             }
-          ]
+          ],
+          "waits_for": null
         }
       ],
       "on_the_line": 2,
@@ -426,7 +435,8 @@ GET /api/floor
         },
         "station": "review",
         "since": "2026-12-04T10:05:53.300Z",
-        "sentence": "#483 waits for you at Review."
+        "sentence": "#483 waits for you at Review.",
+        "for_you": true
       },
       "problems": []
     }
@@ -597,9 +607,9 @@ POST /api/lines
   "sentence": "This line is not on Sensei yet. Try it on a few items, then turn it on.",
   "source": {"kind": "github", "text": "GitHub Issues", "label": "genba", "waiting": null},
   "stations": [
-    {"id": "triage", "name": "Triage", "kind": "agent", "lamp": "idle", "on": 0, "items": []},
-    {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": []},
-    {"id": "review", "name": "Review", "kind": "person", "lamp": "idle", "on": 0, "items": []}
+    {"id": "triage", "name": "Triage", "kind": "agent", "lamp": "idle", "on": 0, "items": [], "waits_for": null},
+    {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": [], "waits_for": null},
+    {"id": "review", "name": "Review", "kind": "person", "lamp": "idle", "on": 0, "items": [], "waits_for": null}
   ],
   "on_the_line": 0,
   "out_today": 0,
@@ -691,8 +701,8 @@ GET /api/lines/issues-to-pull-requests
   "sentence": "#483 waits for you at Review, and 1 more waits.",
   "source": {"kind": "github", "text": "GitHub Issues", "label": "genba", "waiting": 0},
   "stations": [
-    {"id": "triage", "name": "Triage", "kind": "agent", "lamp": "idle", "on": 0, "items": []},
-    {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": []},
+    {"id": "triage", "name": "Triage", "kind": "agent", "lamp": "idle", "on": 0, "items": [], "waits_for": null},
+    {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": [], "waits_for": null},
     {
       "id": "review",
       "name": "Review",
@@ -726,7 +736,8 @@ GET /api/lines/issues-to-pull-requests
           "started_at": "2026-12-04T10:04:00.000Z",
           "finished_at": null
         }
-      ]
+      ],
+      "waits_for": null
     }
   ],
   "on_the_line": 2,
@@ -777,7 +788,8 @@ GET /api/lines/issues-to-pull-requests
     },
     "station": "review",
     "since": "2026-12-04T10:05:53.300Z",
-    "sentence": "#483 waits for you at Review."
+    "sentence": "#483 waits for you at Review.",
+    "for_you": true
   },
   "problems": [],
   "definition": {
@@ -972,7 +984,7 @@ Send `{"text": "<the whole file>"}`. A text with problems is not saved: the answ
 
 ### GET /api/lines/:line/stations/:station
 
-One station of a line. `waiting` and `on_the_bench` are the items that wait for it and that it works on. `charts` are built from the items Genba has read, and `built_from` says how many.
+One station of a line. `waiting` and `on_the_bench` are the items that wait for it and that it works on. An item in `waiting` that waits for a person has `waits_for`, as on the item. `charts` are built from the items Genba has read, and `built_from` says how many.
 
 ```
 GET /api/lines/issues-to-pull-requests/stations/build
@@ -985,8 +997,8 @@ GET /api/lines/issues-to-pull-requests/stations/build
     "name": "Issues to pull requests",
     "state": "needs_person",
     "stations": [
-      {"id": "triage", "name": "Triage", "kind": "agent", "lamp": "idle", "on": 0, "items": []},
-      {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": []},
+      {"id": "triage", "name": "Triage", "kind": "agent", "lamp": "idle", "on": 0, "items": [], "waits_for": null},
+      {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": [], "waits_for": null},
       {
         "id": "review",
         "name": "Review",
@@ -1020,7 +1032,8 @@ GET /api/lines/issues-to-pull-requests/stations/build
             "started_at": "2026-12-04T10:04:00.000Z",
             "finished_at": null
           }
-        ]
+        ],
+        "waits_for": null
       }
     ],
     "source": {"kind": "github", "text": "GitHub Issues", "label": "genba", "waiting": 0}
@@ -1562,10 +1575,11 @@ GET /api/tries/c9a54f81-fcb4-487c-84d4-8c03a7f454fa
           "started_at": "2026-12-04T10:00:00.000Z",
           "finished_at": null
         }
-      ]
+      ],
+      "waits_for": null
     },
-    {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": []},
-    {"id": "review", "name": "Review", "kind": "person", "lamp": "idle", "on": 0, "items": []}
+    {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": [], "waits_for": null},
+    {"id": "review", "name": "Review", "kind": "person", "lamp": "idle", "on": 0, "items": [], "waits_for": null}
   ],
   "items": [
     {
@@ -1603,9 +1617,9 @@ GET /api/tries/c9a54f81-fcb4-487c-84d4-8c03a7f454fa
   "seconds": 110,
   "source": {"kind": "github", "text": "GitHub Issues", "label": "genba", "waiting": null},
   "stations": [
-    {"id": "triage", "name": "Triage", "kind": "agent", "lamp": "idle", "on": 0, "items": []},
-    {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": []},
-    {"id": "review", "name": "Review", "kind": "person", "lamp": "idle", "on": 0, "items": []}
+    {"id": "triage", "name": "Triage", "kind": "agent", "lamp": "idle", "on": 0, "items": [], "waits_for": null},
+    {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": [], "waits_for": null},
+    {"id": "review", "name": "Review", "kind": "person", "lamp": "idle", "on": 0, "items": [], "waits_for": null}
   ],
   "items": [
     {
@@ -1687,6 +1701,8 @@ GET /api/items?state=needs_person&limit=1
 ### GET /api/items/:id
 
 One item. `stations` has one entry for each station of the line, in order. `question` is set while the item waits for a person. `can` says which actions the item takes now.
+
+`waits_for` says who a waiting item waits for: `you` is true when it is you, `name` is the word for whoever else it is, and `sentence` with `asked_at` say that its question was handed on and when. `can.ask` is true when the question can be handed to someone else, and false on a Sensei without that. An item handed to someone else can still be answered here.
 
 An item that waits for a person:
 
@@ -1798,7 +1814,8 @@ GET /api/items/00000000-0000-4000-8000-000000000006
   "worked_s": 110,
   "waited_s": 132,
   "read_at": "2026-12-04T10:08:05.000Z",
-  "can": {"answer": true, "say": false, "cancel": true, "say_outcome": false}
+  "waits_for": {"you": true, "name": null, "asked_at": null, "sentence": null},
+  "can": {"answer": true, "ask": true, "say": false, "cancel": true, "say_outcome": false}
 }
 ```
 
@@ -1911,7 +1928,8 @@ GET /api/items/00000000-0000-4000-8000-000000000006
   "worked_s": 110,
   "waited_s": 132,
   "read_at": "2026-12-04T10:08:15.000Z",
-  "can": {"answer": false, "say": false, "cancel": false, "say_outcome": false}
+  "waits_for": null,
+  "can": {"answer": false, "ask": false, "say": false, "cancel": false, "say_outcome": false}
 }
 ```
 
@@ -2004,7 +2022,8 @@ GET /api/items/00000000-0000-4000-8000-000000000006
   "worked_s": 0,
   "waited_s": 0,
   "read_at": "2026-12-04T10:04:05.000Z",
-  "can": {"answer": false, "say": true, "cancel": true, "say_outcome": false}
+  "waits_for": null,
+  "can": {"answer": false, "ask": false, "say": true, "cancel": true, "say_outcome": false}
 }
 ```
 
@@ -2134,6 +2153,127 @@ POST /api/items/00000000-0000-4000-8000-000000000008/answer
 }
 ```
 
+### GET /api/items/:id/ask
+
+Who can be asked about an item that waits for a person, and who it waits for now. Genba reads the people from Sensei when this is asked for, so the list is fresh when the dialog opens. People who cannot answer items are left out, and `cannot_answer` says how many. There is never an address in it: a person with no name on Sensei has a `name` of `null` and a `label` to show. `mark` is a short piece of the id, set only where two people would read the same. `truncated` is true when the account has more people than Sensei lists. `handed` is how often this wait was handed on, and `left` how often it still can be.
+
+```
+GET /api/items/00000000-0000-4000-8000-000000000008/ask
+```
+
+```json
+{
+  "item": {
+    "id": "00000000-0000-4000-8000-000000000008",
+    "line": "issues-to-pull-requests",
+    "ref": "#483",
+    "title": "Timezone on due dates",
+    "state": "needs_person",
+    "station": "review",
+    "since": "2026-12-04T10:05:53.300Z",
+    "cost_usd": 0.64,
+    "try": false,
+    "started_at": "2026-12-04T10:04:00.000Z",
+    "finished_at": null
+  },
+  "people": [
+    {
+      "id": "00000000-0000-4000-8000-00000000a11a",
+      "name": "Ana Lima",
+      "label": "Ana Lima",
+      "mark": null,
+      "you": true,
+      "asked_now": true
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "Dara Okafor",
+      "label": "Dara Okafor",
+      "mark": null,
+      "you": false,
+      "asked_now": false
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "name": "Sam Reed",
+      "label": "Sam Reed",
+      "mark": null,
+      "you": false,
+      "asked_now": false
+    }
+  ],
+  "truncated": false,
+  "cannot_answer": 1,
+  "waits_for": {"you": true, "name": null, "asked_at": null, "sentence": null},
+  "handed": 0,
+  "left": 5,
+  "sentence": "It waits for you now."
+}
+```
+
+On a Sensei that cannot do this:
+
+```json
+{
+  "error": {
+    "code": "no_ask",
+    "sentence": "This Sensei cannot hand a waiting item's question to someone else yet."
+  }
+}
+```
+
+The status is 409. The pages do not ask: `can.ask` and `can_ask` are false there.
+
+### POST /api/items/:id/ask
+
+Hands the item's question to someone else. Send `{"person": "<id>"}` with an id from the list above, and a `note` of at most 500 characters when there is one. The note goes to Sensei and is kept nowhere here. Sensei tells the person the way it tells anyone that an item waits, when it does: Genba says the person was asked, and nothing about how they are told.
+
+```
+POST /api/items/00000000-0000-4000-8000-000000000008/ask
+{"person": "00000000-0000-4000-8000-000000000002", "note": "You wrote the ledger. Is half up right here?"}
+```
+
+```json
+{
+  "ok": true,
+  "item": {
+    "id": "00000000-0000-4000-8000-000000000008",
+    "line": "issues-to-pull-requests",
+    "ref": "#483",
+    "title": "Timezone on due dates",
+    "state": "needs_person",
+    "station": "review",
+    "since": "2026-12-04T10:05:53.300Z",
+    "cost_usd": 0.64,
+    "try": false,
+    "started_at": "2026-12-04T10:04:00.000Z",
+    "finished_at": null
+  },
+  "sentence": "Dara Okafor was asked.",
+  "waits_for": {
+    "you": false,
+    "name": "Dara Okafor",
+    "asked_at": "2026-12-04T10:07:20.000Z",
+    "sentence": "Dara Okafor was asked"
+  }
+}
+```
+
+Each refusal has its own code and sentence. Those that begin with `sensei_` are what Sensei said, with status 502.
+
+| Code | Status | Sentence |
+| --- | --- | --- |
+| `no_ask` | 409 | This Sensei cannot hand a waiting item's question to someone else yet. |
+| `not_waiting` | 409 | This item is not waiting for an answer any more. Or, when Sensei is the one that said so: This item is not waiting for an answer now. If it only just began to wait, ask again in a moment. |
+| `missing_person` | 400 | Pick who to ask. |
+| `invalid_note` | 400 | The note is too long. Keep it to 500 characters. |
+| `sensei_run_not_found` | 502 | Sensei does not have this item. |
+| `sensei_person_not_found` | 502 | Sensei does not have this person any more. Pick someone else. |
+| `sensei_person_cannot_answer` | 502 | This person cannot answer items on Sensei. Pick someone who can. |
+| `sensei_asked_too_often` | 502 | This question was handed on five times. It must be answered now. |
+
+When Sensei cannot be reached or fails, the refusal is the one every write gives, nothing is written down here, and asking again is safe: Sensei writes nothing when that person is already the one asked.
+
 ### POST /api/items/:id/say
 
 Tells a working item something. Send `{"text": "<at most 4,000 characters>"}`.
@@ -2221,7 +2361,9 @@ The status is 409.
 
 ### GET /api/needs-you
 
-Everything that waits for a person: items with a question and lines that stopped, oldest first, then offers to let a line do more. Takes `limit` and `cursor`. `dots` is one mark for each station of the line.
+Everything that waits for a person: items with a question and lines that stopped, oldest first, then offers to let a line do more, then items whose question was handed to someone else. Takes `limit` and `cursor`. `dots` is one mark for each station of the line.
+
+An item says who it waits for in `waits_for`, and `can_ask` is true when its question can be handed to someone else. `for_you` and `for_others` split `total`: what waits for someone else stays in the list, since it can still be answered here, and is not counted in `needs_you` of the session and the floor. On a Sensei that does not say who you are, everything is for you.
 
 ```
 GET /api/needs-you
@@ -2263,7 +2405,9 @@ GET /api/needs-you
           {"decision": "correct", "label": "Say what to change", "key": "C", "needs_text": true},
           {"decision": "reject", "label": "Do not open it", "key": "R", "needs_text": false}
         ]
-      }
+      },
+      "waits_for": {"you": true, "name": null, "asked_at": null, "sentence": null},
+      "can_ask": true
     },
     {
       "kind": "item",
@@ -2298,12 +2442,33 @@ GET /api/needs-you
           {"decision": "correct", "label": "Say what to change", "key": "C", "needs_text": true},
           {"decision": "reject", "label": "Do not open it", "key": "R", "needs_text": false}
         ]
-      }
+      },
+      "waits_for": {"you": true, "name": null, "asked_at": null, "sentence": null},
+      "can_ask": true
     }
   ],
   "next": null,
   "total": 2,
-  "demo": false
+  "demo": false,
+  "for_you": 2,
+  "for_others": 0
+}
+```
+
+An item whose question was handed to someone else differs in these fields:
+
+```json
+{
+  "kind": "item",
+  "id": "00000000-0000-4000-8000-000000000008",
+  "sentence": "#483 waits for Dara Okafor at Review.",
+  "waits_for": {
+    "you": false,
+    "name": "Dara Okafor",
+    "asked_at": "2026-12-04T10:07:20.000Z",
+    "sentence": "Dara Okafor was asked"
+  },
+  "can_ask": true
 }
 ```
 

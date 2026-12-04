@@ -9,10 +9,11 @@ import { withQuery } from "../api.js";
 import { Link, useApp, useRead } from "../ctx.js";
 import { C, Glyph, Tiny } from "../draw.js";
 import { typingIn } from "../frame.js";
-import { since } from "../lib/format.js";
+import { needsSub, since } from "../lib/format.js";
 import { needsYouKey } from "../lib/keys.js";
 import { to, type Route } from "../lib/route.js";
 import { Loading, PageProblem, Pager, ProblemLine } from "../ui.js";
+import { AskButton, AskedLine } from "./Ask.js";
 import { Ladder, NumberChips, OfferButtons, ResumeButton } from "./May.js";
 import { AnswerButtons, ChangeCard, Checked, Head, Journey, QuestionWords, Strip, type Pressed } from "./parts.js";
 
@@ -56,9 +57,10 @@ function ItemNeed({ need, pressed }: { need: Extract<Need, { kind: "item" }>; pr
       <div className="nqa">
         <div className="words">
           <QuestionWords question={question} />
+          <AskedLine waits={item.data?.waits_for ?? need.waits_for} />
         </div>
         <div className="act-row across">
-          <AnswerButtons key={need.id} id={need.item.id} question={question} pressed={pressed} big />
+          <AnswerButtons key={need.id} id={need.item.id} question={question} pressed={pressed} big extra={need.can_ask ? <AskButton id={need.item.id} name={need.item.ref} /> : null} />
         </div>
       </div>
     </div>
@@ -182,7 +184,7 @@ export function NeedsYouPage({ route }: { route: NeedsRoute }) {
 
   return (
     <>
-      <Head title="Needs you" sub={needs.data.total === 1 ? "One thing waits." : `${needs.data.total} things wait.`}>
+      <Head title="Needs you" sub={needsSub(needs.data.total, needs.data.for_others)}>
         <div className="hint end">
           <span>
             <kbd>J</kbd>
@@ -201,12 +203,22 @@ export function NeedsYouPage({ route }: { route: NeedsRoute }) {
       <div className="nyg">
         <div>
           <ol className="nql" aria-label="What waits for someone">
-            {list.map((need) => {
+            {list.map((need, index) => {
               const waited = since(need.since, now);
+              // What waits for someone else comes last, under its own few words.
+              const other = need.kind === "item" && !need.waits_for.you;
+              const before = list[index - 1];
+              const first = other && !(before?.kind === "item" && !before.waits_for.you);
               return (
                 <li key={need.id}>
+                  {first && (
+                    <p className="nqh" data-others>
+                      Waiting for someone else
+                    </p>
+                  )}
                   <Link
-                    className={`nq ${need.kind === "line" ? "bad" : "ask"}${open?.id === need.id ? " on" : ""}`}
+                    className={`nq ${need.kind === "line" ? "bad" : other ? "other" : "ask"}${open?.id === need.id ? " on" : ""}`}
+                    data-for={need.kind === "item" ? (other ? "other" : "you") : undefined}
                     to={to.needsYou(need.id)}
                     aria-current={open?.id === need.id ? "true" : undefined}
                     data-need={need.id}
@@ -217,7 +229,7 @@ export function NeedsYouPage({ route }: { route: NeedsRoute }) {
                       <em>{waited}</em>
                     </span>
                     <b>{need.kind === "item" ? `${need.item.ref} ${need.item.title ?? ""}` : need.line_name}</b>
-                    <span title={need.sentence}>{need.kind === "item" ? need.line_name : need.sentence}</span>
+                    <span title={need.sentence}>{need.kind === "item" ? (other ? `Waits for ${need.waits_for.name} · ${need.line_name}` : need.line_name) : need.sentence}</span>
                   </Link>
                 </li>
               );

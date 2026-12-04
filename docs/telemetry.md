@@ -62,6 +62,7 @@ A batch of events also carries Genba's version and an install id. The install id
 | `line.tried` | A try started or finished. | `phase`, `items`, `would_open`, `stopped`, `failed` (how many), `usd`, `seconds` |
 | `item.sent` | An item was sent by hand. | `by` |
 | `item.answered` | An item that waited for a person was answered. | `decision` (approve, correct or reject), `waited_s` |
+| `item.asked` | The question of an item that waited was handed to someone else. | `waited_s` (how long the item had waited), `with_note` (whether a note went with it, yes or no, never the note), `handed` (how often this wait was handed on), `people` (how many people could have been asked) |
 | `item.said` | Something was said to a working item. | nothing |
 | `item.cancelled` | An item was cancelled. | nothing |
 | `item.outcome` | A person said how a pull request turned out. | `turned_out` (merged or closed) |
@@ -77,7 +78,7 @@ A batch of events also carries Genba's version and an install id. The install id
 - Code, a change, or the name of a file in your repository.
 - The instructions of a station.
 - Anything you typed: an answer, what you said to an item, a note.
-- An email address, or anyone's name.
+- An email address, anyone's name, or the id of a person. When a question is handed to someone, the event does not say to whom.
 - The Sensei key.
 
 This is not left to care. `data` is built from the list above: a field that is not on the list for its kind is left out, and a value is kept only when it is a number, a yes or no, or a short word made of small letters, digits and a few marks. A sentence cannot pass, and neither can anything that looks like a key. The list is `ALLOWED` in `src/telemetry/telemetry.ts`, and the tests check it.

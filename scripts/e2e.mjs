@@ -167,24 +167,185 @@ async function atWork(browser) {
       await fits(page, "The item page");
     });
 
+    // ---- asking someone else about an item that waits
+    const MINE = "a.nq[data-need]:not([data-for=other])";
+    const needsNow = () => api(address, "/api/needs-you");
+    const askedOf = (id) =>
+      [...stage.demo.fake.world.events.entries()].flatMap(([run, events]) => (stage.demo.fake.world.runs.get(run)?.run.parent_run_id === id ? events.filter((event) => event.kind === "asked") : []));
+    /** The dialog's buttons are inside the window, whatever the list holds. */
+    const buttonsInView = async (where) => {
+      const box = await page.locator("[data-dialog=ask] .dialog-foot").boundingBox();
+      assert.equal(box !== null && box.y >= 0 && box.y + box.height <= SIZE.height, true, `${where}: the dialog's buttons are in view`);
+    };
+
+    await step("the floor: a station that waits for someone else says who, in words", async () => {
+      await page.goto(address + "/");
+      const who = page.locator('.lane[data-line="issues-to-prs"] [data-waits-for]');
+      await who.waitFor();
+      assert.equal(await who.textContent(), "asks Dara Okafor");
+      const needs = await needsNow();
+      assert.equal(needs.for_others, 1, "one item of the demo was handed on before it opened");
+      assert.equal(await countShown(page, address), needs.for_you, "the count is of what waits for you");
+      await fits(page, "The floor with a station that waits for someone else");
+    });
+
+    await step("Needs you: what waits for someone else is last, under its own words, and can still be answered", async () => {
+      await page.getByRole("link", { name: /^Needs you/ }).click();
+      await page.waitForSelector("a.nq[data-for=other]");
+      assert.equal(await page.locator("[data-others]").innerText(), "Waiting for someone else");
+      const order = await page.locator("a.nq[data-need]").evaluateAll((all) => all.map((one) => one.getAttribute("data-for") ?? one.getAttribute("data-kind")));
+      assert.equal(order.at(-1), "other", "the handed-on item is the last in the list");
+      assert.equal(order.indexOf("other"), order.length - 1, "and it is the only one there");
+      assert.match(await page.locator("main").innerText(), /wait for you\. 1 waits for someone else\./);
+      const other = page.locator("a.nq[data-for=other]");
+      assert.match(await other.innerText(), /Waits for Dara Okafor/);
+      await other.click();
+      await page.waitForSelector(".nqd [data-asked]");
+      assert.match(await page.locator(".nqd [data-asked]").innerText(), /^Dara Okafor was asked, \d\d:\d\d\. You can still answer it\.$/);
+      assert.equal(await page.locator(".nqd [data-answer]").count(), 3, "it can still be answered here");
+      await fits(page, "Needs you with a handed-on item");
+    });
+
+    let handedOn = "";
+    await step("Ask someone: who can be asked, a note with its count, and the item then says who was asked", async () => {
+      await page.locator("a.nq[data-for=you]").first().click();
+      await page.waitForSelector(".nqd [data-do=ask]");
+      handedOn = await page.locator(".nqd[data-need]").getAttribute("data-need");
+      const before = await countShown(page, address);
+      await page.click(".nqd [data-do=ask]");
+      await page.waitForSelector("[data-dialog=ask] .people label");
+      const names = await page.locator("[data-dialog=ask] .people .nm").allInnerTexts();
+      assert.deepEqual(names, ["Ana Lima", "Dara Okafor", "Noor Haddad", "Sam Reed", "A person with no name"], "the people who can answer, by name, the one with no name last");
+      assert.equal(await page.locator("[data-dialog=ask] input[type=search]").count(), 0, "no search box for a few people");
+      assert.match(await page.locator("[data-dialog=ask] .people label", { hasText: "Ana Lima" }).innerText(), /it waits for you/);
+      assert.equal(await page.locator("[data-dialog=ask] .people label", { hasText: "Ana Lima" }).locator("input").isDisabled(), true);
+      const yes = page.locator("[data-dialog=ask] [data-do=ask-yes]");
+      assert.equal(await yes.isDisabled(), true, "nobody is picked yet");
+      await page.locator("[data-dialog=ask] .people label", { hasText: "Sam Reed" }).click();
+      assert.equal(await yes.innerText(), "Ask Sam Reed");
+      // A note that is too long is counted, and cannot be sent.
+      await page.fill("[data-dialog=ask] textarea", "x".repeat(501));
+      assert.equal(await page.locator("[data-note-count]").innerText(), "501 of 500");
+      assert.equal(await yes.isDisabled(), true);
+      await page.fill("[data-dialog=ask] textarea", "Is rounding each line right? 🙂");
+      assert.equal(await page.locator("[data-note-count]").innerText(), "30 of 500");
+      await buttonsInView("a few people");
+      assert.equal((await page.locator("[data-dialog=ask]").innerText()).toLowerCase().includes("email"), false, "nothing promises an email");
+      await yes.click();
+      await page.waitForSelector("[data-dialog]", { state: "detached" });
+      await page.waitForSelector(`a.nq[data-for=other][data-need="${handedOn}"]`);
+      assert.equal(await countShown(page, address) <= before - 1, true, "it no longer counts as yours");
+      assert.match(await page.locator(`.nqd[data-need="${handedOn}"] [data-asked]`).innerText(), /^Sam Reed was asked, \d\d:\d\d\. You can still answer it\.$/);
+      const written = askedOf(handedOn);
+      assert.equal(written.length, 1);
+      assert.equal(written[0].data.note, "Is rounding each line right? 🙂");
+      // The item's own page says it too.
+      await page.goto(`${address}/items/${handedOn}`);
+      await page.waitForSelector("[data-now] [data-asked]");
+      assert.match(await page.locator("[data-now]").innerText(), /^Waits for Sam Reed/);
+      assert.match(await page.locator("[data-now] [data-asked]").innerText(), /^Sam Reed was asked, /);
+      assert.equal(await page.locator("[data-now] [data-answer]").count(), 3);
+      await fits(page, "An item that was handed on");
+    });
+
+    await step("Ask someone again: the list shows who is asked now, and the question can be taken back", async () => {
+      await page.click("[data-now] [data-do=ask]");
+      await page.waitForSelector("[data-dialog=ask] .people label");
+      assert.equal(await page.locator("[data-dialog=ask] [data-ask-now]").innerText(), "It waits for Sam Reed now.");
+      const sam = page.locator("[data-dialog=ask] .people label", { hasText: "Sam Reed" });
+      assert.match(await sam.innerText(), /asked now/);
+      assert.equal(await sam.locator("input").isDisabled(), true);
+      const me = page.locator("[data-dialog=ask] .people label", { hasText: "Ana Lima" });
+      assert.match(await me.innerText(), /you$/);
+      await me.click();
+      await page.click("[data-dialog=ask] [data-do=ask-yes]");
+      await page.waitForSelector("[data-dialog]", { state: "detached" });
+      await page.waitForFunction(() => document.querySelector("[data-now] [data-asked]")?.textContent?.startsWith("You were asked"));
+      assert.match(await page.locator("[data-now]").innerText(), /^Waits for you/);
+      assert.equal(askedOf(handedOn).length, 2);
+      const mine = (await needsNow()).items.find((need) => need.id === handedOn);
+      assert.equal(mine.waits_for.you, true);
+    });
+
+    await step("Ask someone on an account with many people: a search box, and the list says when it is not whole", async () => {
+      for (const last of ["Arden", "Bakshi", "Castell", "Dvorak"]) for (const first of ["Abel", "Bea", "Chidi", "Dana", "Elio", "Farah"]) stage.demo.fake.person({ name: `${first} ${last}` });
+      await page.click("[data-now] [data-do=ask]");
+      const search = page.locator("[data-dialog=ask] input[type=search]");
+      await search.waitFor();
+      assert.equal(await page.locator("[data-dialog=ask] .people label").count(), 29, "five of the demo who can answer, and the 24 added");
+      await search.fill("dana ba");
+      assert.deepEqual(await page.locator("[data-dialog=ask] .people .nm").allInnerTexts(), ["Dana Bakshi"]);
+      await search.fill("nobody of this name");
+      assert.match(await page.locator("[data-dialog=ask] .people").innerText(), /Nobody of that name can be asked\./);
+      await buttonsInView("many people");
+      await page.keyboard.press("Escape");
+      await page.waitForSelector("[data-dialog]", { state: "detached" });
+      for (let number = 0; number < 190; number++) stage.demo.fake.person({ name: `Person ${String(number).padStart(3, "0")}` });
+      await page.click("[data-now] [data-do=ask]");
+      await page.waitForSelector("[data-dialog=ask] [data-truncated]");
+      assert.equal(await page.locator("[data-dialog=ask] [data-truncated]").innerText(), "This list is not whole. Sensei lists the first 200 people of the account.");
+      assert.equal(await page.locator("[data-dialog=ask] .people label").count(), 199, "200 listed, and one of them cannot answer");
+      await buttonsInView("200 people");
+      await fits(page, "The dialog with 200 people");
+      await page.keyboard.press("Escape");
+      await page.waitForSelector("[data-dialog]", { state: "detached" });
+    });
+
+    await step("a Sensei that cannot hand a question on: one sentence says so, then the action is on no page and everything counts as before", async () => {
+      stage.demo.fake.world.parts.people = false;
+      await page.click("[data-now] [data-do=ask]");
+      await page.locator(".toast", { hasText: "This Sensei cannot hand a waiting item's question to someone else yet." }).waitFor();
+      await page.waitForSelector("[data-dialog]", { state: "detached" });
+      await page.waitForSelector("[data-now] [data-do=ask]", { state: "detached" });
+      assert.equal(await page.locator("[data-now] [data-answer]").count(), 3, "the answers stay");
+      assert.equal((await api(address, "/api/abilities")).abilities.find((one) => one.id === "ask_someone").have, false);
+      await page.goto(address + "/needs-you");
+      await page.waitForSelector("a.nq[data-need]");
+      assert.equal(await page.locator("[data-do=ask]").count(), 0);
+      assert.equal(await page.locator("[data-others]").count(), 0, "nothing is set apart");
+      const needs = await needsNow();
+      assert.equal(needs.for_others, 0);
+      assert.equal(await countShown(page, address), needs.total);
+      await page.goto(address + "/");
+      await page.waitForSelector(".lane[data-line]");
+      assert.equal(await page.locator("[data-waits-for]").count(), 0);
+      // The routes come back. The demo does not ask its made-up Sensei again what it can do, so the walk says it.
+      stage.demo.fake.world.parts.people = true;
+      stage.demo.engine.ctx.have.ask_someone = true;
+      stage.demo.engine.ctx.hub.changed("abilities", "floor", "needs_you", "session");
+      await page.goto(address + "/needs-you");
+      await page.waitForSelector("a.nq[data-for=other]");
+      assert.equal((await needsNow()).for_others, 1);
+    });
+
+    await step("the usage events of asking say nothing about who or what", async () => {
+      const events = (await api(address, "/api/telemetry?limit=200")).items.filter((event) => event.kind === "item.asked");
+      assert.equal(events.length, 2);
+      assert.deepEqual(Object.keys(events[0].data).sort(), ["handed", "people", "waited_s", "with_note"]);
+      const text = JSON.stringify(events);
+      for (const never of ["Sam", "Reed", "Ana", "Lima", "rounding", "🙂"]) assert.equal(text.includes(never), false, `an event holds ${never}`);
+      for (const person of stage.demo.fake.world.people) assert.equal(text.includes(person.id), false, "an event holds the id of a person");
+    });
+
     await step("Needs you: J and K move, A answers, and the count goes down", async () => {
       await page.getByRole("link", { name: /^Needs you/ }).click();
       await page.waitForSelector("a.nq[data-need]");
       const before = await countShown(page, address);
-      await page.waitForFunction((many) => document.querySelectorAll("a.nq[data-need]").length === many, before);
+      // The count is of what waits for you. What waits for someone else is in the list too, after it.
+      await page.waitForFunction(([many, mine]) => document.querySelectorAll(mine).length === many, [before, MINE]);
       const first = await page.locator(".nqd[data-need]").getAttribute("data-need");
       await page.keyboard.press("j");
       await page.waitForFunction((was) => document.querySelector(".nqd[data-need]")?.getAttribute("data-need") !== was, first);
       await page.keyboard.press("k");
       await page.waitForFunction((was) => document.querySelector(".nqd[data-need]")?.getAttribute("data-need") === was, first);
-      // What holds work up comes first, an offer last.
-      const kinds = await page.locator("a.nq[data-need]").evaluateAll((all) => all.map((one) => one.getAttribute("data-kind")));
-      assert.equal(kinds.at(-1), "offer", "the offer is the last in the list");
+      // What holds work up comes first, an offer last of what waits for you.
+      const kinds = await page.locator(MINE).evaluateAll((all) => all.map((one) => one.getAttribute("data-kind")));
+      assert.equal(kinds.at(-1), "offer", "the offer is the last of what waits for you");
       await page.locator("a.nq[data-kind=item]").first().click();
       await page.waitForSelector(".nqd [data-answer]");
       assert.equal(await page.locator(".nqd [data-answer]").count(), 3, "approve, say what to change, reject");
       await page.keyboard.press("a");
-      await page.waitForFunction((was) => document.querySelectorAll("a.nq[data-need]").length === was - 1, before, { timeout: 30_000 });
+      await page.waitForFunction(([was, mine]) => document.querySelectorAll(mine).length === was - 1, [before, MINE], { timeout: 30_000 });
       assert.equal(await countShown(page, address), before - 1);
       await fits(page, "Needs you");
     });
@@ -212,7 +373,7 @@ async function atWork(browser) {
       assert.equal((await lineOf(OFFERED)).level.now, "asks", "reading the plan changes nothing");
       await page.click("[data-dialog=level] [data-do=plan-yes]");
       await page.waitForSelector("[data-dialog]", { state: "detached" });
-      await page.waitForFunction((was) => document.querySelectorAll("a.nq[data-need]").length === was - 1, before, { timeout: 30_000 });
+      await page.waitForFunction(([was, mine]) => document.querySelectorAll(mine).length === was - 1, [before, MINE], { timeout: 30_000 });
       const line = await lineOf(OFFERED);
       assert.equal(line.level.now, "draft");
       assert.equal(line.offer, null);

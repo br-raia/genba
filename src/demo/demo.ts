@@ -146,8 +146,8 @@ class Driver {
     fake.script(stationAgent(line.id, line.changes), change, number);
   }
 
-  /** A made-up issue gets the line's label, as if someone had put it there. */
-  start(plan: Planned, live = false, quick = false): void {
+  /** A made-up issue gets the line's label, as if someone had put it there. Answers the issue's number. */
+  start(plan: Planned, live = false, quick = false): number {
     const fake = this.#fake;
     const { line } = plan;
     const taken = fake.world.issues.get(line.repo)?.some((issue) => issue.number === plan.number) ?? false;
@@ -166,6 +166,7 @@ class Driver {
       const after = live ? 3 : this.#between(2, 20) * 60;
       this.#answerWhenAsked(line.repo, number, plan.end === "out" ? "approve" : "reject", after);
     }
+    return number;
   }
 
   #answerWhenAsked(where: string, number: number, decision: "approve" | "reject", afterSeconds: number): void {
@@ -277,6 +278,8 @@ async function demoIn(dir: string, options: DemoOptions): Promise<Demo> {
   const fake = new FakeSensei({ start: now - PAST });
   for (const repo of scene.repos) fake.repo(repo);
   for (const repo of scene.token_repos ?? []) fake.repo(repo, "token");
+  // The account's made-up people are there before Genba connects, as on an account that has them.
+  for (const person of scene.people ?? []) fake.person(person);
   // Eight days of seventeen lines cost more than the credit shown, so the past is made with plenty.
   fake.world.credits_usd = 1_000_000;
 
@@ -335,7 +338,11 @@ async function demoIn(dir: string, options: DemoOptions): Promise<Demo> {
   const random = randomFrom(482);
   const plans = scene.lines.flatMap((line) => planOf(line, now, random)).sort((a, b) => a.at - b.at);
   const numbered = new Set<string>();
+  /** The issue of each line's item that asks before it acts. */
+  const asking = new Map<string, number>();
+  const hand = handing(scene, fake, now, asking);
   for (const plan of plans) {
+    hand(plan.at);
     fake.world.clock.advanceTo(plan.at);
     if (plan.look) {
       // A few looks are enough to read the three items that failed and stop the line.
@@ -349,8 +356,11 @@ async function demoIn(dir: string, options: DemoOptions): Promise<Demo> {
       numbered.add(plan.line.repo);
       plan.number ??= firstNumber(scene, plan.line.repo, plans);
     }
-    driver.start(plan, plan.end === "works" || plan.brisk === true, plan.brisk === true);
+    const number = driver.start(plan, plan.end === "works" || plan.brisk === true, plan.brisk === true);
+    // The number may be another than the scene names, when that one was taken by then.
+    if (plan.end === "asks") asking.set(plan.line.id, number);
   }
+  hand(now);
   fake.world.clock.advanceTo(now);
   past = false;
   fake.world.credits_usd = CREDIT_SHOWN_USD;
@@ -370,6 +380,29 @@ async function demoIn(dir: string, options: DemoOptions): Promise<Demo> {
       // Only the folder this demo made is removed.
       rmSync(dir, { recursive: true, force: true });
     },
+  };
+}
+
+/**
+ * Hands on the questions the scene says were handed on, at the time it
+ * says, the way a person would have: through Sensei's own route, so the
+ * item's timeline holds it. The made-up clock only goes forward, so this
+ * is called as the past is laid out, with the time laid out so far, and
+ * once more at the end.
+ */
+function handing(scene: Scene, fake: FakeSensei, now: number, asking: Map<string, number>): (until: number) => void {
+  const left = scene.lines.flatMap((line) => (line.asks?.handed ? [{ line, at: now - line.asks.handed.minutes * MINUTE, ...line.asks.handed }] : [])).sort((a, b) => a.at - b.at);
+  return (until) => {
+    while (left.length > 0 && left[0].at <= until) {
+      const one = left[0];
+      const person = fake.world.people.find((known) => known.name === one.to && !known.removed);
+      const number = asking.get(one.line.id);
+      const kept = [...fake.world.open].map((id) => fake.world.runs.get(id)).find((run) => run?.item?.where === one.line.repo && run.item.number === number);
+      if (!person || !kept) throw new Error(`The demo cannot hand the question of ${one.line.id} to ${one.to}.`);
+      fake.world.clock.advanceTo(one.at);
+      fake.runs.ask(kept.run.id, person.id, one.note);
+      left.shift();
+    }
   };
 }
 

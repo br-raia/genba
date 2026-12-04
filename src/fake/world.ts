@@ -22,6 +22,8 @@ export interface Parts {
   pull_request: boolean;
   /** D. */
   client_events: boolean;
+  /** `GET /v1/people` and `POST /v1/runs/{id}/ask`: handing a waiting run's question to someone else. */
+  people: boolean;
 }
 
 export const ALL_PARTS: Parts = {
@@ -31,6 +33,7 @@ export const ALL_PARTS: Parts = {
   me: true,
   pull_request: true,
   client_events: true,
+  people: true,
 };
 
 export interface ScriptFile {
@@ -127,6 +130,15 @@ export interface Kept {
   item: RunItem | null;
 }
 
+/** A person of the account. `name` is as it was typed: one that is an email address is never answered. */
+export interface FakePerson {
+  id: string;
+  name: string | null;
+  /** A raw word: `admin`, `developer`, `user`, `ops`, `security`. */
+  role: string;
+  removed: boolean;
+}
+
 export const USER_ID = "00000000-0000-4000-8000-00000000a11a";
 export const PROJECT_ID = "00000000-0000-4000-8000-0000000b0b0b";
 
@@ -145,6 +157,12 @@ export class World {
   readonly repos: Repo[] = [];
   readonly issues = new Map<string, Issue[]>();
   readonly schedules = new Map<string, Schedule>();
+  /** The account's people. The first made the key. */
+  readonly people: FakePerson[] = [{ id: USER_ID, name: "Ana Lima", role: "admin", removed: false }];
+  /** The person who made the key. Null: nobody did. */
+  keyMaker: string | null = USER_ID;
+  /** Seconds a wait takes to show on a run's timeline. More than none: a question asked at once is refused, as on a slow Sensei. */
+  waitShowsAfter_s = 0;
   credits_usd = 212.4;
   pullReads: PullReads = "at_once";
   /** Called when a run that has no parent finishes. */

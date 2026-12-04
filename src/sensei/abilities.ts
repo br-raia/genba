@@ -6,7 +6,7 @@
 import type { Ability, AbilityId } from "../shared/api.js";
 import type { SenseiClient } from "./client.js";
 import { toProblem } from "./errors.js";
-import type { Definition, Run } from "./types.js";
+import type { Definition, People, Run } from "./types.js";
 
 /** What it means for a person when Sensei lacks an ability. One sentence each. */
 export const WITHOUT: Record<AbilityId, string> = {
@@ -18,6 +18,7 @@ export const WITHOUT: Record<AbilityId, string> = {
   pull_request_fate:
     "This Sensei cannot say what became of a pull request yet, so say how it turned out on the item.",
   usage_events: "This Sensei does not take usage events yet, so Genba keeps them here and tries again later.",
+  ask_someone: "This Sensei cannot hand a waiting item's question to someone else yet.",
 };
 
 const NOT_KNOWN: Record<AbilityId, string> = {
@@ -27,9 +28,10 @@ const NOT_KNOWN: Record<AbilityId, string> = {
   whoami: "Genba could not check whether this Sensei says who you are.",
   pull_request_fate: "Genba will know whether this Sensei says what became of a pull request once a line has an item.",
   usage_events: "Genba could not check whether this Sensei takes usage events.",
+  ask_someone: "Genba could not check whether this Sensei can hand a waiting item's question to someone else.",
 };
 
-export const ABILITY_IDS: AbilityId[] = ["step_policy", "sources", "rules", "whoami", "pull_request_fate", "usage_events"];
+export const ABILITY_IDS: AbilityId[] = ["step_policy", "sources", "rules", "whoami", "pull_request_fate", "usage_events", "ask_someone"];
 
 export type Have = Record<AbilityId, boolean | null>;
 
@@ -40,6 +42,7 @@ export const NOTHING_KNOWN: Have = {
   whoami: null,
   pull_request_fate: null,
   usage_events: null,
+  ask_someone: null,
 };
 
 /** Everything on: what the demo's Sensei has. */
@@ -50,6 +53,7 @@ export const EVERYTHING: Have = {
   whoami: true,
   pull_request_fate: true,
   usage_events: true,
+  ask_someone: true,
 };
 
 export function describe(have: Have): Ability[] {
@@ -119,14 +123,33 @@ export function fateFrom(runs: Run[]): boolean | null {
   return runs.some((run) => "pull_request" in run);
 }
 
-export async function detect(client: SenseiClient): Promise<Have> {
-  const [step_policy, sources, rules, whoami, usage_events, runs] = await Promise.all([
+/** What was found, and the people Sensei answered with while it was asked: they are kept, not asked for twice. */
+export interface Detected {
+  have: Have;
+  people: People | null;
+}
+
+/**
+ * Asks which routes are there. Every probe is a read, or a check that
+ * saves nothing: whether Sensei can hand a question on is told by reading
+ * its people, never by asking anyone.
+ */
+export async function detectAll(client: SenseiClient): Promise<Detected> {
+  let people: People | null = null;
+  const [step_policy, sources, rules, whoami, usage_events, ask_someone, runs] = await Promise.all([
     stepPolicy(client),
     there(() => client.sources()),
     there(() => client.rules()),
     there(() => client.me()),
     there(() => client.sentEvents(1)),
+    there(async () => {
+      people = await client.people();
+    }),
     client.runs({ limit: 1 }).catch(() => [] as Run[]),
   ]);
-  return { step_policy, sources, rules, whoami, pull_request_fate: fateFrom(runs), usage_events };
+  return { have: { step_policy, sources, rules, whoami, pull_request_fate: fateFrom(runs), usage_events, ask_someone }, people };
+}
+
+export async function detect(client: SenseiClient): Promise<Have> {
+  return (await detectAll(client)).have;
 }

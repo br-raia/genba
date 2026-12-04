@@ -40,6 +40,9 @@ genba status               say how each line is doing
 genba needs                list what waits for you
 genba answer <item> approve|correct|reject [words]
                            answer an item that waits
+genba people               list who can be asked about an item that waits
+genba ask <item> <person> [note words]
+                           hand an item's question to someone else
 genba send <line> <issue>  send one issue to a line
 genba pause <line>         pause a line
 genba resume <line>        start a line again, also one that stopped itself
@@ -120,6 +123,16 @@ All of this can be done in a terminal too, with the commands above. A command th
 
 [docs/stage-3.md](docs/stage-3.md) has the rules in full.
 
+## Asking someone else
+
+An item that waits for a person can be handed to someone else on the account who can answer it: "Ask someone" beside the answers, a name from the list, and a note if you want one. The item then says who was asked and when. It stays in Needs you, after the things that wait for you, and you can still answer it yourself.
+
+![Asking someone else about an item that waits](docs/pictures/ask-dialog.png)
+
+In a terminal, `genba people` lists who can be asked and `genba ask <item> <person>` asks them. Sensei tells the person the way it tells anyone that an item waits. On a Sensei that cannot do this yet, the action is not shown.
+
+[docs/ask.md](docs/ask.md) has the rules in full.
+
 ## Usage events
 
 Genba records what is done in it (a line turned on, an item answered, a page viewed) and sends that to Sensei, never the text of an issue or a pull request, code, file names, what you typed, or the key. They are on unless you turn them off with `GENBA_TELEMETRY=off` or `DO_NOT_TRACK=1`, and a demo never sends any.
@@ -144,6 +157,7 @@ npm run shots      saves a picture of every page at 1280x800 and at 1024x640
 
 - [The plan](docs/plan.md)
 - [A line that stops itself, what a line may do, a pull request's fate, the commands](docs/stage-3.md)
+- [Asking someone else about an item that waits](docs/ask.md)
 - [The API between the pages and the engine](docs/internal-api.md)
 - [Usage events](docs/telemetry.md)
 - [The mock screens](design/), drawn by `design/build.cjs` (`node design/build.cjs` writes the pages; open any `.html` file)

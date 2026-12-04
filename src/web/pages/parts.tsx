@@ -8,7 +8,7 @@ import type { Done, FloorStation, ItemDetail, ItemDone, ItemStation, Plan, PullR
 import type { Level } from "../../shared/rules.js";
 import { Link, useAct, useApp, useRead, useWidth } from "../ctx.js";
 import { C, FileBars, Glyph, Icon, Mark, stationIcon, type IconName } from "../draw.js";
-import { count, cut, duration, moment, money, since, stopTone, type Tone } from "../lib/format.js";
+import { asksWord, count, cut, duration, moment, money, since, stopTone, type Tone } from "../lib/format.js";
 import type { Decision } from "../lib/keys.js";
 import { lettersIn, miniLayout } from "../lib/layout.js";
 import { to } from "../lib/route.js";
@@ -159,7 +159,7 @@ function stops(item: ItemDetail, now: number): Stop[] {
       tone: look.tone,
       reached: look.reached,
       done: station.state === "passed",
-      under: look.word ?? (station.cost_usd !== null && station.cost_usd > 0 ? money(station.cost_usd) : null),
+      under: (station.state === "asks" ? asksWord(item.waits_for) : look.word) ?? (station.cost_usd !== null && station.cost_usd > 0 ? money(station.cost_usd) : null),
       underTone: look.tone === "ask" ? "ask" : look.tone === "bad" ? "bad" : look.tone === "work" ? "work" : "mute",
       above: waited ? `waiting ${waited}` : station.seconds !== null && station.seconds > 0 ? duration(station.seconds) : null,
       tries: station.tries,
@@ -385,7 +385,22 @@ export interface Pressed {
  * The buttons that answer a question: approve, say what to change, reject.
  * `pressed` lets the page's keys press them.
  */
-export function AnswerButtons({ id, question, pressed = null, big = false, wide = false }: { id: string; question: Question; pressed?: Pressed | null; big?: boolean; wide?: boolean }) {
+export function AnswerButtons({
+  id,
+  question,
+  pressed = null,
+  big = false,
+  wide = false,
+  extra = null,
+}: {
+  id: string;
+  question: Question;
+  pressed?: Pressed | null;
+  big?: boolean;
+  wide?: boolean;
+  /** A second action shown after the answers, such as asking someone else. */
+  extra?: ReactNode;
+}) {
   const { say } = useApp();
   const act = useAct();
   const [writing, setWriting] = useState(false);
@@ -466,6 +481,7 @@ export function AnswerButtons({ id, question, pressed = null, big = false, wide 
           {choice.label} <kbd>{choice.key}</kbd>
         </button>
       ))}
+      {extra}
       <ProblemLine problem={act.problem} />
     </>
   );
