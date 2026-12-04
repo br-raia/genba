@@ -4,9 +4,15 @@ Genba (現場) is the place where the work is really done, and where a manager g
 
 This is an open-source control room for standing lines of work on Sensei. A line takes work in (a labelled issue, a failed check, a Monday morning), passes it through checked stations, asks a person only where it must, and puts out pull requests. Sensei runs the lines. Genba writes them, shows the floor, collects what needs a person, and keeps the numbers.
 
-Genba starts, reads the lines, talks to Sensei and shows them in the browser: the floor, each station, each item's journey, what needs you, the numbers, the sources and the settings. The picture below is the design the pages follow.
+Genba starts, reads the lines, talks to Sensei and shows them in the browser: the floor, each station, each item's journey, what needs you, the numbers, the sources and the settings. The pictures are of the demo, with made-up data.
 
-![The floor](design/1-floor.png)
+![The floor: three lines, their stations, and the one thing that needs a person](docs/pictures/floor-few.png)
+
+![An item's journey: where it is, what was checked, the change, and the question](docs/pictures/item-waiting.png)
+
+With many lines the floor sorts itself by what needs attention.
+
+![The floor with seventeen lines](docs/pictures/floor-many.png)
 
 ## Try it
 
