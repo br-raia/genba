@@ -316,7 +316,11 @@ export class Runs {
     };
     world.credits_usd = round(world.credits_usd - usd);
     const end = script.end ?? "pass";
-    if (end === "fail") return this.#finish(kept, "failed", script.why ?? "The work could not be finished.");
+    if (end === "fail") {
+      const words = script.why === undefined ? "The work could not be finished." : script.why;
+      // An empty reason is a failure Sensei gives no reason for.
+      return this.#finish(kept, "failed", script.code ? (words ? `${script.code}: ${words}` : script.code) : words || undefined);
+    }
 
     if (kept.kind === "agent") {
       if (end === "ask" && run.attempts === 1) {
@@ -401,22 +405,36 @@ export class Runs {
         branch,
         draft: run.policy.draft === true,
         closes: typeof run.policy.closes === "number" ? run.policy.closes : null,
+        seen: null,
+        read_at: null,
       };
       world.pulls.set(pull.url, pull);
       Object.assign(result, { pr_url: pull.url, delivery: "pull_request" });
       kept.pull = pull.url;
       const fate = kept.script.fate;
-      if (fate) {
-        world.clock.later(fate.after_s * 1000, () => {
-          pull.state = fate.state;
-          if (fate.state === "merged") pull.merged_at = world.clock.iso();
-          else pull.closed_at = world.clock.iso();
-        });
-      }
+      if (fate && "checks" in fate) pull.checks = fate.checks;
+      else if (fate) world.clock.later(fate.after_s * 1000, () => this.movePull(pull.url, fate.state));
     }
     run.result = result;
     world.emit(run.id, "change", { branch, pr_url: result.pr_url, diff_stat: result.diff_stat });
     this.#finish(kept, status);
+  }
+
+  /**
+   * What happens to a pull request on GitHub: someone merges it, closes it,
+   * its checks fail or pass, or it is gone. A run shows it once Sensei has
+   * read it again. For tests and the demo.
+   */
+  movePull(url: string, to: "merged" | "closed" | "failing" | "passed" | "missing"): Pull {
+    const pull = this.world.pulls.get(url);
+    if (!pull) throw new Error(`The fake has no pull request ${url}.`);
+    if (to === "failing" || to === "passed") pull.checks = to;
+    else {
+      pull.state = to;
+      if (to === "merged") pull.merged_at = this.world.clock.iso();
+      if (to === "closed") pull.closed_at = this.world.clock.iso();
+    }
+    return pull;
   }
 
   #finish(kept: Kept, status: string, error?: string): void {

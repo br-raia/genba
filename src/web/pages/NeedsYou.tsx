@@ -4,15 +4,16 @@
  * the answer. A, C and R answer; J and K move.
  */
 import { useEffect, useRef, useState } from "react";
-import type { Done, ItemDetail, LineDetail, Need, NeedsYouResponse } from "../../shared/api.js";
+import type { ItemDetail, LineDetail, Need, NeedsYouResponse } from "../../shared/api.js";
 import { withQuery } from "../api.js";
-import { Link, useAct, useApp, useRead } from "../ctx.js";
+import { Link, useApp, useRead } from "../ctx.js";
 import { C, Glyph, Tiny } from "../draw.js";
 import { typingIn } from "../frame.js";
 import { since } from "../lib/format.js";
 import { needsYouKey } from "../lib/keys.js";
 import { to, type Route } from "../lib/route.js";
 import { Loading, PageProblem, Pager, ProblemLine } from "../ui.js";
+import { Ladder, NumberChips, OfferButtons, ResumeButton } from "./May.js";
 import { AnswerButtons, ChangeCard, Checked, Head, Journey, QuestionWords, Strip, type Pressed } from "./parts.js";
 
 type NeedsRoute = Extract<Route, { page: "needs_you" }>;
@@ -66,16 +67,15 @@ function ItemNeed({ need, pressed }: { need: Extract<Need, { kind: "item" }>; pr
 
 /** A line that stopped: why, and what to do. */
 function LineNeed({ need }: { need: Extract<Need, { kind: "line" }> }) {
-  const { say } = useApp();
   const line = useRead<LineDetail>(`/api/lines/${enc(need.line)}`, [`line:${need.line}`]);
-  const act = useAct();
-  const last = line.data?.needs?.item ?? null;
+  // The item that failed last is the one to look at before the line starts again.
+  const last = need.stopped?.items[0] ?? null;
   return (
     <div className="card nqd" data-need={need.id}>
       <div className="rh">
         <b>{need.line_name}</b>
         <span className="pill bad">stopped</span>
-        <Link className="lnk" to={to.line(need.line)}>
+        <Link className="lnk" to={to.line(need.line, "may")}>
           Open the line
         </Link>
       </div>
@@ -90,20 +90,36 @@ function LineNeed({ need }: { need: Extract<Need, { kind: "line" }> }) {
               Look at {last.ref}
             </Link>
           )}
-          <button
-            type="button"
-            className="btn big primary"
-            disabled={act.busy}
-            data-do="resume"
-            onClick={async () => {
-              const done = await act.run<Done>("POST", `/api/lines/${enc(need.line)}/resume`);
-              if (done) say(done.sentence);
-            }}
-          >
-            <Glyph name="play" s={14} c="#fff" w={2.2} /> Resume the line
-          </button>
+          <ResumeButton line={need.line} size="big" words="Resume the line" />
         </div>
-        <ProblemLine problem={act.problem} />
+      </div>
+    </div>
+  );
+}
+
+/** An offer to let a line do more: its numbers, and yes or no. */
+function OfferNeed({ need }: { need: Extract<Need, { kind: "offer" }> }) {
+  return (
+    <div className="card nqd" data-need={need.id}>
+      <div className="rh">
+        <b>{need.line_name}</b>
+        <span className="pill ask">an offer</span>
+        <Link className="lnk" to={to.line(need.line, "may")}>
+          Open the line
+        </Link>
+      </div>
+      <div className="nqr">
+        <Ladder now={need.offer.from} offered={need.offer.to} small />
+      </div>
+      <NumberChips numbers={need.offer.numbers} />
+      <div className="nqa">
+        <div className="words">
+          <p className="qq">{need.offer.sentence}</p>
+          <p className="why">{need.offer.rule} Nothing changes until you accept.</p>
+        </div>
+        <div className="act-row across">
+          <OfferButtons offer={need.offer} name={need.line_name} big />
+        </div>
       </div>
     </div>
   );
@@ -153,7 +169,7 @@ export function NeedsYouPage({ route }: { route: NeedsRoute }) {
         <div className="card empty" data-empty>
           <Glyph name="check" s={30} c={C.done} w={2.4} />
           <p className="qq">Nothing needs you.</p>
-          <p className="mute">When a station asks or a line stops, it shows here.</p>
+          <p className="mute">When a station asks, a line stops, or a line can be offered more, it shows here.</p>
           <div className="row-btns">
             <Link className="btn" to={to.floor()}>
               Go to the floor
@@ -190,7 +206,7 @@ export function NeedsYouPage({ route }: { route: NeedsRoute }) {
               return (
                 <li key={need.id}>
                   <Link
-                    className={`nq ${need.kind === "item" ? "ask" : "bad"}${open?.id === need.id ? " on" : ""}`}
+                    className={`nq ${need.kind === "line" ? "bad" : "ask"}${open?.id === need.id ? " on" : ""}`}
                     to={to.needsYou(need.id)}
                     aria-current={open?.id === need.id ? "true" : undefined}
                     data-need={need.id}
@@ -220,6 +236,7 @@ export function NeedsYouPage({ route }: { route: NeedsRoute }) {
         </div>
         {open?.kind === "item" && <ItemNeed key={open.id} need={open} pressed={pressed} />}
         {open?.kind === "line" && <LineNeed key={open.id} need={open} />}
+        {open?.kind === "offer" && <OfferNeed key={open.id} need={open} />}
       </div>
     </>
   );

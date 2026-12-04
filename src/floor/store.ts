@@ -6,8 +6,21 @@
  */
 import type { ItemBrief, ItemState } from "../shared/api.js";
 import type { StationRef } from "../lines/compile.js";
+import { RECENT_ITEMS } from "../shared/rules.js";
 import type { PullRequest, Run } from "../sensei/types.js";
-import { cut, fingerprint, outline, type Detail } from "./read.js";
+import { codeOf, cut, fateOf, fingerprint, onlyFateMoved, outline, pullOf, type Detail } from "./read.js";
+
+/** How an item failed, from what Sensei gives. */
+export interface Failed {
+  /** The step that failed, as Sensei names it. */
+  step: string | null;
+  /** The code the item's own error starts with: `step_failed`, `budget_usd`. `unknown` when it starts with none. */
+  kind: string;
+  /** The error of the step that failed, as Sensei gave it. Null: it gave none, or the step was not read yet. */
+  reason: string | null;
+  /** Whether the step that failed was read, so `reason` is what Sensei has. */
+  read: boolean;
+}
 
 export interface Item {
   id: string;
@@ -22,6 +35,16 @@ export interface Item {
   cost_usd: number;
   worked_s: number;
   asked: number;
+  /** False when Sensei did not say how often a person was asked. */
+  asked_known: boolean;
+  /** True when a station worked on it again after a person said what to change. Null: its stations were not read. */
+  corrected: boolean | null;
+  /** Set on an item that failed. */
+  failed: Failed | null;
+  /** True when the item had already ended when Genba first saw it. */
+  ended_unseen: boolean;
+  /** True when a person said no to its change. Kept on the item, so it holds when the detail is let go. */
+  rejected: boolean;
   try: boolean;
   started_at: string;
   run_started_at: string | null;
@@ -63,6 +86,11 @@ export interface Bucket {
   usd: number;
   prs: number;
   merged: number;
+  /** Pull requests closed without merging, still open, open with failing checks, and with a fate Sensei has not said. */
+  closed: number;
+  open: number;
+  checks_failing: number;
+  pr_unknown: number;
   pr_usd: number;
   worked_s: number;
   /** Idle seconds of items that asked a person, and of items that did not. */
@@ -101,6 +129,10 @@ const emptyBucket = (): Bucket => ({
   usd: 0,
   prs: 0,
   merged: 0,
+  closed: 0,
+  open: 0,
+  checks_failing: 0,
+  pr_unknown: 0,
   pr_usd: 0,
   worked_s: 0,
   waited_person_s: 0,
@@ -111,7 +143,7 @@ const emptyBucket = (): Bucket => ({
 
 const LIVE: ItemState[] = ["waiting_to_start", "working", "needs_person"];
 const MOST_WHYS = 12;
-const MOST_RECENT = 30;
+const MOST_RECENT = RECENT_ITEMS;
 
 export const isLive = (item: Pick<Item, "state">): boolean => LIVE.includes(item.state);
 
@@ -182,6 +214,16 @@ export class FloorStore {
     return (this.#recent.get(line) ?? []).flatMap((id) => this.#items.get(id) ?? []);
   }
 
+  /** The `created_at` of the newest item of a line that Genba holds. Empty when it holds none. */
+  newest(line: string): string {
+    let newest = "";
+    for (const id of [...this.live(line), ...(this.#recent.get(line) ?? [])]) {
+      const at = this.#items.get(id)?.started_at ?? "";
+      if (at > newest) newest = at;
+    }
+    return newest;
+  }
+
   /** Every item that has not finished, over all lines, tries among them. */
   allLive(): Item[] {
     const out: Item[] = [];
@@ -201,17 +243,24 @@ export class FloorStore {
    * Takes in a run as a list gives it. Returns the item and whether
    * anything about it changed, or null for a run that is not kept.
    */
-  take(line: string, run: Run, stations: StationRef[], seenAt: string): { item: Item; changed: boolean; fresh: boolean } | null {
+  take(
+    line: string,
+    run: Run,
+    stations: StationRef[],
+    seenAt: string,
+    opening = false,
+  ): { item: Item; changed: boolean; fresh: boolean; /** Only what became of the pull request moved. */ fate_only: boolean } | null {
     const before = this.#items.get(run.id);
     const print = fingerprint(run);
-    if (before && before.fingerprint === print) return { item: before, changed: false, fresh: false };
+    if (before && before.fingerprint === print) return { item: before, changed: false, fresh: false, fate_only: false };
+    const fateOnly = before !== undefined && onlyFateMoved(before.fingerprint, print);
     if (!before && run.created_at <= (this.#letGoBefore.get(line) ?? "")) return null;
 
     const read = outline(run, stations);
     const issue = run.item ?? null;
     const input = (run.input?.issue ?? null) as { number?: unknown; title?: unknown; url?: unknown } | null;
     const number = issue?.number ?? (typeof input?.number === "number" ? input.number : null);
-    const rejected = before?.detail?.rejected === true && read.state === "failed";
+    const rejected = (before?.rejected === true || before?.detail?.rejected === true) && read.state === "failed";
     const state = rejected ? "sent_back" : read.state;
     const since =
       state === before?.state && read.station === before.station
@@ -229,6 +278,11 @@ export class FloorStore {
       cost_usd: run.usage?.usd ?? 0,
       worked_s: run.usage?.seconds ?? 0,
       asked: (run.usage?.asked as number | undefined) ?? 0,
+      asked_known: typeof run.usage?.asked === "number",
+      corrected: before?.corrected ?? null,
+      failed: state === "failed" ? { step: read.failed_step, kind: codeOf(run.error) ?? "unknown", reason: before?.failed?.reason ?? null, read: before?.failed?.read ?? false } : null,
+      ended_unseen: before ? before.ended_unseen : opening && !LIVE.includes(state),
+      rejected,
       try: run.policy?.dry_run === true,
       started_at: run.created_at,
       run_started_at: run.started_at,
@@ -237,7 +291,8 @@ export class FloorStore {
       steps: read.steps,
       why: before?.detail?.why ?? read.why,
       pr_url: read.pr_url ?? before?.pr_url ?? null,
-      pull: run.pull_request ?? null,
+      // A Sensei that leaves the key out of one answer has not said the pull request is gone.
+      pull: pullOf(run) ?? ("pull_request" in run ? null : (before?.pull ?? null)),
       outcome: run.outcome ?? null,
       outcome_note: cut(run.outcome_note, 300),
       outcome_at: run.outcome_at ?? null,
@@ -245,7 +300,8 @@ export class FloorStore {
       schedule_id: run.schedule_id ?? null,
       fingerprint: print,
       detail: before?.detail ?? null,
-      detail_print: before?.detail_print ?? null,
+      // A pull request that was merged or closed leaves what was read of the stations as good as it was.
+      detail_print: fateOnly && before.detail_print === before.fingerprint ? print : (before?.detail_print ?? null),
       counted: before?.counted ?? null,
     };
     this.#items.set(item.id, item);
@@ -257,7 +313,7 @@ export class FloorStore {
     } else if (this.#sorted) {
       this.#sorted[this.#sorted.indexOf(before)] = item;
     }
-    return { item, changed: true, fresh: !before };
+    return { item, changed: true, fresh: !before, fate_only: fateOnly };
   }
 
   /** Keeps what was read of an item's stations. */
@@ -268,10 +324,14 @@ export class FloorStore {
     item.detail_print = item.fingerprint;
     item.pr_url = detail.pr_url ?? item.pr_url;
     if (detail.why) item.why = detail.why;
+    item.corrected = detail.corrected;
     if (detail.rejected && item.state === "failed") {
       item.state = "sent_back";
       item.station = rejectedAt(stations, item.station);
+      item.failed = null;
+      item.rejected = true;
     }
+    if (item.failed) item.failed = { ...item.failed, reason: detail.failed_with, read: true };
     if (item.state === "needs_person" && detail.waiting_since) item.since = detail.waiting_since;
     if (detail.question?.station) item.station = detail.question.station;
     this.#count(item, stations);
@@ -333,7 +393,13 @@ export class FloorStore {
     if (item.pr_url) {
       add.prs = 1;
       add.pr_usd = item.cost_usd;
-      if (item.pull?.state === "merged") add.merged = 1;
+      const fate = fateOf(item.pull);
+      if (fate === "merged") add.merged = 1;
+      else if (fate === "closed") add.closed = 1;
+      else if (fate === "open" || fate === "checks_failing") {
+        add.open = 1;
+        if (fate === "checks_failing") add.checks_failing = 1;
+      } else add.pr_unknown = 1;
     }
     add.worked_s = item.worked_s;
     const lasted = (Date.parse(item.finished_at) - Date.parse(item.started_at)) / 1000;
@@ -379,7 +445,7 @@ export class FloorStore {
       // Days come and go in order, so the oldest is the first.
       while (days.size > this.#days) days.delete([...days.keys()].sort()[0]);
     }
-    for (const key of ["items", "out", "sent_back", "stopped", "cancelled", "usd", "prs", "merged", "pr_usd", "worked_s", "waited_person_s", "waited_other_s"] as const) {
+    for (const key of ["items", "out", "sent_back", "stopped", "cancelled", "usd", "prs", "merged", "closed", "open", "checks_failing", "pr_unknown", "pr_usd", "worked_s", "waited_person_s", "waited_other_s"] as const) {
       bucket[key] = Math.max(0, bucket[key] + sign * add[key]);
     }
     for (const [id, count] of Object.entries(add.stations)) {

@@ -9,6 +9,7 @@ import { existsSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { sendItem } from "../actions/items.js";
 import { pauseLine, resumeLine, stopAll } from "../actions/lines.js";
@@ -19,6 +20,7 @@ import { explain, Refusal } from "../refusal.js";
 import { GenbaServer } from "../server/server.js";
 import type { LineState } from "../shared/api.js";
 import { HELP, parseArgs, type Args, type Command } from "./args.js";
+import { commandCode, lineNamed, runCommand, type Io } from "./commands.js";
 
 /** The port Genba asks for first. */
 const USUAL_PORT = 4747;
@@ -98,22 +100,35 @@ async function serve(args: Args): Promise<void> {
   process.once("SIGTERM", stop);
 }
 
-/** The line a person named, by its id or by its name. */
-function lineNamed(engine: Engine, text: string): string {
-  const lines = engine.ctx.lines();
-  const found = lines.find((line) => line.id === text) ?? lines.find((line) => line.name.toLowerCase() === text.toLowerCase());
-  if (!found) throw new Refusal("not_found", `There is no line ${text} here. genba status lists the lines.`, 404);
-  return found.id;
+/** Asks yes or no in the terminal. Anything but y or yes is a no. */
+async function ask(question: string): Promise<boolean> {
+  const terminal = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = (await terminal.question(`${question} (y/n) `)).trim().toLowerCase();
+    return answer === "y" || answer === "yes";
+  } finally {
+    terminal.close();
+  }
 }
+
+const IO: Io = {
+  say: (line) => console.log(line),
+  // Only a person at a terminal is asked. A script passes --yes.
+  ask: process.stdin.isTTY && process.stdout.isTTY ? ask : null,
+  wait: (ms) => new Promise((done) => setTimeout(done, ms)),
+};
 
 async function act(args: Args, command: Exclude<Command, { name: "serve" | "help" | "version" }>): Promise<void> {
   const engine = engineFor(folderOf(args));
+  let ok = false;
   try {
     await engine.connect();
     const { ctx } = engine;
     if (ctx.signIn.state !== "ok") throw new Refusal("not_signed_in", ctx.signIn.sentence, 409);
     // One look at Sensei, so what is said and what is refused go by how things are now.
     await engine.watcher.round();
+    // A line whose last items failed while no Genba was open is stopped now, as a Genba that stays open would: that takes a look or two more, for the reason.
+    for (let more = 0; more < 2 && engine.watcher.deciding; more++) await engine.watcher.round();
     if (ctx.stale) throw new Refusal("sensei_unreachable", ctx.stale, 503);
     switch (command.name) {
       case "status": {
@@ -139,8 +154,13 @@ async function act(args: Args, command: Exclude<Command, { name: "serve" | "help
         if (result.could_not.length > 0) process.exitCode = 1;
         break;
       }
+      default:
+        await runCommand(engine, command, IO);
     }
+    ok = process.exitCode === undefined || process.exitCode === 0;
   } finally {
+    // Which command, and whether it went through. Never what was typed after it.
+    engine.ctx.telemetry.record("command.used", {}, { command: commandCode(command), ok });
     engine.close();
   }
 }

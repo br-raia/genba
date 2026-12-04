@@ -6,7 +6,7 @@ This is an open-source control room for standing lines of work on Sensei. A line
 
 Genba starts, reads the lines, talks to Sensei and shows them in the browser: the floor, each station, each item's journey, what needs you, the numbers, the sources and the settings. The pictures are of the demo, with made-up data.
 
-![The floor: three lines, their stations, and the one thing that needs a person](docs/pictures/floor-few.png)
+![The floor: three lines, their stations, what needs a person, and a line that stopped itself](docs/pictures/floor-few.png)
 
 ![An item's journey: where it is, what was checked, the change, and the question](docs/pictures/item-waiting.png)
 
@@ -37,11 +37,26 @@ Genba signs in the way the `sensei` command does. It reads `SENSEI_API_KEY`, or 
 ```
 genba                      start Genba here and open it in the browser
 genba status               say how each line is doing
+genba needs                list what waits for you
+genba answer <item> approve|correct|reject [words]
+                           answer an item that waits
 genba send <line> <issue>  send one issue to a line
 genba pause <line>         pause a line
-genba resume <line>        resume a line
+genba resume <line>        start a line again, also one that stopped itself
 genba stop-all             pause every line
+genba plan <line>          check a line's file against Sensei
+genba push <line>          show the plan, ask, then send the line to Sensei
+genba try <line> <issue>...
+                           try a line on 1 to 5 issues, opening nothing
+genba numbers <line>       say a line's numbers
+genba may <line>           say what a line may do, and the offer if it has one
+genba may <line> accept    say yes to the offer
+genba may <line> decline   say no to the offer
+genba may <line> lower [level]
+                           let the line do less
+genba may <line> raise     step up from only proposing
 
+  --yes            do not ask before a change
   --dir <folder>   the folder with lines/ in it (default: this folder)
   --port <number>  the port to listen on (default: 4747, or the next free one)
   --demo           show a made-up floor, with no Sensei key
@@ -83,6 +98,28 @@ Genba shows what turning a line on would make on Sensei before it makes anything
 
 Genba keeps its own notes in `.genba/` beside `lines/`, as plain files. The folder ignores itself in git. The Sensei key is never kept there.
 
+## A line that stops itself
+
+When the same station of a line fails for the same reason three items in a row, Genba pauses the line on Sensei, so it does not spend on a fourth. The floor says why at the station that stopped, Needs you holds the line, and one action starts it again. After that it takes three new failures to stop it again.
+
+"The same reason" is decided from what Sensei gives: the step that failed, the kind of failure, and the reason's code. Where the reason has no code, its text must be the same letter for letter.
+
+Genba applies this only while it is open. If the failures happen while it is closed, it stops the line when it next opens, and says so. Sensei's own limits hold always.
+
+## What a line may do
+
+A line is on one of four steps: it only proposes, it asks before it pushes, it opens a draft pull request, or it opens a pull request. Genba never merges.
+
+![What a line may do: four steps, the one the line is on, and the offer](docs/pictures/line-may.png)
+
+When 20 items in a row came out without a correction, Genba offers the next step, with the line's own numbers beside the offer. A person accepts or declines. Nothing is raised by itself, and a person can lower a line at any time. Accepting shows the same plan as any other change to a line, changes the line's file, and sends it to Sensei. The number 20 can be changed in Settings, under Limits.
+
+When Sensei says what became of a pull request, the item's page shows it (open, merged, closed without merging, checks failing) and Numbers counts it for each line. Sensei does not say yet that a pull request was reverted, so Genba does not count reverts.
+
+All of this can be done in a terminal too, with the commands above. A command that changes something on Sensei shows the plan and asks first, unless it is given `--yes`.
+
+[docs/stage-3.md](docs/stage-3.md) has the rules in full.
+
 ## Usage events
 
 Genba records what is done in it (a line turned on, an item answered, a page viewed) and sends that to Sensei, never the text of an issue or a pull request, code, file names, what you typed, or the key. They are on unless you turn them off with `GENBA_TELEMETRY=off` or `DO_NOT_TRACK=1`, and a demo never sends any.
@@ -106,6 +143,7 @@ npm run shots      saves a picture of every page at 1280x800 and at 1024x640
 `npm run e2e` and `npm run shots` build first, then start the demo themselves in an empty temporary home folder, so they read no Sensei key and reach no Sensei. They use the Chromium that Playwright keeps on your machine (`npx playwright install chromium` gets it once). The pictures go to `/tmp/genba/shots`.
 
 - [The plan](docs/plan.md)
+- [A line that stops itself, what a line may do, a pull request's fate, the commands](docs/stage-3.md)
 - [The API between the pages and the engine](docs/internal-api.md)
 - [Usage events](docs/telemetry.md)
 - [The mock screens](design/), drawn by `design/build.cjs` (`node design/build.cjs` writes the pages; open any `.html` file)

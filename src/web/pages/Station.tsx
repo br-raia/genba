@@ -14,6 +14,7 @@ import { count, cut, itemTone, itemWord, lampTone, lineTone, moment, money, perc
 import { lettersIn } from "../lib/layout.js";
 import { to, type Route, type StationTab } from "../lib/route.js";
 import { Chips, Dialog, Help, Lacks, Loading, PageProblem, Pager, ProblemLine, Seg, Switch } from "../ui.js";
+import { MayTab } from "./May.js";
 import { PlanDialog } from "./parts.js";
 
 type StationRoute = Extract<Route, { page: "station" }>;
@@ -729,7 +730,7 @@ export function StationPage({ route }: { route: StationRoute }) {
   const found = line.data;
   const here = found.stations.find((one) => one.id === station) ?? null;
   const tabTo = (tab: StationTab): string => (station ? to.station(route.line, station, tab) : tab === "now" && first ? to.station(route.line, first) : to.line(route.line, tab));
-  const miniW = Math.max(0, Math.min(560, width - 520));
+  const miniW = Math.max(0, Math.min(560, width - 590));
   const lineDrawn = miniW >= 260;
 
   return (
@@ -770,11 +771,12 @@ export function StationPage({ route }: { route: StationRoute }) {
           tabs={[
             { id: "now", name: "Now", to: tabTo("now") },
             { id: "history", name: "History", to: tabTo("history") },
+            { id: "may", name: "May do", to: tabTo("may") },
             { id: "rules", name: "Rules", to: tabTo("rules") },
           ]}
         />
       </div>
-      {found.stations.length > 1 && route.tab !== "rules" && (!lineDrawn || route.tab === "history") && (
+      {found.stations.length > 1 && route.tab !== "rules" && route.tab !== "may" && (!lineDrawn || route.tab === "history") && (
         <nav className="pick" aria-label="The stations of this line" style={{ marginBottom: 12 }}>
           {/* With room for it the line itself is drawn above, and its stations are the way to the others. */}
           {(lineDrawn ? [] : found.stations).map((one) => (
@@ -805,6 +807,7 @@ export function StationPage({ route }: { route: StationRoute }) {
           <Loading what="Reading the station" />
         ))}
       {route.tab === "history" && <History line={found} station={station} />}
+      {route.tab === "may" && <MayTab line={found} />}
       {route.tab === "rules" && <Editor line={found} />}
     </>
   );

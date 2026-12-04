@@ -14,6 +14,7 @@ import { Engine } from "../engine/engine.js";
 import { FakeSensei } from "../fake/sensei.js";
 import type { StepScript } from "../fake/world.js";
 import type { KnownLine } from "../engine/context.js";
+import { levelOf } from "../lines/levels.js";
 import { lineAgent, lineOfAgent, stationAgent } from "../lines/names.js";
 import { look, push } from "../lines/plan.js";
 import { Limiter } from "../sensei/limiter.js";
@@ -62,6 +63,10 @@ interface Planned {
   number?: number;
   title?: string;
   why?: string;
+  /** What becomes of its pull request, where the scene wants one to show. */
+  fate?: "closed" | "failing";
+  /** Not an item: Genba looks at the line here, as it did while this happened. */
+  look?: "before" | "after";
 }
 
 /** A small random source that gives the same numbers on every start, so the demo looks the same each time. */
@@ -130,9 +135,14 @@ class Driver {
       doing: ["Reading the code", "Writing the change", "Running the tests"],
     };
     if (plan.end === "failed") Object.assign(change, { end: "fail", why: plan.why ?? "The tests could not start.", seconds: 45, usd: 0.18 });
+    // Most pull requests are merged within hours. Some are closed, some stay open with failing checks, the rest stay open.
     const fate = this.#random();
+    const steady = line.steady === true;
     if (fate < 0.8) change.fate = { after_s: Math.round(this.#between(1, 8) * 3600), state: "merged" };
-    else if (fate < 0.88) change.fate = { after_s: Math.round(this.#between(2, 20) * 3600), state: "closed" };
+    else if (fate < 0.88) change.fate = { after_s: Math.round(this.#between(2, 20) * 3600), state: steady ? "merged" : "closed" };
+    else if (fate < 0.93 && !steady) change.fate = { checks: "failing" };
+    if (plan.fate === "closed") change.fate = { after_s: 3 * 3600, state: "closed" };
+    if (plan.fate === "failing") change.fate = { checks: "failing" };
     fake.script(stationAgent(line.id, line.changes), change, number);
   }
 
@@ -211,8 +221,18 @@ function planOf(line: SceneLine, now: number, random: () => number): Planned[] {
     if (daysAgo === 0) ({ from, to } = todayOf(now, day));
     const ends: End[] = Array.from({ length: out }, () => "out");
     if (out > 0 && random() < 0.5) ends.splice(Math.floor(random() * ends.length), 0, "sent_back");
-    if (out > 2 && line.person && random() < 0.25) ends.splice(Math.floor(random() * ends.length), 0, "rejected");
-    ends.forEach((end, place) => plans.push({ at: from + ((place + 0.2 + random() * 0.6) / ends.length) * (to - from), line, end, brisk }));
+    let spare = 0;
+    if (out > 2 && line.person && random() < 0.25) {
+      const at = Math.floor(random() * ends.length);
+      // On a steady line nobody said no. The number it would have used is still drawn, so the other lines look as before.
+      if (line.steady) spare = 1;
+      else ends.splice(at, 0, "rejected");
+    }
+    // A line that shows what became of its pull requests has one closed three days ago, and one whose checks fail since the day before yesterday.
+    const shown = line.fates && daysAgo === 3 ? "closed" : line.fates && daysAgo === 2 ? "failing" : undefined;
+    const first = ends.indexOf("out");
+    ends.forEach((end, place) => plans.push({ at: from + ((place + 0.2 + random() * 0.6) / ends.length) * (to - from), line, end, brisk, fate: place === first ? shown : undefined }));
+    for (; spare > 0; spare--) random();
   });
 
   const work = WORK_KNOWN_S * SECOND;
@@ -223,7 +243,10 @@ function planOf(line: SceneLine, now: number, random: () => number): Planned[] {
     plans.push({ at: now - line.asks.minutes * MINUTE - MINUTE, line, end: "asks", number: line.asks.number, title: line.asks.title, why: line.asks.why });
   }
   if (line.mood === "stopped") {
+    // Genba was open while the line failed: it looks before the first failure and after the third, and stops the line then.
+    plans.push({ at: now - 190 * MINUTE, line, end: "failed", look: "before" });
     for (const ago of [185, 122, 64]) plans.push({ at: now - ago * MINUTE, line, end: "failed", why: line.fails_with });
+    plans.push({ at: now - 58 * MINUTE, line, end: "failed", look: "after" });
   }
   if (line.mood === "flowing") plans.push({ at: now - 100 * SECOND, line, end: "works" });
   return plans;
@@ -257,9 +280,12 @@ async function demoIn(dir: string, options: DemoOptions): Promise<Demo> {
   // Eight days of seventeen lines cost more than the credit shown, so the past is made with plenty.
   fake.world.credits_usd = 1_000_000;
 
+  // While the past is made, Genba's clock is the fake's, so what it writes down then has the time it happened at.
+  let past = true;
   const engine = new Engine({
     dir,
     dataDir: join(dir, ".genba"),
+    now: () => new Date(past ? fake.world.clock.now : Date.now()),
     demo: true,
     version: options.version,
     env: options.env,
@@ -281,7 +307,10 @@ async function demoIn(dir: string, options: DemoOptions): Promise<Demo> {
     const compiled = ctx.line(line.id)?.compiled;
     if (!compiled) throw new Error(`The demo's line ${line.id} does not compile.`);
     const pushed = await push(client, compiled, await look(client, compiled, ctx.have), ctx.have, fake.world.clock.iso());
-    ctx.data.setLine(line.id, { pushed, on: true, paused: null, failures_after: null });
+    // What the line may do is written down as turning it on writes it.
+    const level = levelOf(ctx.line(line.id)?.line);
+    const allowed = level ? { level, levels: [{ at: fake.world.clock.iso(), from: null, to: level, by: "file" as const, numbers: null }] } : {};
+    ctx.data.setLine(line.id, { pushed, on: true, paused: null, failures_after: null, ...allowed });
   }
 
   // A station nobody scripted works a short while, so a try of a line made here can be watched.
@@ -308,6 +337,14 @@ async function demoIn(dir: string, options: DemoOptions): Promise<Demo> {
   const numbered = new Set<string>();
   for (const plan of plans) {
     fake.world.clock.advanceTo(plan.at);
+    if (plan.look) {
+      // A few looks are enough to read the three items that failed and stop the line.
+      for (let round = 0; round < (plan.look === "before" ? 1 : 12); round++) {
+        await engine.watcher.round();
+        if (plan.look === "after" && ctx.data.line(plan.line.id).paused) break;
+      }
+      continue;
+    }
     if (!numbered.has(plan.line.repo)) {
       numbered.add(plan.line.repo);
       plan.number ??= firstNumber(scene, plan.line.repo, plans);
@@ -315,6 +352,7 @@ async function demoIn(dir: string, options: DemoOptions): Promise<Demo> {
     driver.start(plan, plan.end === "works" || plan.brisk === true, plan.brisk === true);
   }
   fake.world.clock.advanceTo(now);
+  past = false;
   fake.world.credits_usd = CREDIT_SHOWN_USD;
   if (ctx.client) ctx.me = await ctx.client.me().catch(() => null);
   fake.followRealTime();
