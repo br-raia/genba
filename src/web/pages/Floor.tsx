@@ -4,38 +4,65 @@
  * goes out. With more lines than fit, they are sorted by what needs someone.
  */
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import type { Done, FloorLine, FloorResponse, FloorStation, ItemBrief, LineState } from "../../shared/api.js";
+import type { FloorLine, FloorResponse, FloorStation, ItemBrief, LineState } from "../../shared/api.js";
 import { withQuery } from "../api.js";
-import { Link, useAct, useApp, useOpen, useRead, useWidth } from "../ctx.js";
+import { Link, useApp, useOpen, useRead, useWidth } from "../ctx.js";
 import { C, Crate, CrateSvg, Glyph, LinePicture, MarkSvg, Spark, toneColor } from "../draw.js";
 import { count, itemTone, lineTone, since } from "../lib/format.js";
 import { drawnInFull, laneLayout, moves, moveX, queueSpots, type LaneLayout, type Places } from "../lib/layout.js";
 import { href, to, type Route } from "../lib/route.js";
-import { Lacks, Loading, PageProblem, Pager, ProblemLine } from "../ui.js";
+import { Lacks, Loading, PageProblem, Pager } from "../ui.js";
+import { ResumeButton } from "./May.js";
 import { Head, PlanDialog, Strip } from "./parts.js";
 
 type FloorRoute = Extract<Route, { page: "floor" }>;
 
 const PAGE = 60;
 
+type TellDo = "answer" | "why" | "plan" | "fix" | "resume" | "offer" | null;
+
 /** What a line that is not simply flowing says, and the one thing to do about it. */
-function tell(line: FloorLine): { sentence: string; tone: "ask" | "bad" | "idle"; button: "answer" | "why" | "plan" | "fix" | null } | null {
+function tell(line: FloorLine): { sentence: string; tone: "ask" | "bad" | "idle"; button: TellDo } | null {
   if (line.problems.length > 0) return { sentence: line.problems[0].sentence, tone: "bad", button: "fix" };
   if (line.state === "needs_person") return { sentence: line.sentence, tone: "ask", button: "answer" };
-  if (line.state === "stopped") return { sentence: line.sentence, tone: "bad", button: "why" };
+  // A line that stopped itself says why in one sentence, at the station that stopped. The way on is the button.
+  if (line.state === "stopped" && line.stopped) return { sentence: `This line stopped itself: ${line.stopped.sentence}`, tone: "bad", button: "resume" };
+  if (line.state === "stopped") return { sentence: line.sentence, tone: "bad", button: line.paused?.by === "person" ? "resume" : "why" };
   if (line.state === "not_pushed" || line.state === "off") return { sentence: line.sentence, tone: "idle", button: "plan" };
+  if (line.stopping) return { sentence: line.sentence, tone: "bad", button: null };
   const drifted = line.sync.state !== "in_sync" && line.sync.state !== "not_known" && line.sync.state !== "not_pushed";
   if (drifted) return { sentence: line.sync.sentence, tone: "idle", button: "plan" };
+  if (line.offer) return { sentence: line.offer.sentence, tone: "ask", button: "offer" };
   if (line.state === "quiet") return { sentence: line.sentence, tone: "idle", button: null };
   return null;
 }
 
-function TellButton({ line, button, small = true, onPlan }: { line: FloorLine; button: "answer" | "why" | "plan" | "fix" | null; small?: boolean; onPlan(): void }) {
+function TellButton({ line, button, small = true, onPlan }: { line: FloorLine; button: TellDo; small?: boolean; onPlan(): void }) {
   const size = small ? "btn small" : "btn";
   if (button === "answer") {
     return (
       <Link className={`${size} primary`} to={to.needsYou(line.needs?.item?.id ?? null)}>
         Answer
+      </Link>
+    );
+  }
+  if (button === "resume") {
+    const last = line.stopped?.items[0];
+    return (
+      <>
+        {last && (
+          <Link className={size} to={to.item(last.id)}>
+            Look at {last.ref}
+          </Link>
+        )}
+        <ResumeButton line={line.id} size={small ? "small" : ""} />
+      </>
+    );
+  }
+  if (button === "offer") {
+    return (
+      <Link className={size} to={to.line(line.id, "may")}>
+        See the offer
       </Link>
     );
   }
@@ -111,7 +138,9 @@ function Lane({ line }: { line: FloorLine }) {
   const state = lineTone(line.state);
   const said = tell(line);
   const off = line.state === "stopped" || line.state === "off" || line.state === "not_pushed";
-  const waited = said?.button === "answer" || said?.button === "why" ? since(line.needs?.since ?? line.paused?.since, now) : null;
+  const waited = said?.button === "answer" || said?.button === "why" || said?.button === "resume" ? since(line.needs?.since ?? line.paused?.since, now) : null;
+  // What a stopped line says is said at the station that stopped: the sentence points up at it.
+  const stoppedAt = line.stopped && layout ? layout.stations[line.stations.findIndex((station) => station.id === line.stopped?.station)] : undefined;
 
   const link = (station: FloorStation, drawn: ReactNode) => (
     <a href={to.station(line.id, station.id)} onClick={open(to.station(line.id, station.id))} aria-label={`Open the station ${station.name} of ${line.name}`}>
@@ -166,7 +195,7 @@ function Lane({ line }: { line: FloorLine }) {
             ))}
           </LinePicture>
         )}
-        <div className="tell">
+        <div className={`tell${stoppedAt ? " pointed" : ""}`} style={stoppedAt ? ({ "--x": `${stoppedAt.cx}px` } as CSSProperties) : undefined} data-stopped={line.stopped ? (line.stopped.station ?? "") : undefined}>
           {said && (
             <>
               <i className="dot" style={{ background: C[said.tone] }} />
@@ -188,8 +217,6 @@ function Lane({ line }: { line: FloorLine }) {
 function AttentionCard({ line }: { line: FloorLine }) {
   const { now } = useApp();
   const [plan, setPlan] = useState(false);
-  const act = useAct();
-  const { say } = useApp();
   const state = lineTone(line.state);
   const said = tell(line) ?? { sentence: line.sentence, tone: "idle" as const, button: null };
   const waited = since(line.needs?.since ?? line.paused?.since, now);
@@ -211,23 +238,8 @@ function AttentionCard({ line }: { line: FloorLine }) {
           {said.sentence}
           {waited && waited !== "now" && <em>{waited}</em>}
         </p>
-        {line.state === "stopped" && line.paused?.by === "person" ? (
-          <button
-            type="button"
-            className="btn small"
-            disabled={act.busy}
-            onClick={async () => {
-              const done = await act.run<Done>("POST", `/api/lines/${encodeURIComponent(line.id)}/resume`);
-              if (done) say(done.sentence);
-            }}
-          >
-            Resume
-          </button>
-        ) : (
-          <TellButton line={line} button={said.button} onPlan={() => setPlan(true)} />
-        )}
+        <TellButton line={line} button={said.button} onPlan={() => setPlan(true)} />
       </div>
-      <ProblemLine problem={act.problem} />
       {plan && <PlanDialog line={line.id} name={line.name} onClose={() => setPlan(false)} />}
     </article>
   );

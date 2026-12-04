@@ -137,7 +137,7 @@ async function firstRun(browser) {
 
 /** A floor that is already at work: a station, an item, an answer, stop all, the switch. */
 async function atWork(browser) {
-  const stage = await startDemo("floor", 4831);
+  const stage = await startDemo("floor", 4826);
   const { address } = stage;
   try {
     const page = await open(browser);
@@ -177,11 +177,124 @@ async function atWork(browser) {
       await page.waitForFunction((was) => document.querySelector(".nqd[data-need]")?.getAttribute("data-need") !== was, first);
       await page.keyboard.press("k");
       await page.waitForFunction((was) => document.querySelector(".nqd[data-need]")?.getAttribute("data-need") === was, first);
+      // What holds work up comes first, an offer last.
+      const kinds = await page.locator("a.nq[data-need]").evaluateAll((all) => all.map((one) => one.getAttribute("data-kind")));
+      assert.equal(kinds.at(-1), "offer", "the offer is the last in the list");
+      await page.locator("a.nq[data-kind=item]").first().click();
+      await page.waitForSelector(".nqd [data-answer]");
       assert.equal(await page.locator(".nqd [data-answer]").count(), 3, "approve, say what to change, reject");
       await page.keyboard.press("a");
       await page.waitForFunction((was) => document.querySelectorAll("a.nq[data-need]").length === was - 1, before, { timeout: 30_000 });
       assert.equal(await countShown(page, address), before - 1);
       await fits(page, "Needs you");
+    });
+
+    const OFFERED = "bugs-reproduced-first";
+    const STOPPED = "fix-failing-checks";
+    const lineOf = (id) => api(address, `/api/lines/${id}`);
+
+    await step("Needs you: an offer shows the steps and the line's own numbers, and changes nothing by being read", async () => {
+      await page.locator("a.nq[data-kind=offer]").click();
+      await page.waitForSelector(".nqd .ladder");
+      assert.equal(await page.locator(".nqd .rung[data-at=now]").getAttribute("data-level"), "asks", "the step the line is on");
+      assert.equal(await page.locator(".nqd .rung.offered").getAttribute("data-level"), "draft", "the step that is offered");
+      assert.match(await page.locator(".nqd [data-numbers]").innerText(), /came out/);
+      assert.match(await page.locator(".nqd").innerText(), /Nothing changes until you accept\./);
+      assert.equal((await page.locator("body").innerText()).toLowerCase().includes("merge it"), false, "no page offers to merge");
+      assert.equal((await lineOf(OFFERED)).level.now, "asks");
+      await fits(page, "An offer in Needs you");
+    });
+
+    await step("the offer accepted: the same plan as a line change, then the line is one step up and the offer is gone", async () => {
+      const before = await countShown(page, address);
+      await page.click(".nqd [data-do=accept]");
+      await page.waitForSelector("[data-dialog=level] .plan-steps li");
+      assert.equal((await lineOf(OFFERED)).level.now, "asks", "reading the plan changes nothing");
+      await page.click("[data-dialog=level] [data-do=plan-yes]");
+      await page.waitForSelector("[data-dialog]", { state: "detached" });
+      await page.waitForFunction((was) => document.querySelectorAll("a.nq[data-need]").length === was - 1, before, { timeout: 30_000 });
+      const line = await lineOf(OFFERED);
+      assert.equal(line.level.now, "draft");
+      assert.equal(line.offer, null);
+      assert.equal(line.sync.state, "in_sync", "the line's file and Sensei say the same");
+    });
+
+    await step("what a line may do: the steps with the one it is on, what it was allowed, and a person lowers it", async () => {
+      await page.goto(`${address}/lines/${OFFERED}?tab=may`);
+      await page.waitForSelector(".may .ladder");
+      assert.equal(await page.locator(".may .rung[data-at=now]").getAttribute("data-level"), "draft");
+      assert.equal(await page.locator(".may .rung").count(), 4, "four steps, and merging is not one");
+      assert.equal(await page.locator(".may [data-by=offer]").count(), 1, "the accepted offer is written down");
+      assert.equal(await page.locator(".may [data-do=accept]").count(), 0, "nothing is offered now");
+      await page.click(".may [data-lower=asks]");
+      await page.waitForSelector("[data-dialog=level] .plan-steps li");
+      await page.click("[data-dialog=level] [data-do=plan-yes]");
+      await page.waitForSelector("[data-dialog]", { state: "detached" });
+      await page.waitForSelector(".may .rung[data-at=now][data-level=asks]");
+      assert.equal((await lineOf(OFFERED)).level.now, "asks");
+      assert.equal(await page.locator(".may [data-by=person]").count(), 1, "the lowering is written down");
+      await fits(page, "What a line may do");
+    });
+
+    await step("a line that stopped itself: the floor says why at the station, and one action starts it again", async () => {
+      await page.goto(address + "/");
+      const tell = page.locator(`.lane[data-line="${STOPPED}"] .tell[data-stopped]`);
+      await tell.waitFor();
+      assert.match(await tell.innerText(), /This line stopped itself: Fix failed the same way three times\./);
+      assert.equal(await tell.getAttribute("data-stopped"), "fix", "it points at the station that stopped");
+      const before = await lineOf(STOPPED);
+      assert.equal(before.state, "stopped");
+      assert.equal(before.stopped.items.length, 3);
+      await tell.locator("[data-do=resume]").click();
+      await page.waitForFunction((id) => !document.querySelector(`.lane[data-line="${id}"] .tell[data-stopped]`), STOPPED);
+      const after = await lineOf(STOPPED);
+      assert.equal(after.paused, null, "Sensei runs the line again");
+      assert.equal(after.stopped, null);
+      await page.goto(`${address}/lines/${STOPPED}?tab=may`);
+      await page.waitForSelector(".mayside");
+      assert.match(await page.locator(".mayside").innerText(), /Fix failed the same way three times\./, "when it stopped is kept");
+    });
+
+    await step("an item's pull request: merged, closed without merging, and checks failing, each in one line", async () => {
+      const withPull = stage.demo.engine.ctx.store.recent("issues-to-prs").filter((item) => item.pull);
+      const some = [
+        ["merged", "Merged", withPull.find((item) => item.pull.state === "merged")],
+        ["closed", "Closed without merging", withPull.find((item) => item.pull.state === "closed")],
+        ["checks_failing", "Checks failing", withPull.find((item) => item.pull.state === "open" && item.pull.checks === "failing")],
+      ];
+      for (const [fate, word, item] of some) {
+        assert.notEqual(item, undefined, `the demo has an item whose pull request is ${fate}`);
+        await page.goto(`${address}/items/${item.id}`);
+        await page.waitForSelector(`.fate[data-fate=${fate}]`);
+        assert.equal(await page.locator(".fate b").innerText(), word);
+        assert.equal(await page.locator(".fate a").getAttribute("href"), item.pull.url);
+      }
+      await fits(page, "An item with its pull request");
+    });
+
+    await step("Numbers: pull requests merged, closed without merging and still open, and the same for each line", async () => {
+      await page.goto(address + "/numbers");
+      await page.waitForSelector("[data-chart=fates] .fbar");
+      const said = (await api(address, "/api/numbers?days=30")).pull_requests;
+      const shown = async (fate) => Number(await page.locator(`[data-chart=fates] .fw [data-fate=${fate}] em`).innerText());
+      assert.equal(await shown("merged"), said.merged);
+      assert.equal(await shown("closed"), said.closed);
+      assert.equal(await shown("open"), said.open);
+      assert.equal(await page.locator("[data-chart=fates] .fl[data-line]").count(), 3, "one bar for each line");
+      assert.equal((await page.locator("main").innerText()).toLowerCase().includes("revert"), false, "reverts are not counted yet, so no page names them");
+      await fits(page, "Numbers");
+    });
+
+    await step("Settings: the two rules are shown with their numbers, and the offer's can be changed", async () => {
+      await page.goto(address + "/settings/limits");
+      await page.waitForSelector("[data-rules]");
+      assert.match(await page.locator("[data-rule=stop]").innerText(), /after 3 items in a row fail the same way/);
+      assert.equal((await api(address, "/api/settings")).rules.offer.after, 20);
+      await page.getByRole("button", { name: "Five more items in a row" }).click();
+      await page.waitForSelector('[data-rule=offer] b[aria-label="25 items in a row"]');
+      assert.equal((await api(address, "/api/settings")).rules.offer.after, 25);
+      await page.getByRole("button", { name: "Five fewer items in a row" }).click();
+      await page.waitForSelector('[data-rule=offer] b[aria-label="20 items in a row"]');
     });
 
     await step("Stop all lines: asks once, then says which lines it paused", async () => {

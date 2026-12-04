@@ -35,6 +35,10 @@ export interface SceneLine {
   asks?: { minutes: number; number?: number; title: string; why: string };
   /** For a line that stopped: the reason its last three items failed with. */
   fails_with?: string;
+  /** True: nobody said no on this line and none of its pull requests was closed, so Genba has an offer for it. */
+  steady?: boolean;
+  /** True: one of its pull requests was closed without merging, and one has failing checks. */
+  fates?: boolean;
 }
 
 /** An issue that is open when the demo starts, and that no line has worked on. */
@@ -108,7 +112,7 @@ function customText(line: Custom): string {
 
 const idOf = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
 
-type Rest = Pick<SceneLine, "mood" | "week" | "waits" | "asks" | "fails_with">;
+type Rest = Pick<SceneLine, "mood" | "week" | "waits" | "asks" | "fails_with" | "steady" | "fates">;
 
 function shaped(id: string, shape: ShapeId, name: string, repo: string, label: string, rest: Rest): SceneLine {
   const stations = { "fix-it": ["triage", "build"], "reproduce-first": ["reproduce", "fix"], "only-sort": ["triage", null] }[shape];
@@ -194,10 +198,12 @@ function floorScene(): Scene {
         week: [2, 3, 3, 5, 4, 6, 7],
         waits: { minutes: 38, number: 482, title: "Discount rounds wrong" },
         asks: { minutes: 6, number: 485, title: "Timezone on due dates", why: "The issue does not say which timezone the due dates are in. It wants to ask the author." },
+        fates: true,
       }),
       shaped("bugs-reproduced-first", "reproduce-first", "Bugs, reproduced first", "acme/app", "bug", {
         mood: "flowing",
         week: [1, 2, 4, 3, 4, 5, 5],
+        steady: true,
       }),
       checks("fix-failing-checks", "acme/app", { mood: "stopped", week: [3, 4, 2, 3, 1, 0, 0], fails_with: WHY_CHECKS_FAIL }),
     ],
@@ -215,6 +221,7 @@ function manyScene(): Scene {
         mood: "needs_person",
         week: [2, 3, 3, 5, 4, 6, 7],
         waits: { minutes: 38, number: 482, title: "Discount rounds wrong" },
+        fates: true,
       }),
       custom(
         "app-weekly-updates",
@@ -232,7 +239,7 @@ function manyScene(): Scene {
       checks("app-fix-failing-checks", "acme/app", { mood: "stopped", week: [3, 4, 2, 3, 1, 0, 0], fails_with: WHY_CHECKS_FAIL }),
 
       // Twelve flow.
-      shaped("app-bugs-reproduced-first", "reproduce-first", "Bugs, reproduced first", "acme/app", "bug", flowing([1, 2, 4, 3, 4, 5, 5])),
+      shaped("app-bugs-reproduced-first", "reproduce-first", "Bugs, reproduced first", "acme/app", "bug", { ...flowing([1, 2, 4, 3, 4, 5, 5]), steady: true }),
       direct("app-release-train", "Release train", "acme/app", "release", "Read which change is to go into the release, and hand on where it is.", "Bring the change onto the release branch and update the notes.", flowing([3, 2, 3, 4, 3, 3, 9])),
       direct("app-docs-for-endpoints", "Docs for endpoints", "acme/app", "docs", "Read which endpoint lacks documentation, and hand on where it is defined.", "Write the documentation for the endpoint, from the code.", flowing([0, 1, 1, 0, 2, 1, 1])),
       shaped("web-issues-to-prs", "fix-it", "Issues to pull requests", "acme/web", "genba", flowing([4, 3, 5, 4, 6, 5, 6])),

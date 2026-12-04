@@ -15,10 +15,12 @@ import type {
   LineSource,
   LineState,
   LimitView,
+  StopView,
 } from "../shared/api.js";
 import type { Context, KnownLine } from "../engine/context.js";
 import type { CompiledStart } from "../lines/compile.js";
 import { drift } from "../lines/plan.js";
+import { openOffer, stopView } from "./levels.js";
 import { brief, dayOf, type Item } from "./store.js";
 
 const BOXES = 4;
@@ -167,6 +169,16 @@ function stationsOf(line: KnownLine, live: Item[], stoppedAt: string | null): Fl
   });
 }
 
+/** The stop a line is in now, when it stopped itself. */
+function stoppedOf(line: KnownLine, paused: FloorLine["paused"], lastFailed: Item | undefined): StopView | null {
+  const kept = line.record.paused;
+  if (!kept || kept.by !== "itself" || paused?.by !== "itself") return null;
+  const stop = line.record.stops?.at(-1);
+  if (stop && stop.at === kept.at) return stopView(stop);
+  // A stop written down before Genba kept each one: what is known of it is the sentence and the item that failed last.
+  return { at: kept.at, station: lastFailed?.station ?? null, sentence: kept.why, count: 3, code: null, late: false, items: lastFailed ? [{ id: lastFailed.id, ref: brief(lastFailed).ref }] : [] };
+}
+
 export function floorLine(ctx: Context, line: KnownLine): FloorLine {
   const store = ctx.store;
   const now = ctx.now();
@@ -174,7 +186,10 @@ export function floorLine(ctx: Context, line: KnownLine): FloorLine {
   const live = store.live(line.id).flatMap((id) => store.get(id) ?? []);
   const paused = pushed ? pausedOf(ctx, line) : null;
   const lastFailed = paused?.by === "itself" ? store.recent(line.id).find((item) => item.state === "failed") : undefined;
-  const stations = stationsOf(line, live, lastFailed?.station ?? null);
+  const stopped = stoppedOf(line, paused, lastFailed);
+  const stoppedAt = stopped?.station ?? lastFailed?.station ?? null;
+  const stations = stationsOf(line, live, stoppedAt);
+  const stopping = pushed && line.record.on && !paused ? ctx.stopping.get(line.id) : undefined;
   const source = sourceOf(ctx, line);
   const limits = limitsOf(ctx, line);
   const waiting = live.filter((item) => item.state === "needs_person").sort((a, b) => (a.since ?? "").localeCompare(b.since ?? ""));
@@ -215,6 +230,8 @@ export function floorLine(ctx: Context, line: KnownLine): FloorLine {
             ? `Nothing is on the line. It starts ${source.text.charAt(0).toLowerCase()}${source.text.slice(1)}.`
             : "Nothing is on the line. Send it an item to start.";
   }
+  // Genba decided to stop the line and Sensei has not taken the pause: say so, it is asked again each round.
+  if (stopping !== undefined) sentence = "Genba is stopping this line, but Sensei has not taken the pause yet. Genba asks again shortly.";
   if (line.file === null && pushed) {
     sentence = line.record.on ? "This line's file is gone from lines/. It still runs on Sensei. Turn it off to stop it." : "This line's file is gone from lines/. It is off.";
   }
@@ -235,10 +252,13 @@ export function floorLine(ctx: Context, line: KnownLine): FloorLine {
     sync: drift(pushed, line.compiled?.digest ?? null, ctx.lists, line.record.on, line.parent),
     may: line.line?.may ?? pushed?.may ?? null,
     paused,
+    stopped,
+    stopping: stopping !== undefined,
+    offer: openOffer(ctx, line),
     needs: first
       ? { item: brief(first), station: first.station, since: first.since, sentence: `${brief(first).ref} waits for you at ${firstStation}.` }
       : paused && paused.by !== "person"
-        ? { item: null, station: lastFailed?.station ?? null, since: paused.since, sentence: paused.sentence }
+        ? { item: null, station: stoppedAt, since: paused.since, sentence: paused.sentence }
         : null,
     problems: line.problems,
   };
@@ -249,10 +269,10 @@ export function dotsOf(stations: FloorStation[]): Dot[] {
   return stations.map((station) => (station.lamp === "asks" ? "asks" : station.lamp === "working" ? "working" : station.lamp === "stopped" ? "stopped" : "idle"));
 }
 
-/** How many things wait for someone: items that ask, and lines that stopped without a person stopping them. */
+/** How many things wait for someone: items that ask, lines that stopped without a person stopping them, and offers. */
 export function needsCount(ctx: Context, lines: FloorLine[]): number {
   const items = ctx.store.allLive().filter((item) => item.state === "needs_person" && !item.try).length;
-  return items + lines.filter((line) => line.needs !== null && line.needs.item === null).length;
+  return items + lines.filter((line) => line.needs !== null && line.needs.item === null).length + lines.filter((line) => line.offer !== null).length;
 }
 
 export interface FloorQuery {

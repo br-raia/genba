@@ -1,14 +1,21 @@
 /**
  * What only Genba keeps, in its data folder: what it last pushed for each
- * line, which line it stopped and why, and the tries it started. Everything
- * else is read again from Sensei and from `lines/`.
+ * line, which line it stopped and why, what each line may do and why, and
+ * the tries it started. Everything else is read again from Sensei and from
+ * `lines/`.
+ *
+ * Two Genbas can run on one folder. Each change reads the file again first,
+ * under a lock file, so one never writes over what the other just wrote.
+ * What a newer Genba wrote and this one does not know is kept as it is.
  *
  * The Sensei key is never written here.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { PausedBy, TryEstimate } from "../shared/api.js";
+import { performance } from "node:perf_hooks";
+import type { LevelNumbers, PausedBy, TryEstimate } from "../shared/api.js";
 import type { May } from "../shared/lines.js";
+import { LEVELS_KEPT, OFFER_AFTER, OFFER_AFTER_LEAST, OFFER_AFTER_MOST, STOPS_KEPT, type Level } from "../shared/rules.js";
 import type { Compiled, CompiledStart, StationRef } from "../lines/compile.js";
 import { appendLine, readJson, readLines, writeJson } from "./files.js";
 
@@ -30,13 +37,69 @@ export interface Pushed {
   takes_issue: boolean;
 }
 
+/** One time a line stopped itself. */
+export interface StopRecord {
+  at: string;
+  /** The id of the station that failed. Null when the line has no station for the step. */
+  station: string | null;
+  /** The step that failed, as Sensei names it. */
+  step: string | null;
+  /** The kind of failure: the code the item's error starts with. */
+  kind: string;
+  /** The reason's code, when the step's error starts with one. */
+  code: string | null;
+  /** What the reason was compared by. */
+  reason: "code" | "text" | "none";
+  /** How many items in a row failed the same way. */
+  count: number;
+  /** The three newest of them, newest first. A line is not stopped again for a row that shares one. */
+  items: { id: string; ref: string }[];
+  /** True when the failures happened while Genba was closed. */
+  late: boolean;
+  /** Why, in one sentence. */
+  why: string;
+}
+
+export interface OfferRecord {
+  id: string;
+  from: Level;
+  to: Level;
+  /** When it was first made. */
+  at: string;
+  numbers: LevelNumbers;
+}
+
+export interface LevelChange {
+  at: string;
+  from: Level | null;
+  to: Level;
+  by: "offer" | "person" | "file";
+  numbers: LevelNumbers | null;
+}
+
 export interface LineRecord {
   pushed: Pushed | null;
   /** Whether what starts the line is on Sensei. */
   on: boolean;
   paused: { by: PausedBy; at: string; why: string } | null;
-  /** Failures before this do not count toward "the same failure three times". */
+  /**
+   * Only items Sensei made after this count toward "the same failure three
+   * times": the `created_at` of the line's newest item when it was last
+   * turned on or resumed. A file from before Stage 3 holds this machine's time here.
+   */
   failures_after: string | null;
+  /** The last times the line stopped itself, oldest first. */
+  stops?: StopRecord[];
+  /** What the line may do, as last pushed. */
+  level?: Level | null;
+  /** Only items Sensei made after this count toward an offer. */
+  level_after?: string | null;
+  /** The open offer to let the line do more. */
+  offer?: OfferRecord | null;
+  /** How many offers this line was made, so each has an id of its own. */
+  offers_made?: number;
+  /** What the line was allowed and why, oldest first. */
+  levels?: LevelChange[];
 }
 
 export interface TryRecord {
@@ -57,27 +120,49 @@ export interface HistoryEntry {
   sentence: string;
 }
 
-interface StateFile {
-  version: 1;
-  lines: Record<string, LineRecord>;
-  tries: TryRecord[];
+/** The numbers of the rules a person can change in Settings. */
+export interface Rules {
+  offer_after: number;
 }
 
+interface StateFile {
+  version: number;
+  lines: Record<string, LineRecord>;
+  tries: TryRecord[];
+  rules?: Partial<Rules>;
+  /** What a newer Genba wrote and this one does not know. */
+  [other: string]: unknown;
+}
+
+/** The version of the file this Genba writes. A higher one was written by a newer Genba. */
+const VERSION = 1;
 const MAX_TRIES = 30;
 const HISTORY_BYTES = 512_000;
 const EMPTY_LINE: LineRecord = { pushed: null, on: false, paused: null, failures_after: null };
 
+/** How often the file is looked at for another Genba's changes when nothing is being changed. */
+const LOOK_EVERY_MS = 200;
+/** How long a lock is waited for, in tries of ten milliseconds, and how old a lock is taken to be left behind. */
+const LOCK_TRIES = 200;
+const LOCK_STALE_MS = 5000;
+
+const pause = new Int32Array(new SharedArrayBuffer(4));
+
 export class DataFolder {
   readonly dir: string;
   #state: StateFile;
+  /** The file as it was when it was last read or written here. */
+  #stamp = "";
+  #lookedAt = -Infinity;
+  /** How deep in changes this is, so a change inside a change takes the lock once. */
+  #held = 0;
 
   constructor(dir: string) {
     this.dir = dir;
     mkdirSync(dir, { recursive: true });
     // The folder ignores itself, so it is never committed by accident.
     writeFileSync(join(dir, ".gitignore"), "*\n");
-    const read = readJson<Partial<StateFile>>(this.#stateFile, {});
-    this.#state = { version: 1, lines: read.lines ?? {}, tries: read.tries ?? [] };
+    this.#state = this.#read();
   }
 
   get #stateFile(): string {
@@ -88,39 +173,145 @@ export class DataFolder {
     return join(this.dir, ...parts);
   }
 
+  #stampNow(): string {
+    try {
+      const stat = statSync(this.#stateFile);
+      return `${stat.mtimeMs}:${stat.size}:${stat.ino}`;
+    } catch {
+      return "";
+    }
+  }
+
+  #read(): StateFile {
+    const read = readJson<Partial<StateFile>>(this.#stateFile, {});
+    this.#stamp = this.#stampNow();
+    this.#lookedAt = performance.now();
+    const lines = typeof read.lines === "object" && read.lines !== null && !Array.isArray(read.lines) ? read.lines : {};
+    return { ...read, version: typeof read.version === "number" ? read.version : VERSION, lines, tries: Array.isArray(read.tries) ? read.tries : [] };
+  }
+
+  /** Reads the file again when another Genba changed it. Looked at now and then, and before every change. */
+  #fresh(now = false): void {
+    if (!now && performance.now() - this.#lookedAt < LOOK_EVERY_MS) return;
+    this.#lookedAt = performance.now();
+    if (this.#stampNow() !== this.#stamp) this.#state = this.#read();
+  }
+
+  /** Takes the lock file. One left behind by a Genba that died is taken over. */
+  #lock(): void {
+    const file = join(this.dir, "state.lock");
+    for (let tries = 0; ; tries++) {
+      try {
+        closeSync(openSync(file, "wx"));
+        return;
+      } catch {
+        let stale = tries >= LOCK_TRIES;
+        try {
+          stale ||= Date.now() - statSync(file).mtimeMs > LOCK_STALE_MS;
+        } catch {
+          // It went away meanwhile: try again.
+        }
+        if (stale) rmSync(file, { force: true });
+        else Atomics.wait(pause, 0, 0, 10);
+      }
+    }
+  }
+
+  /** Makes one change to the state: the file is read again first, and written after, with nobody else in between. */
+  #change<T>(work: (state: StateFile) => T): T {
+    if (this.#held > 0) return work(this.#state);
+    this.#lock();
+    this.#held += 1;
+    try {
+      this.#fresh(true);
+      const out = work(this.#state);
+      writeJson(this.#stateFile, this.#state);
+      this.#stamp = this.#stampNow();
+      return out;
+    } finally {
+      this.#held -= 1;
+      rmSync(join(this.dir, "state.lock"), { force: true });
+    }
+  }
+
+  /** True when the file was written by a newer Genba. What this one does not know in it is kept. */
+  get newer(): boolean {
+    this.#fresh();
+    return this.#state.version > VERSION;
+  }
+
   line(id: string): LineRecord {
+    this.#fresh();
     return this.#state.lines[id] ?? { ...EMPTY_LINE };
   }
 
   /** The ids of every line Genba has a record of, with or without a file. */
   known(): string[] {
+    this.#fresh();
     return Object.keys(this.#state.lines);
   }
 
   setLine(id: string, change: Partial<LineRecord>): LineRecord {
-    const next = { ...this.line(id), ...change };
-    this.#state.lines[id] = next;
-    this.#save();
-    return next;
+    return this.#change((state) => {
+      const next = { ...(state.lines[id] ?? EMPTY_LINE), ...change };
+      state.lines[id] = next;
+      return next;
+    });
+  }
+
+  /**
+   * Changes a line's record by what it holds now, read fresh from the file.
+   * `decide` answers the change, or null to change nothing. Two Genbas that
+   * decide the same thing at once: the second sees what the first wrote.
+   */
+  changeLine(id: string, decide: (record: LineRecord) => Partial<LineRecord> | null): LineRecord | null {
+    return this.#change((state) => {
+      const before = state.lines[id] ?? { ...EMPTY_LINE };
+      const change = decide(before);
+      if (!change) return null;
+      const next = { ...before, ...change };
+      if (next.stops) next.stops = next.stops.slice(-STOPS_KEPT);
+      if (next.levels) next.levels = next.levels.slice(-LEVELS_KEPT);
+      state.lines[id] = next;
+      return next;
+    });
   }
 
   forgetLine(id: string): void {
-    delete this.#state.lines[id];
-    this.#save();
+    this.#change((state) => {
+      delete state.lines[id];
+    });
   }
 
   tries(): TryRecord[] {
+    this.#fresh();
     return this.#state.tries;
   }
 
   try(id: string): TryRecord | undefined {
-    return this.#state.tries.find((one) => one.id === id);
+    return this.tries().find((one) => one.id === id);
   }
 
   saveTry(record: TryRecord): void {
-    const others = this.#state.tries.filter((one) => one.id !== record.id);
-    this.#state.tries = [...others, record].slice(-MAX_TRIES);
-    this.#save();
+    this.#change((state) => {
+      const others = state.tries.filter((one) => one.id !== record.id);
+      state.tries = [...others, record].slice(-MAX_TRIES);
+    });
+  }
+
+  /** The numbers of the rules, each within what it may be. */
+  rules(): Rules {
+    this.#fresh();
+    const after = this.#state.rules?.offer_after;
+    const whole = typeof after === "number" && Number.isInteger(after) ? Math.min(OFFER_AFTER_MOST, Math.max(OFFER_AFTER_LEAST, after)) : OFFER_AFTER;
+    return { offer_after: whole };
+  }
+
+  setRules(rules: Partial<Rules>): Rules {
+    this.#change((state) => {
+      state.rules = { ...state.rules, ...rules };
+    });
+    return this.rules();
   }
 
   /** Writes down something that happened to a line itself. Only Genba keeps this. */
@@ -133,9 +324,5 @@ export class DataFolder {
       .filter((entry) => entry.line === line)
       .slice(-limit)
       .reverse();
-  }
-
-  #save(): void {
-    writeJson(this.#stateFile, this.#state);
   }
 }

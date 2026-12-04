@@ -15,7 +15,7 @@ import { check } from "./definitions.js";
 import { Refused, Runs } from "./runs.js";
 import { Rules } from "./rules.js";
 import { Schedules } from "./schedules.js";
-import type { Issue, Parts, StepScript } from "./world.js";
+import type { Issue, Parts, Pull, PullReads, StepScript } from "./world.js";
 import { ALL_PARTS, PROJECT_ID, USER_ID, World } from "./world.js";
 
 export interface FakeOptions {
@@ -26,6 +26,8 @@ export interface FakeOptions {
   start?: number;
   /** True: the clock follows the real time. False: a test moves it. */
   real_time?: boolean;
+  /** When this Sensei reads a pull request again. Left out: before it answers. */
+  pull_reads?: PullReads;
 }
 
 export const FAKE_KEY = "amfs_fake_key_for_the_fake_sensei_only_0000000";
@@ -73,6 +75,7 @@ export class FakeSensei {
     this.key = options.key ?? FAKE_KEY;
     this.#realTime = options.real_time ?? false;
     this.world = new World(options.start ?? Date.now(), { ...ALL_PARTS, ...options.parts });
+    this.world.pullReads = options.pull_reads ?? "at_once";
     this.runs = new Runs(this.world);
     this.rules = new Rules(this.world, this.runs);
     this.schedules = new Schedules(this.world, this.runs);
@@ -132,6 +135,14 @@ export class FakeSensei {
   /** GitHub says a label was put on an issue. */
   label(where: string, number: number, label: string): string {
     return this.rules.label(where, number, label);
+  }
+
+  /**
+   * What happens to a pull request on GitHub. `where` is `acme/app`, or the
+   * pull request's address. A run shows it the next time Sensei reads it.
+   */
+  pull(where: string, number: number | null, to: "merged" | "closed" | "failing" | "passed" | "missing"): Pull {
+    return this.runs.movePull(number === null ? where : `https://github.com/${where}/pull/${number}`, to);
   }
 
   /** Moves the clock, and everything that was due with it. */

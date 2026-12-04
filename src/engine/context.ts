@@ -77,6 +77,11 @@ export class Context {
   read_at: string | null = null;
   /** Set while Sensei cannot be reached: what is shown may be old. */
   stale: string | null = null;
+  /** Lines Genba is trying to stop, where Sensei has not taken the pause yet: the line, and what Sensei said. */
+  readonly stopping = new Map<string, string>();
+
+  /** For each line: what is being done to it now, so the next thing waits its turn. */
+  #turns = new Map<string, Promise<unknown>>();
 
   #compiled = new Map<string, { text: string; policy: boolean; compiled: Compiled }>();
 
@@ -99,6 +104,25 @@ export class Context {
     });
     this.signIn = { state: "no_key", sentence: "Genba has no Sensei key yet. Save a key in Settings.", key_from: null, sensei_url: "" };
     this.folder.refresh();
+  }
+
+  /**
+   * Does one thing to a line at a time. Stopping a line, resuming it and
+   * changing what it may do each wait for the one before, so the second
+   * sees what the first did.
+   */
+  turn<T>(line: string, work: () => Promise<T>): Promise<T> {
+    const before = this.#turns.get(line) ?? Promise.resolve();
+    const mine = before.then(work, work);
+    const settled = mine.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.#turns.set(line, settled);
+    void settled.then(() => {
+      if (this.#turns.get(line) === settled) this.#turns.delete(line);
+    });
+    return mine;
   }
 
   /** The client, or a refusal a person can read when there is no sign-in. */

@@ -20,6 +20,7 @@ import { floorLine, limitsOf, needsCount, startOf } from "../floor/lines.js";
 import { drift } from "../lines/plan.js";
 import { notFound, Refusal } from "../refusal.js";
 import { describe, WITHOUT } from "../sensei/abilities.js";
+import { OFFER_AFTER_LEAST, OFFER_AFTER_MOST, offerRule, STOP_AFTER, STOP_RULE } from "../shared/rules.js";
 import type { Source, SourceItem as SenseiItem } from "../sensei/types.js";
 
 function whereOf(address: string): Session["where"] {
@@ -74,7 +75,14 @@ export function settings(ctx: Context, address: string): SettingsResponse {
     ],
     data: {
       folder: relative(ctx.dir, ctx.data.path()) || ".",
-      sentence: "Genba keeps its own notes here: what it sent to Sensei, the usage events, and the history of each line. No key is kept here.",
+      sentence: ctx.data.newer
+        ? "These notes were written by a newer Genba. This one keeps what it does not know as it is. Update Genba to see all of it."
+        : "Genba keeps its own notes here: what it sent to Sensei, the usage events, and the history of each line. No key is kept here.",
+      newer: ctx.data.newer,
+    },
+    rules: {
+      stop: { after: STOP_AFTER, sentence: STOP_RULE },
+      offer: { after: ctx.data.rules().offer_after, least: OFFER_AFTER_LEAST, most: OFFER_AFTER_MOST, sentence: offerRule(ctx.data.rules().offer_after) },
     },
     telemetry: ctx.telemetry.state(),
   };

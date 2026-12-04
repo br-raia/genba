@@ -62,8 +62,10 @@ export interface StepScript {
   ask?: { tool: string; action: string; arguments?: Record<string, unknown>; why?: string };
   /** What it says it is doing, in order, spread over the time it works. */
   doing?: string[];
-  /** What becomes of the pull request it opens. */
-  fate?: { after_s: number; state: "merged" | "closed" };
+  /** What becomes of the pull request it opens: merged or closed after a while, or its checks fail from the start. */
+  fate?: { after_s: number; state: "merged" | "closed" } | { checks: "failing" };
+  /** For `fail`: the reason as a code, written before the words as Sensei writes one (`tests_failed: ...`). */
+  code?: string;
 }
 
 export interface SavedAgent {
@@ -85,12 +87,24 @@ export interface Issue {
   updated_at: string;
 }
 
+/** A pull request as it is on GitHub, and beside it what Sensei last read of it. */
 export interface Pull extends PullRequest {
   where: string;
   branch: string;
   draft: boolean;
   closes: number | null;
+  /** What Sensei read when it last looked. Null: it has not looked yet, and a run says `unread`. */
+  seen: Pick<PullRequest, "state" | "checks" | "merged_at" | "closed_at"> | null;
+  read_at: string | null;
 }
+
+/**
+ * When Sensei reads a pull request again. `at_once`: before it answers, so
+ * a run always shows it as it is. `late`: after it answers, so a run shows
+ * what was read the time before, and `unread` the first time. `never`: a
+ * run always says `unread`.
+ */
+export type PullReads = "at_once" | "late" | "never";
 
 /** A run and what the fake needs to move it. */
 export interface Kept {
@@ -132,6 +146,7 @@ export class World {
   readonly issues = new Map<string, Issue[]>();
   readonly schedules = new Map<string, Schedule>();
   credits_usd = 212.4;
+  pullReads: PullReads = "at_once";
   /** Called when a run that has no parent finishes. */
   onEnd: (kept: Kept) => void = () => undefined;
   #ids = 0;
@@ -183,16 +198,28 @@ export class World {
       run.rule_id = kept.rule_id;
       run.item = kept.item;
     }
-    if (this.parts.pull_request) {
-      const pull = kept.pull ? this.pulls.get(kept.pull) : undefined;
-      run.pull_request = pull
-        ? { url: pull.url, number: pull.number, state: pull.state, checks: pull.checks, merged_at: pull.merged_at, closed_at: pull.closed_at }
-        : null;
-    }
+    if (this.parts.pull_request) run.pull_request = this.#pullOf(kept);
     if (withSteps && kept.kind === "steps") {
       run.steps = Object.values(kept.children).map((id) => this.public(this.runs.get(id) as Kept));
     }
     return run;
+  }
+
+  /** A run's pull request as Sensei says it: what it last read, read again when a client reads the run. */
+  #pullOf(kept: Kept): PullRequest | null {
+    const pull = kept.pull ? this.pulls.get(kept.pull) : undefined;
+    if (!pull) return null;
+    const look = (): void => {
+      pull.seen = { state: pull.state, checks: pull.checks, merged_at: pull.merged_at, closed_at: pull.closed_at };
+      pull.read_at = this.clock.iso();
+    };
+    if (this.pullReads === "at_once") look();
+    const seen = pull.seen;
+    const answer: PullRequest = seen
+      ? { url: pull.url, number: pull.number, ...seen, read_at: pull.read_at }
+      : { url: pull.url, number: pull.number, state: "unread", checks: "unread", merged_at: null, closed_at: null, read_at: null };
+    if (this.pullReads === "late") look();
+    return answer;
   }
 
   /** Runs with no parent that are queued or running: what Sensei's limit of 20 counts. */

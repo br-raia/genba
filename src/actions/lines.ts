@@ -9,9 +9,10 @@ import { isMap, parseDocument } from "yaml";
 import type { Done, LimitsRequest, NewLineRequest, PausedBy, Plan, StopAllResult } from "../shared/api.js";
 import type { KnownLine } from "../engine/context.js";
 import type { Engine } from "../engine/engine.js";
-import { startOf } from "../floor/lines.js";
+import { pausedOf, startOf } from "../floor/lines.js";
 import { isLive } from "../floor/store.js";
 import type { Compiled } from "../lines/compile.js";
+import { levelOf } from "../lines/levels.js";
 import { isLineId, lineIdFrom, lineOfAgent, PREFIX } from "../lines/names.js";
 import { look, plan, push, type OnSensei } from "../lines/plan.js";
 import { isShapeId, shapeText } from "../lines/shapes.js";
@@ -22,6 +23,22 @@ export function mustLine(engine: Engine, id: string): KnownLine {
   const line = isLineId(id) ? engine.ctx.line(id) : undefined;
   if (!line) throw notFound("a line of that name");
   return line;
+}
+
+/**
+ * The `created_at` of the newest item Sensei has for a line. Only items
+ * made after it count as new, so what is new is told by Sensei's clock and
+ * never by this machine's. One small read. What Genba holds is the fallback.
+ */
+export async function newestOnSensei(engine: Engine, line: KnownLine): Promise<string> {
+  const { ctx } = engine;
+  const held = ctx.store.newest(line.id);
+  try {
+    const [run] = await ctx.must().runs({ agent: line.parent, limit: 1 });
+    return [held, run?.created_at ?? ""].sort().at(-1) ?? "";
+  } catch {
+    return held;
+  }
 }
 
 // ---------------------------------------------------------------- making and changing the file
@@ -110,7 +127,22 @@ export async function turnOn(engine: Engine, id: string, digest: unknown): Promi
   // A rule or schedule that was paused before starts again: turning on means on.
   if (pushed.rule_id && ready.sensei.rule?.paused) await client.resumeRule(pushed.rule_id);
   if (pushed.schedule_id && ready.sensei.schedule && !ready.sensei.schedule.enabled) await client.updateSchedule(pushed.schedule_id, { enabled: true });
-  ctx.data.setLine(id, { pushed, on: true, paused: null, failures_after: now });
+  const after = await newestOnSensei(engine, ready.line);
+  const level = levelOf(ready.line.line);
+  ctx.stopping.delete(id);
+  ctx.data.changeLine(id, (kept) => {
+    const before = kept.pushed ? (kept.level ?? null) : null;
+    // What the line may do is written down each time it changes, also when the file was changed by hand.
+    const moved = level !== null && level !== before;
+    return {
+      pushed,
+      on: true,
+      paused: null,
+      failures_after: after,
+      level,
+      ...(moved ? { level_after: after, offer: null, levels: [...(kept.levels ?? []), { at: now, from: before, to: level, by: "file" as const, numbers: null }] } : {}),
+    };
+  });
   const made = (action: string): number => ready.plan.steps.filter((step) => step.action === action).length;
   ctx.data.note(id, "turned_on", "The line was turned on.", now);
   ctx.telemetry.record(
@@ -142,6 +174,7 @@ export async function turnOff(engine: Engine, id: string): Promise<Done> {
   if (rule) await client.removeRule(rule.id);
   if (schedule) await client.removeSchedule(schedule.id);
   const now = ctx.now().toISOString();
+  ctx.stopping.delete(id);
   ctx.data.setLine(id, { pushed: { ...pushed, rule_id: null, schedule_id: null, schedule_cron: null }, on: false, paused: null });
   ctx.data.note(id, "turned_off", "The line was turned off.", now);
   ctx.telemetry.record("line.turned_off", { line: id });
@@ -154,7 +187,7 @@ export async function turnOff(engine: Engine, id: string): Promise<Done> {
 // ---------------------------------------------------------------- pause and resume
 
 /** Pauses what starts a line, on Sensei where Sensei has it. Returns where the pause is kept. */
-async function pauseOnSensei(engine: Engine, line: KnownLine): Promise<"sensei" | "genba"> {
+export async function pauseOnSensei(engine: Engine, line: KnownLine): Promise<"sensei" | "genba"> {
   const { ctx } = engine;
   const { rule, schedule } = ctx.starts(line);
   const ruleId = rule?.id ?? line.record.pushed?.rule_id;
@@ -164,43 +197,59 @@ async function pauseOnSensei(engine: Engine, line: KnownLine): Promise<"sensei" 
   return ruleId || scheduleId ? "sensei" : "genba";
 }
 
-export async function pauseLine(engine: Engine, id: string, by: PausedBy = "person", why = ""): Promise<Done> {
+export function pauseLine(engine: Engine, id: string, by: PausedBy = "person", why = ""): Promise<Done> {
   const { ctx } = engine;
-  const line = mustLine(engine, id);
-  if (!line.record.pushed || !line.record.on) throw new Refusal("line_is_off", "This line is off, so there is nothing to pause.", 409);
-  const keptOn = await pauseOnSensei(engine, line);
-  const now = ctx.now().toISOString();
-  ctx.data.setLine(id, { paused: { by, at: now, why } });
-  ctx.data.note(id, "paused", by === "itself" ? `The line stopped itself: ${why}` : "The line was paused.", now);
-  ctx.telemetry.record("line.paused", { line: id, rule_id: line.record.pushed.rule_id }, { by, kept_on: keptOn });
-  await engine.watcher.refreshLists();
-  ctx.hub.changed("floor", "needs_you", "settings", `line:${id}`);
-  return {
-    ok: true,
-    sentence:
-      keptOn === "sensei"
-        ? "The line is paused on Sensei. It stays paused when Genba is closed. Items already at work finish."
-        : "The line is paused here. It starts by hand, so Genba sends it nothing until you resume it.",
-  };
+  // One thing is done to a line at a time: a pause waits for a stop or a resume that is under way.
+  return ctx.turn(id, async () => {
+    const line = mustLine(engine, id);
+    if (!line.record.pushed || !line.record.on) throw new Refusal("line_is_off", "This line is off, so there is nothing to pause.", 409);
+    const keptOn = await pauseOnSensei(engine, line);
+    const now = ctx.now().toISOString();
+    ctx.stopping.delete(id);
+    // A line that stopped itself a moment ago keeps saying so: a person's pause does not hide why.
+    ctx.data.changeLine(id, (kept) => (kept.paused?.by === "itself" ? null : { paused: { by, at: now, why } }));
+    ctx.data.note(id, "paused", "The line was paused.", now);
+    ctx.telemetry.record("line.paused", { line: id, rule_id: line.record.pushed.rule_id }, { by, kept_on: keptOn });
+    await engine.watcher.refreshLists();
+    ctx.hub.changed("floor", "needs_you", "settings", `line:${id}`);
+    return {
+      ok: true,
+      sentence:
+        keptOn === "sensei"
+          ? "The line is paused on Sensei. It stays paused when Genba is closed. Items already at work finish."
+          : "The line is paused here. It starts by hand, so Genba sends it nothing until you resume it.",
+    };
+  });
 }
 
-export async function resumeLine(engine: Engine, id: string): Promise<Done> {
+/** Starts a line again, whoever paused it. Only items Sensei makes after this count toward stopping it again. */
+export function resumeLine(engine: Engine, id: string): Promise<Done> {
   const { ctx } = engine;
-  const line = mustLine(engine, id);
-  if (!line.record.pushed || !line.record.on) throw new Refusal("line_is_off", "This line is off. Turn it on instead.", 409);
-  await engine.watcher.refreshLists();
-  const { rule, schedule } = ctx.starts(line);
-  if (rule?.paused) await ctx.must().resumeRule(rule.id);
-  if (schedule && !schedule.enabled) await ctx.must().updateSchedule(schedule.id, { enabled: true });
-  const now = ctx.now().toISOString();
-  // What failed before the pause does not count again toward stopping the line.
-  ctx.data.setLine(id, { paused: null, failures_after: now });
-  ctx.data.note(id, "resumed", "The line was resumed.", now);
-  ctx.telemetry.record("line.resumed", { line: id, rule_id: line.record.pushed.rule_id }, { kept_on: rule || schedule ? "sensei" : "genba" });
-  await engine.watcher.refreshLists();
-  ctx.hub.changed("floor", "needs_you", "settings", `line:${id}`);
-  engine.watcher.soon();
-  return { ok: true, sentence: "The line runs again." };
+  return ctx.turn(id, async () => {
+    const line = mustLine(engine, id);
+    if (!line.record.pushed || !line.record.on) throw new Refusal("line_is_off", "This line is off. Turn it on instead.", 409);
+    await engine.watcher.refreshLists();
+    const was = pausedOf(ctx, line);
+    const { rule, schedule } = ctx.starts(line);
+    if (rule?.paused) await ctx.must().resumeRule(rule.id);
+    if (schedule && !schedule.enabled) await ctx.must().updateSchedule(schedule.id, { enabled: true });
+    const now = ctx.now().toISOString();
+    // What failed before the pause does not count again toward stopping the line.
+    const after = await newestOnSensei(engine, line);
+    ctx.stopping.delete(id);
+    ctx.data.setLine(id, { paused: null, failures_after: after });
+    ctx.data.note(id, "resumed", "The line was resumed.", now);
+    const stopped = was?.since ? Math.max(0, Math.round((Date.parse(now) - Date.parse(was.since)) / 1000)) : null;
+    ctx.telemetry.record(
+      "line.resumed",
+      { line: id, rule_id: line.record.pushed.rule_id },
+      { kept_on: rule || schedule ? "sensei" : "genba", after: was?.by ?? "nobody", stopped_s: stopped },
+    );
+    await engine.watcher.refreshLists();
+    ctx.hub.changed("floor", "needs_you", "settings", `line:${id}`);
+    engine.watcher.soon();
+    return { ok: true, sentence: "The line runs again." };
+  });
 }
 
 /**
