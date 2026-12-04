@@ -95,9 +95,11 @@ The status is 422.
 | --- | --- |
 | `GET /api/session` | Who is signed in, where Genba runs, and the token for writes. |
 | `POST /api/session/key` | Saves a Sensei key where the `sensei` command keeps it. |
+| `POST /api/session/look` | Looks for the sign-in again, after `sensei login`. |
 | `GET /api/abilities` | What this Sensei can do, and what Genba does without. |
 | `GET /api/floor` | Every line with its state, its stations and its numbers. |
 | `GET /api/shapes` | The three starting shapes for a new line. |
+| `GET /api/shapes/:shape/estimate` | What a try would cost at most on a line of that shape, before the line is made. |
 | `POST /api/lines` | Makes a line's file from a starting shape. |
 | `GET /api/lines/:line` | One line: the floor's view of it, what its file says, and its history. |
 | `DELETE /api/lines/:line` | Removes the file of a line that is off. |
@@ -227,6 +229,30 @@ POST /api/session/key
     "state": "ok",
     "sentence": "Signed in to Sensei as Ana Lima.",
     "key_from": "sensei_command",
+    "sensei_url": "https://runs.sense-lab.ai"
+  }
+}
+```
+
+A demo takes no key. The demo of the first run (`--demo=first`) is the one exception: it opens before the sign-in, takes any key of the right shape, keeps it nowhere, and goes on with its made-up Sensei.
+
+### POST /api/session/look
+
+Looks for the sign-in again, the way Genba does when it starts. A person who ran `sensei login` in a terminal presses one button and the page goes on. It is never refused: `sign_in` says how it went, with the same states as `GET /api/session`.
+
+```
+POST /api/session/look
+{}
+```
+
+```json
+{
+  "ok": true,
+  "sentence": "Genba has no Sensei key yet. Save a key in Settings.",
+  "sign_in": {
+    "state": "no_key",
+    "sentence": "Genba has no Sensei key yet. Save a key in Settings.",
+    "key_from": null,
     "sensei_url": "https://runs.sense-lab.ai"
   }
 }
@@ -423,6 +449,8 @@ The answer has the same shape.
 
 ### GET /api/shapes
 
+`label` is the label a line of that shape waits for unless the person picks another, and `limits` are the limits it starts with.
+
 ```
 GET /api/shapes
 ```
@@ -434,23 +462,48 @@ GET /api/shapes
     "name": "Fix it",
     "sentence": "Sorts the issue, makes the change with its tests, and asks a person before anything is pushed.",
     "stations": [{"name": "Triage", "kind": "agent"}, {"name": "Build", "kind": "repo"}, {"name": "Review", "kind": "person"}],
-    "may": "open_pull_requests"
+    "may": "open_pull_requests",
+    "label": "genba",
+    "limits": {"at_once": 3, "a_day": 25, "a_month": null, "an_item": 4}
   },
   {
     "id": "reproduce-first",
     "name": "Reproduce it first",
     "sentence": "Writes down how to see the bug, proves it with a failing test, fixes it, and asks a person.",
     "stations": [{"name": "Reproduce", "kind": "agent"}, {"name": "Fix", "kind": "repo"}, {"name": "Review", "kind": "person"}],
-    "may": "open_pull_requests"
+    "may": "open_pull_requests",
+    "label": "bug",
+    "limits": {"at_once": 3, "a_day": 25, "a_month": null, "an_item": 4}
   },
   {
     "id": "only-sort",
     "name": "Only sort it",
     "sentence": "Says what kind of issue it is and which labels would fit. It changes nothing.",
     "stations": [{"name": "Triage", "kind": "agent"}, {"name": "Advise", "kind": "agent"}],
-    "may": "propose_only"
+    "may": "propose_only",
+    "label": "triage",
+    "limits": {"at_once": 5, "a_day": 5, "a_month": null, "an_item": 0.5}
   }
 ]
+```
+
+### GET /api/shapes/:shape/estimate
+
+What trying a line of that shape on `items` issues (1 to 5) would cost at most, so the page can say it before the line is made. It is the same ceiling `POST /api/lines/:line/try` gives for a line made from the shape with its limits unchanged. `about_usd` is always `null` here: a line that does not exist has no past to go by.
+
+Refused with 404 `not_found` for a shape Genba does not have, and 400 `bad_items`.
+
+```
+GET /api/shapes/fix-it/estimate?items=3
+```
+
+```json
+{
+  "items": 3,
+  "at_most_usd": 12,
+  "about_usd": null,
+  "sentence": "At most $12 for 3 items: Sensei stops each at $4."
+}
 ```
 
 ### POST /api/lines
@@ -2062,6 +2115,8 @@ GET /api/sources/00000000-0000-4000-8000-000000000001/items/481
 ```
 
 ## Settings and usage events
+
+Outside `/api`, Genba serves one document as plain text, for the Usage events page to link to: `/docs/telemetry.md`. Nothing else under `docs/` is served.
 
 ### GET /api/settings
 

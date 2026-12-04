@@ -18,6 +18,8 @@ export interface EngineOptions extends ContextOptions {
   fetch?: FetchLike;
   /** For the demo: the made-up key of the fake Sensei, so no real one is looked for. */
   demoKey?: string;
+  /** For the demo of the first run: it opens before the sign-in, and takes any key that looks like one. */
+  demoSignedOut?: boolean;
   limiter?: Limiter;
   watch?: WatchOptions;
 }
@@ -29,14 +31,24 @@ const DEMO: SignIn = {
   sensei_url: "",
 };
 
+/** What the demo of the first run says before a key is given. */
+const DEMO_SIGNED_OUT: SignIn = {
+  state: "no_key",
+  sentence: "This demo starts before the sign-in. Paste any made-up key that starts with amfs_ to go on. It is not saved.",
+  key_from: null,
+  sensei_url: "",
+};
+
 export class Engine {
   readonly ctx: Context;
   readonly watcher: Watcher;
   readonly #options: EngineOptions;
   #stopFolder: (() => void) | undefined;
+  #signedOut: boolean;
 
   constructor(options: EngineOptions) {
     this.#options = options;
+    this.#signedOut = options.demo && options.demoSignedOut === true;
     this.ctx = new Context(options);
     this.watcher = new Watcher(this.ctx, {
       ...options.watch,
@@ -55,6 +67,12 @@ export class Engine {
   async connect(): Promise<void> {
     const ctx = this.ctx;
     if (ctx.demo) {
+      if (this.#signedOut) {
+        // The demo of the first run: nobody is signed in until a made-up key is given.
+        ctx.client = null;
+        ctx.signIn = DEMO_SIGNED_OUT;
+        return;
+      }
       // A demo never looks for a key: it talks to the fake Sensei in this process.
       ctx.client = this.#client(this.#options.demoKey ?? "", "https://sensei.demo.invalid");
       ctx.signIn = DEMO;
@@ -101,7 +119,16 @@ export class Engine {
    */
   async saveKey(key: string, url?: string): Promise<SignIn> {
     const ctx = this.ctx;
-    if (ctx.demo) throw new Refusal("demo", "This is a demo, so it takes no key. Start Genba without --demo to sign in.", 409);
+    if (ctx.demo && !this.#signedOut) throw new Refusal("demo", "This is a demo, so it takes no key. Start Genba without --demo to sign in.", 409);
+    if (ctx.demo) {
+      // The demo of the first run takes any key of the right shape, keeps it nowhere, and goes on with the fake Sensei.
+      if (!looksLikeKey(key)) throw new Refusal("bad_key", "That does not look like a Sensei key. A Sensei key starts with amfs_.");
+      this.#signedOut = false;
+      await this.connect();
+      ctx.hub.changed("session", "settings", "floor", "abilities", "sources");
+      this.watcher.soon();
+      return ctx.signIn;
+    }
     if (!looksLikeKey(key)) throw new Refusal("bad_key", "That does not look like a Sensei key. A Sensei key starts with amfs_.");
     if (url !== undefined && !looksLikeUrl(url)) throw new Refusal("bad_url", "Sensei's address must start with https://.");
     const found = findSignIn(ctx.env, ctx.home);
@@ -114,6 +141,18 @@ export class Engine {
       ctx.signIn = { ...ctx.signIn, sentence: "The key was saved, but SENSEI_API_KEY is set and comes first. Unset it to use the saved key." };
     }
     ctx.hub.changed("session", "settings", "floor");
+    this.watcher.soon();
+    return ctx.signIn;
+  }
+
+  /**
+   * Looks for the sign-in again: after `sensei login` in a terminal, the key
+   * is there and Genba was not told. Never throws: the sign-in says how it went.
+   */
+  async lookAgain(): Promise<SignIn> {
+    const ctx = this.ctx;
+    await this.connect();
+    ctx.hub.changed("session", "settings", "floor", "abilities", "sources");
     this.watcher.soon();
     return ctx.signIn;
   }

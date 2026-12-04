@@ -17,14 +17,14 @@ import {
   turnOff,
   turnOn,
 } from "../actions/lines.js";
-import { tryLine, tryState } from "../actions/try.js";
+import { shapeEstimate, tryLine, tryState } from "../actions/try.js";
 import { itemDetail, itemsPage } from "../floor/items.js";
 import { floor } from "../floor/lines.js";
 import { lineDetail, needsYou, numbers, stationDetail } from "../floor/pages.js";
 import { SHAPES } from "../lines/shapes.js";
 import { notFound, Refusal } from "../refusal.js";
 import { PAGES, type PageName } from "../shared/telemetry.js";
-import type { ChangeText, Done, LineFileText, SeenRequest } from "../shared/api.js";
+import type { ChangeText, Done, LineFileText, SeenRequest, SignedIn } from "../shared/api.js";
 import { abilities, lineFile, session, settings, sourceItem, sourceItems, sources, sourceShape } from "./views.js";
 
 export interface Call {
@@ -118,8 +118,12 @@ function switchTelemetry(engine: Engine, on: unknown) {
 
 export const ROUTES: Route[] = [
   route("GET", "/api/session", ({ engine, address, token }) => session(engine.ctx, address, token)),
-  route("POST", "/api/session/key", async ({ engine, body }) => {
+  route("POST", "/api/session/key", async ({ engine, body }): Promise<SignedIn> => {
     const signIn = await engine.saveKey(String(body.key ?? ""), typeof body.url === "string" ? body.url : undefined);
+    return { ok: true, sentence: signIn.sentence, sign_in: signIn };
+  }),
+  route("POST", "/api/session/look", async ({ engine }): Promise<SignedIn> => {
+    const signIn = await engine.lookAgain();
     return { ok: true, sentence: signIn.sentence, sign_in: signIn };
   }),
   route("GET", "/api/abilities", async ({ engine, query }) => {
@@ -129,6 +133,7 @@ export const ROUTES: Route[] = [
 
   route("GET", "/api/floor", ({ engine, query }) => floor(engine.ctx, { ...page(query), state: text(query, "state"), q: text(query, "q") })),
   route("GET", "/api/shapes", () => SHAPES),
+  route("GET", "/api/shapes/:shape/estimate", ({ params, query }) => shapeEstimate(params[0], Number(query.get("items") ?? 1))),
   route("POST", "/api/lines", ({ engine, body }) => lineDetail(engine.ctx, createLine(engine, body as never))),
   route("GET", "/api/lines/:line", ({ engine, params }) => lineDetail(engine.ctx, mustLine(engine, params[0]))),
   route("DELETE", "/api/lines/:line", ({ engine, params }) => removeLine(engine, params[0])),

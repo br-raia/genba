@@ -40,6 +40,7 @@ genba stop-all             pause every line
   --port <number>  the port to listen on (default: 4747, or the next free one)
   --demo           show a made-up floor, with no Sensei key
   --demo=many      the same, with seventeen lines
+  --demo=first     the first run: no sign-in yet, and no lines
   --no-open        do not open the browser
   --version        say which Genba this is
 ```

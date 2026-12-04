@@ -8,7 +8,7 @@
  *   `why`, `body`) is other people's text: render it as text, never as HTML;
  * - what Sensei cannot tell is `null` or "not_known", never a guess.
  */
-import type { Line, May, Problem } from "./lines.js";
+import type { Limits, Line, May, Problem } from "./lines.js";
 import type { PageName, TelemetryEvent } from "./telemetry.js";
 
 // ---------------------------------------------------------------- common
@@ -75,6 +75,11 @@ export interface SaveKeyRequest {
   key: string;
   /** Only for a Sensei that is not the usual one. */
   url?: string;
+}
+
+/** What `POST /api/session/key` and `POST /api/session/look` answer with. */
+export interface SignedIn extends Done {
+  sign_in: SignIn;
 }
 
 // ---------------------------------------------------------------- abilities
@@ -426,6 +431,10 @@ export interface Shape {
   sentence: string;
   stations: { name: string; kind: StationKind }[];
   may: May;
+  /** The label a line of this shape waits for, unless the person picks another. */
+  label: string;
+  /** The limits a line of this shape starts with. */
+  limits: Limits;
 }
 
 /** `POST /api/lines` */

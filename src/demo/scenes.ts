@@ -4,13 +4,14 @@
  *
  * `floor` is three lines on one repository, as on the first design screen.
  * `many` is seventeen lines over four repositories.
+ * `first` is the first run: no sign-in yet and no lines, with issues that wait.
  */
 import { stringify } from "yaml";
 import type { ShapeId } from "../shared/api.js";
 import { shapeText } from "../lines/shapes.js";
 
-export type SceneName = "floor" | "many";
-export const SCENE_NAMES: readonly SceneName[] = ["floor", "many"];
+export type SceneName = "floor" | "many" | "first";
+export const SCENE_NAMES: readonly SceneName[] = ["floor", "many", "first"];
 
 /** What a line is doing when the demo opens. */
 export type Mood = "needs_person" | "flowing" | "stopped" | "quiet";
@@ -36,10 +37,27 @@ export interface SceneLine {
   fails_with?: string;
 }
 
+/** An issue that is open when the demo starts, and that no line has worked on. */
+export interface SceneIssue {
+  repo: string;
+  number: number;
+  title: string;
+  labels: string[];
+  author: string;
+  /** Set when a line would not start on it: its author cannot push. */
+  why_not?: string;
+}
+
 export interface Scene {
   name: SceneName;
   repos: string[];
+  /** Repositories connected with a token: Sensei can read them, and nothing starts there. */
+  token_repos?: string[];
   lines: SceneLine[];
+  /** Issues that wait when the demo opens. */
+  waiting?: SceneIssue[];
+  /** True: the demo opens before the sign-in, as Genba does the first time. */
+  signed_out?: boolean;
 }
 
 // ---------------------------------------------------------------- the lines' files
@@ -234,8 +252,39 @@ function manyScene(): Scene {
   };
 }
 
+const OUTSIDE = "Its author cannot push to the repository, so Sensei would not start on it.";
+
+/** The first run: nobody is signed in, there are no lines, and fourteen issues wait in one repository. */
+function firstScene(): Scene {
+  const bugs = [
+    "Discount rounds wrong on invoice totals",
+    "Export misses the last row",
+    "Timezone on due dates",
+    "Search ignores accents",
+    "Password reset link works twice",
+    "Csv import stops at an empty line",
+    "Page count is wrong on the last page",
+    "Phone numbers lose their leading zero",
+    "Totals do not update after a delete",
+  ];
+  const others: [string, string[]][] = [
+    ["Add a dark theme", ["feature"]],
+    ["Let an invoice be sent again", ["feature"]],
+    ["How do I change the logo?", ["question"]],
+    ["Keyboard shortcut for search", ["feature"]],
+    ["Weekly email goes out twice", []],
+  ];
+  const waiting: SceneIssue[] = [
+    ...bugs.map((title, at) => ({ repo: "acme/app", number: 471 + at, title, labels: ["bug"], author: AUTHORS[at % AUTHORS.length] })),
+    ...others.map(([title, labels], at) => ({ repo: "acme/app", number: 480 + at, title, labels, author: AUTHORS[(at + 2) % AUTHORS.length] })),
+  ];
+  // One comes from someone outside the team, so the page has a reason to show.
+  waiting[7] = { ...waiting[7], author: "a-visitor", why_not: OUTSIDE };
+  return { name: "first", repos: ["acme/app"], token_repos: ["acme/legacy"], lines: [], waiting, signed_out: true };
+}
+
 export function sceneOf(name: SceneName): Scene {
-  return name === "many" ? manyScene() : floorScene();
+  return name === "many" ? manyScene() : name === "first" ? firstScene() : floorScene();
 }
 
 // ---------------------------------------------------------------- made-up issues

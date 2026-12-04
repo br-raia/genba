@@ -160,9 +160,12 @@ export class World {
     return this.agents.get(name)?.versions.at(-1)?.definition;
   }
 
+  /** What an agent with no script of its own does. The demo sets it, so a line made in it has work to show. */
+  unscripted: ((kind: "agent" | "repo" | "steps", issue: number | null) => StepScript) | undefined;
+
   /** The script for a station's agent on an item: the item's own, else the agent's, else nothing set. */
-  script(agent: string, issue: number | null): StepScript {
-    return (issue !== null ? this.scripts.get(`${agent}#${issue}`) : undefined) ?? this.scripts.get(agent) ?? {};
+  script(agent: string, issue: number | null, kind: "agent" | "repo" | "steps" = "agent"): StepScript {
+    return (issue !== null ? this.scripts.get(`${agent}#${issue}`) : undefined) ?? this.scripts.get(agent) ?? this.unscripted?.(kind, issue) ?? {};
   }
 
   emit(runId: string, kind: string, data: Record<string, unknown>): RunEvent {

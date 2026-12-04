@@ -107,7 +107,7 @@ export class Runs {
       run,
       kind,
       definition,
-      script: world.script(agent, typeof issue === "number" ? issue : null),
+      script: world.script(agent, typeof issue === "number" ? issue : null, kind),
       phase: 0,
       at_step: 0,
       children: {},

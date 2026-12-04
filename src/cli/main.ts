@@ -65,6 +65,7 @@ async function serve(args: Args): Promise<void> {
   if (!demo) await engine.connect();
   const server = new GenbaServer(engine, {
     webDir: join(ROOT, "dist", "web"),
+    docsDir: join(ROOT, "docs"),
     onProblem: (where, kind) => console.error(`Genba had a problem of its own at ${where} (${kind}).`),
   });
   let address: string;

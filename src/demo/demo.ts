@@ -13,7 +13,8 @@ import { join } from "node:path";
 import { Engine } from "../engine/engine.js";
 import { FakeSensei } from "../fake/sensei.js";
 import type { StepScript } from "../fake/world.js";
-import { lineAgent, stationAgent } from "../lines/names.js";
+import type { KnownLine } from "../engine/context.js";
+import { lineAgent, lineOfAgent, stationAgent } from "../lines/names.js";
 import { look, push } from "../lines/plan.js";
 import { Limiter } from "../sensei/limiter.js";
 import type { Env } from "../signin/config.js";
@@ -97,13 +98,13 @@ class Driver {
     return list[Math.floor(this.#random() * list.length)];
   }
 
-  /** What the line's stations do with one item. `live` items work long enough to be watched. */
-  #scripts(line: SceneLine, number: number, plan: Planned, live: boolean): void {
+  /** What the line's stations do with one item. `live` items work long enough to be watched, and `quick` ones only just. */
+  #scripts(line: SceneLine, number: number, plan: Planned, live: boolean, quick: boolean): void {
     const fake = this.#fake;
     // An item the scene says has waited so long works a known time, so the wait comes out as said.
     const known = plan.end === "waits" && !live;
     const first: StepScript = {
-      seconds: known ? 40 : Math.round(live ? this.#between(25, 50) : this.#between(20, 60)),
+      seconds: known ? 40 : Math.round(quick ? this.#between(5, 8) : live ? this.#between(25, 50) : this.#between(20, 60)),
       usd: Math.round(this.#between(4, 16)) / 100,
       summary: "The issue says what is wanted and how to tell it is done.",
       evidence: ["Read the issue and its comments"],
@@ -118,7 +119,7 @@ class Driver {
     const tests = Math.round(this.#between(140, 320));
     const files = [0, 1].map((offset) => ({ path: FILES[(number * 2 + offset) % FILES.length], added: Math.round(this.#between(3, 40)), removed: Math.round(this.#between(0, 12)) }));
     const change: StepScript = {
-      seconds: known ? WORK_KNOWN_S - 45 : Math.round(live ? this.#between(240, 480) : this.#between(120, 400)),
+      seconds: known ? WORK_KNOWN_S - 45 : Math.round(quick ? this.#between(14, 22) : live ? this.#between(240, 480) : this.#between(120, 400)),
       usd: Math.round(this.#between(40, 140)) / 100,
       summary: this.#pick(SUMMARIES),
       evidence: [`${tests} tests pass`, "The new test failed before the change"],
@@ -134,7 +135,7 @@ class Driver {
   }
 
   /** A made-up issue gets the line's label, as if someone had put it there. */
-  start(plan: Planned, live = false): void {
+  start(plan: Planned, live = false, quick = false): void {
     const fake = this.#fake;
     const { line } = plan;
     const taken = fake.world.issues.get(line.repo)?.some((issue) => issue.number === plan.number) ?? false;
@@ -146,7 +147,7 @@ class Driver {
       body: "This issue is made up for the demo.\n\nIt says what is wrong, what should happen instead, and how to see it.",
       author: AUTHORS[number % AUTHORS.length],
     });
-    this.#scripts(line, number, plan, live);
+    this.#scripts(line, number, plan, live, quick);
     fake.label(line.repo, number, line.label);
     if (line.person && (plan.end === "out" || plan.end === "rejected")) {
       // Someone answers: soon on a line that flows while it is watched, after a while in the past.
@@ -236,6 +237,7 @@ async function demoIn(dir: string, options: DemoOptions): Promise<Demo> {
   const scene = sceneOf(options.scene);
   const fake = new FakeSensei({ start: now - PAST });
   for (const repo of scene.repos) fake.repo(repo);
+  for (const repo of scene.token_repos ?? []) fake.repo(repo, "token");
   // Eight days of seventeen lines cost more than the credit shown, so the past is made with plenty.
   fake.world.credits_usd = 1_000_000;
 
@@ -249,21 +251,40 @@ async function demoIn(dir: string, options: DemoOptions): Promise<Demo> {
     home: dir,
     fetch: fake.fetch,
     demoKey: fake.key,
+    demoSignedOut: scene.signed_out === true,
     // The fake is in this process, so there is nobody to go easy on.
     limiter: new Limiter({ perSecond: 10_000, burst: 10_000 }),
   });
   const { ctx } = engine;
   await engine.connect();
-  const client = ctx.must();
 
   // Each line is sent to the fake the way turning it on sends it, eight days ago.
   for (const line of scene.lines) {
+    const client = ctx.must();
     ctx.folder.write(line.id, line.text);
     const compiled = ctx.line(line.id)?.compiled;
     if (!compiled) throw new Error(`The demo's line ${line.id} does not compile.`);
     const pushed = await push(client, compiled, await look(client, compiled, ctx.have), ctx.have, fake.world.clock.iso());
     ctx.data.setLine(line.id, { pushed, on: true, paused: null, failures_after: null });
   }
+
+  // A station nobody scripted works a short while, so a try of a line made here can be watched.
+  fake.world.unscripted = (kind, issue) => unscripted(kind, issue ?? 0);
+
+  // Issues that wait when the demo opens came in over the last days, the newest an hour ago.
+  const waiting = scene.waiting ?? [];
+  waiting.forEach((issue, at) => {
+    fake.world.clock.advanceTo(now - (waiting.length - at) * 5 * HOUR + 4 * HOUR);
+    fake.issue(issue.repo, {
+      number: issue.number,
+      title: issue.title,
+      labels: issue.labels,
+      author: issue.author,
+      author_may_ask: issue.why_not === undefined,
+      why_not: issue.why_not ?? null,
+      body: "This issue is made up for the demo.\n\nIt says what is wrong, what should happen instead, and how to see it.",
+    });
+  });
 
   const driver = new Driver(fake);
   const random = randomFrom(482);
@@ -279,7 +300,7 @@ async function demoIn(dir: string, options: DemoOptions): Promise<Demo> {
   }
   fake.world.clock.advanceTo(now);
   fake.world.credits_usd = CREDIT_SHOWN_USD;
-  ctx.me = await client.me().catch(() => null);
+  if (ctx.client) ctx.me = await ctx.client.me().catch(() => null);
   fake.followRealTime();
 
   const feeder = options.feed === false ? undefined : setInterval(() => feed(scene, engine, fake, driver), FEED_EVERY);
@@ -298,9 +319,70 @@ async function demoIn(dir: string, options: DemoOptions): Promise<Demo> {
   };
 }
 
+/** What a station does in the demo when the scene says nothing about it: a few seconds of work that passes. */
+function unscripted(kind: "agent" | "repo" | "steps", issue: number): StepScript {
+  if (kind !== "repo") {
+    return {
+      seconds: 4 + (issue % 3),
+      usd: 0.04 + (issue % 5) / 100,
+      summary: "The issue says what is wanted and how to tell it is done.",
+      evidence: ["Read the issue and its comments"],
+    };
+  }
+  return {
+    seconds: 9 + (issue % 4) * 2,
+    usd: 0.52 + (issue % 7) * 0.09,
+    summary: SUMMARIES[issue % SUMMARIES.length],
+    evidence: [`${180 + (issue % 9) * 14} tests pass`, "The new test failed before the change"],
+    not_sure: issue % 3 === 0 ? ["Whether the same mistake is in the older export."] : [],
+    files: [0, 1].map((offset) => ({ path: FILES[(issue * 2 + offset) % FILES.length], added: 6 + ((issue * 7 + offset * 5) % 30), removed: (issue + offset * 3) % 9 })),
+    doing: ["Reading the code", "Writing the change", "Running the tests"],
+  };
+}
+
+/** A line the person in front of the demo made, as the driver needs it. Null: the line cannot be given issues. */
+function madeLine(known: KnownLine | undefined, repo: string, label: string): SceneLine | null {
+  const first = known?.stations.find((station) => station.kind !== "person");
+  if (!known || !first) return null;
+  return {
+    id: known.id,
+    text: "",
+    repo,
+    label,
+    first: first.id,
+    changes: known.stations.find((station) => station.kind === "repo")?.id ?? null,
+    person: known.stations.some((station) => station.kind === "person"),
+    mood: "flowing",
+    week: [],
+  };
+}
+
+/** How many issues the demo gave each line a person made in it. */
+const fed = new WeakMap<Engine, Map<string, number>>();
+
+/**
+ * A line made in the demo gets a made-up issue now and then, so it has work
+ * to show. Its first issue is quick and waits for the person at the end.
+ */
+function feedMade(scene: Scene, engine: Engine, fake: FakeSensei, driver: Driver): void {
+  const counts = fed.get(engine) ?? new Map<string, number>();
+  fed.set(engine, counts);
+  for (const rule of fake.rules.list()) {
+    const id = lineOfAgent(rule.start?.agent);
+    if (!id || rule.paused || scene.lines.some((line) => line.id === id) || fake.world.busy() >= 16) continue;
+    const line = madeLine(engine.ctx.line(id), rule.source.where, rule.when.label);
+    const given = counts.get(id) ?? 0;
+    if (!line || rule.today.live + rule.today.waiting >= Math.min(2, rule.at_once)) continue;
+    counts.set(id, given + 1);
+    // Every third waits for the person in front of the demo. The others are answered for them.
+    driver.start({ at: Date.now(), line, end: given % 3 === 0 ? "waits" : "out" }, true, given < 2);
+  }
+}
+
 /** Puts a new made-up issue on each line that has room for one, so the floor keeps moving. */
 function feed(scene: Scene, engine: Engine, fake: FakeSensei, driver: Driver): void {
   fake.tick();
+  feedMade(scene, engine, fake, driver);
   const rules = fake.rules.list();
   for (const line of scene.lines) {
     const rule = rules.find((one) => one.start?.agent === lineAgent(line.id));

@@ -10,6 +10,7 @@ import type { Engine } from "../engine/engine.js";
 import { count, money } from "../floor/lines.js";
 import { tryView } from "../floor/pages.js";
 import { look, push } from "../lines/plan.js";
+import { SHAPES } from "../lines/shapes.js";
 import { notFound, Refusal } from "../refusal.js";
 import { toProblem } from "../sensei/errors.js";
 import { issueInput } from "./items.js";
@@ -18,12 +19,9 @@ import { mustLine } from "./lines.js";
 /** Sensei's own limit for an item when a line sets none. */
 const SENSEI_ITEM_USD = 5;
 
-function estimate(engine: Engine, line: KnownLine, items: number): TryEstimate {
-  const each = line.line?.limits.an_item ?? SENSEI_ITEM_USD;
+/** What trying `items` items costs at most, when Sensei stops each at `each` dollars. */
+function ceiling(items: number, each: number, about: number | null): TryEstimate {
   const atMost = Math.round(items * each * 100) / 100;
-  const before = engine.ctx.store.recent(line.id).filter((item) => item.cost_usd > 0);
-  // With fewer than three finished items there is nothing honest to go by.
-  const about = before.length >= 3 ? Math.round((before.reduce((sum, item) => sum + item.cost_usd, 0) / before.length) * items * 100) / 100 : null;
   return {
     items,
     at_most_usd: atMost,
@@ -32,6 +30,23 @@ function estimate(engine: Engine, line: KnownLine, items: number): TryEstimate {
       `At most ${money(atMost)} for ${count(items, "item")}: Sensei stops each at ${money(each)}.` +
       (about !== null ? ` Going by this line's last items, about ${money(about)}.` : ""),
   };
+}
+
+function estimate(engine: Engine, line: KnownLine, items: number): TryEstimate {
+  const before = engine.ctx.store.recent(line.id).filter((item) => item.cost_usd > 0);
+  // With fewer than three finished items there is nothing honest to go by.
+  const about = before.length >= 3 ? Math.round((before.reduce((sum, item) => sum + item.cost_usd, 0) / before.length) * items * 100) / 100 : null;
+  return ceiling(items, line.line?.limits.an_item ?? SENSEI_ITEM_USD, about);
+}
+
+/** What a try would cost at most on a line made from a starting shape, before the line is made. */
+export function shapeEstimate(shape: string, items: unknown): TryEstimate {
+  const found = SHAPES.find((one) => one.id === shape);
+  if (!found) throw notFound("a starting shape of that name");
+  if (typeof items !== "number" || !Number.isInteger(items) || items < 1 || items > 5) {
+    throw new Refusal("bad_items", "Pick 1 to 5 issues to try the line on.");
+  }
+  return ceiling(items, found.limits.an_item ?? SENSEI_ITEM_USD, null);
 }
 
 export async function tryLine(engine: Engine, id: string, request: TryRequest): Promise<TryStarted> {

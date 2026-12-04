@@ -15,6 +15,8 @@ import { bindProblem, checkHost, checkRead, checkWrite, LOOPBACK, newToken, SAFE
 export interface ServerOptions {
   /** Where the built pages are. */
   webDir: string;
+  /** Where the documents a page links to are: `telemetry.md`. Left out: none is served. */
+  docsDir?: string;
   /** Told when Genba had a problem of its own, with where and what kind. Never with a request's text. */
   onProblem?: (where: string, kind: string) => void;
 }
@@ -40,7 +42,11 @@ const TYPES: Record<string, string> = {
   ".woff2": "font/woff2",
   ".map": "application/json; charset=utf-8",
   ".txt": "text/plain; charset=utf-8",
+  ".md": "text/plain; charset=utf-8",
 };
+
+/** The documents a page may link to, by their address. Nothing else under `docs/` is served. */
+const DOCS: Record<string, string> = { "/docs/telemetry.md": "telemetry.md" };
 
 function readBody(request: IncomingMessage): Promise<Record<string, unknown>> {
   return new Promise((done, fail) => {
@@ -219,6 +225,15 @@ export class GenbaServer {
       path = decodeURIComponent(pathname);
     } catch {
       throw new Refusal("not_found", "Genba has nothing at that address.", 404);
+    }
+    const doc = this.#options.docsDir ? DOCS[path] : undefined;
+    if (doc && this.#options.docsDir) {
+      // The account of usage events, as text, so the page that shows the events can link to it.
+      const text = resolve(this.#options.docsDir, doc);
+      if (!existsSync(text) || !statSync(text).isFile()) throw new Refusal("not_found", "Genba has nothing at that address.", 404);
+      response.writeHead(200, { "content-type": TYPES[".md"], "content-length": statSync(text).size, "cache-control": "no-cache" });
+      if (method === "HEAD") return void response.end();
+      return void createReadStream(text).pipe(response);
     }
     let file = resolve(root, `.${path}`);
     // Nothing outside the built pages is ever served.

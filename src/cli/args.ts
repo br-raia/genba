@@ -36,6 +36,7 @@ genba stop-all             pause every line
   --port <number>  the port to listen on (default: 4747, or the next free one)
   --demo           show a made-up floor, with no Sensei key
   --demo=many      the same, with seventeen lines
+  --demo=first     the first run: no sign-in yet, and no lines
   --no-open        do not open the browser
   --version        say which Genba this is`;
 
@@ -60,7 +61,7 @@ export function parseArgs(argv: string[]): Args | { problem: string } {
         break;
       case "--demo": {
         const scene = joined ?? "floor";
-        if (!SCENE_NAMES.includes(scene as SceneName)) return { problem: "The demo is --demo or --demo=many." };
+        if (!SCENE_NAMES.includes(scene as SceneName)) return { problem: "The demo is --demo, --demo=many or --demo=first." };
         args.demo = scene as SceneName;
         break;
       }

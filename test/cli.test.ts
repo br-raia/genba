@@ -34,7 +34,7 @@ describe("reading what was typed", () => {
     expect(parseArgs(["--port", "80"])).toEqual({ problem: "Give a port from 1024 to 65535 after --port." });
     expect(parseArgs(["--port"])).toEqual({ problem: "Give a port from 1024 to 65535 after --port." });
     expect(parseArgs(["--dir"])).toEqual({ problem: "Give a folder after --dir." });
-    expect(parseArgs(["--demo=big"])).toEqual({ problem: "The demo is --demo or --demo=many." });
+    expect(parseArgs(["--demo=big"])).toEqual({ problem: "The demo is --demo, --demo=many or --demo=first." });
     expect(parseArgs(["--verbose"])).toEqual({ problem: "Genba does not know --verbose. Try genba --help." });
     expect(parseArgs(["deploy"])).toEqual({ problem: "Genba does not know the command deploy. Try genba --help." });
     expect(parseArgs(["pause"])).toEqual({ problem: "Say which line: genba pause <line>" });
