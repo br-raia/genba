@@ -25,7 +25,9 @@
     "build": "node scripts/clean.mjs && tsc -p tsconfig.build.json && vite build",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json && tsc -p src/web/tsconfig.json",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "e2e": "npm run build && node scripts/e2e.mjs",
+    "shots": "npm run build && node scripts/shots.mjs"
   },
   "dependencies": {
     "@senselab-ai/sensei": "0.3.0",
@@ -40,6 +42,7 @@
     "@vitejs/plugin-react": "^5.2.0",
     "eslint": "^10.16.0",
     "globals": "^17.15.0",
+    "playwright": "1.62.1",
     "react": "^19.1.10",
     "react-dom": "^19.1.10",
     "tsx": "^4.23.15",

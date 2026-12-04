@@ -4,7 +4,7 @@ Genba (現場) is the place where the work is really done, and where a manager g
 
 This is an open-source control room for standing lines of work on Sensei. A line takes work in (a labelled issue, a failed check, a Monday morning), passes it through checked stations, asks a person only where it must, and puts out pull requests. Sensei runs the lines. Genba writes them, shows the floor, collects what needs a person, and keeps the numbers.
 
-**The engine is built. The pages are not.** Genba starts, reads the lines, talks to Sensei and answers its own API. The browser shows one placeholder page. The screens below are still mock-ups.
+Genba starts, reads the lines, talks to Sensei and shows them in the browser: the floor, each station, each item's journey, what needs you, the numbers, the sources and the settings. The picture below is the design the pages follow.
 
 ![The floor](design/1-floor.png)
 
@@ -18,7 +18,7 @@ npm run build
 node dist/cli/main.js --demo
 ```
 
-`--demo` shows a made-up floor of three lines. It needs no Sensei key and nothing leaves your machine. `--demo=many` shows seventeen lines.
+`--demo` shows a made-up floor of three lines. It needs no Sensei key and nothing leaves your machine. `--demo=many` shows seventeen lines. `--demo=first` shows the first run: signing in, starting a line, trying it on a few issues and turning it on.
 
 To run it on your own work, start it in a folder that holds your lines, without `--demo`:
 
@@ -91,9 +91,13 @@ npm test           the tests, against a fake Sensei, with no network
 npm run typecheck
 npm run lint
 npm run build
+npm run e2e        walks the demo in a real browser, from the first run to the settings
+npm run shots      saves a picture of every page at 1280x800 and at 1024x640
 ```
 
 `npm run dev` serves the pages at `http://127.0.0.1:4748` and the engine at `http://127.0.0.1:4747`.
+
+`npm run e2e` and `npm run shots` build first, then start the demo themselves in an empty temporary home folder, so they read no Sensei key and reach no Sensei. They use the Chromium that Playwright keeps on your machine (`npx playwright install chromium` gets it once). The pictures go to `/tmp/genba/shots`.
 
 - [The plan](docs/plan.md)
 - [The API between the pages and the engine](docs/internal-api.md)

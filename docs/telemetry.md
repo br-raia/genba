@@ -12,9 +12,7 @@ Any one of these turns them off:
 
 - Set `GENBA_TELEMETRY=off` when you start Genba.
 - Set `DO_NOT_TRACK=1`.
-- Turn off the switch in Settings. It is kept in Genba's data folder, so it holds for this folder until you turn it on again.
-
-The Settings page is not built yet. Until it is, use one of the first two.
+- Turn off the switch in Settings, under Usage events. It is kept in Genba's data folder, so it holds for this folder until you turn it on again. The same page lists every event that was recorded and whether it was sent.
 
 When they are off, nothing is recorded and nothing is sent. Turning the switch off also lets go of the events that were still waiting to be sent.
 
