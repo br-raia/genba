@@ -1,0 +1,2266 @@
+# The API between the pages and the engine
+
+Genba's pages talk to Genba's engine over HTTP, under `/api`. This page lists every route and shows an example of every answer.
+
+The API is for Genba's own pages. It is not a public API: it can change in any version, and nothing else should call it.
+
+The types of every request and answer are in `src/shared/api.ts`. The routes are one table in `src/server/routes.ts`. A test fails when a route is missing from this page.
+
+The examples are real answers. They were taken from Genba in front of its fake Sensei, with one line and four made-up issues. Long lists are cut to their first three entries and long text is cut with `...`.
+
+## What holds for every request
+
+**Where.** Genba listens on `127.0.0.1` only. The default port is 4747, and the next free one is taken when it is in use.
+
+**Who may ask.** Genba holds a Sensei key and can spend money with it, so every request is checked first.
+
+- The `Host` header must be `localhost` or `127.0.0.1`. Anything else is refused with 403 `wrong_host`.
+- A request the browser says comes from another site (`Sec-Fetch-Site`, `Origin`) is refused with 403 `other_site`. Genba sends no CORS headers, so another site's page cannot read an answer either.
+- A write (`POST`, `PUT`, `PATCH`, `DELETE`) must also send `content-type: application/json` and the header `x-genba-token`. The token is new at every start and comes from `GET /api/session`. Without JSON the answer is 415 `not_json`, and without the token 403 `no_token`.
+- A body is a JSON object of at most 1 MB. A larger one is refused with 413 `too_large`.
+
+**Answers.** Every answer is JSON, except the stream. A request that worked answers 200. Answers are never cached (`cache-control: no-store`). In a demo every answer carries the header `x-genba-demo: 1`.
+
+**Sentences.** Every state comes with one plain `sentence` that a page can show as it is. A page should not write its own.
+
+**Other people's text.** `title`, `body`, `summary`, `evidence`, `not_sure`, `why` and the text of a change come from issues, pull requests and stations. Show them as text, never as HTML.
+
+**What is not known.** What Sensei cannot tell is `null` or `"not_known"`, with a sentence that says why. Genba never guesses.
+
+**The key.** No answer ever holds the Sensei key.
+
+### Lists
+
+A list comes a page at a time.
+
+| In the query | What it is |
+| --- | --- |
+| `limit` | How many to give. 50 when left out, 200 at most. |
+| `cursor` | What the page before gave as `next`. Left out for the first page. |
+
+Every list answers with `items`, `next` (`null` on the last page) and `total` (how many match in all).
+
+### When Genba says no
+
+An answer that is not 200 has this shape. `sentence` is written for a person.
+
+```
+GET /api/lines/issues-to-pull-requests
+```
+
+```json
+{"error": {"code": "not_found", "sentence": "Genba does not have a line of that name."}}
+```
+
+The status is 404.
+
+A line's file with problems also says where they are. `line` is the line of the file, when it is known.
+
+```
+PUT /api/lines/issues-to-pull-requests/file
+{
+  "text": "# Fix it: sort the issue, make the change, and ask a person before anything is pushed.\nname: Issues to pull requests\nrepo: acme\nstarts_when:\n  issue_l ..."
+}
+```
+
+```json
+{
+  "error": {
+    "code": "line_has_problems",
+    "sentence": "The line has problems, so it was not saved.",
+    "problems": [{"line": 3, "sentence": "`repo` must be a GitHub repository written as owner/name, such as acme/app."}]
+  }
+}
+```
+
+The status is 422.
+
+| Status | Means | Codes |
+| --- | --- | --- |
+| 400 | The request is not right. | `bad_request`, `bad_limit`, `bad_cursor`, `bad_days`, `bad_decision`, `bad_issue`, `bad_items`, `bad_key`, `bad_url`, `bad_name`, `bad_repo`, `bad_shape`, `bad_text`, `bad_outcome`, `bad_line_name`, `missing_text`, `text_too_long`, `not_json`, `key_refused` |
+| 403 | The request is not from Genba's own page. | `wrong_host`, `other_site`, `no_token` |
+| 404 | Genba has nothing of that name. | `not_found` |
+| 405 | The address does not take that kind of request. | `not_allowed` |
+| 409 | Not now: something else must happen first. | `not_signed_in`, `demo`, `plan_changed`, `cannot_turn_on`, `line_is_on`, `line_is_off`, `line_is_paused`, `line_is_full`, `line_changed`, `limit_reached`, `may_not_start`, `no_file`, `no_sources`, `not_on_sensei`, `nothing_to_try_on`, `try_not_started`, `already_known`, `off_by_environment` |
+| 413 | The body is too large. | `too_large` |
+| 415 | A write that is not JSON. | `not_json` |
+| 422 | The line's file has problems. | `line_has_problems` |
+| 500 | Genba had a problem of its own. | `genba_problem` |
+| 502 | Sensei refused. The code is `sensei_` and Sensei's own code. | `sensei_label_taken`, `sensei_credits_used_up`, ... |
+| 503 | Sensei could not be reached, or too many pages are open. | `sensei_unreachable`, `too_many_pages` |
+
+## Every route
+
+| Route | What it does |
+| --- | --- |
+| `GET /api/session` | Who is signed in, where Genba runs, and the token for writes. |
+| `POST /api/session/key` | Saves a Sensei key where the `sensei` command keeps it. |
+| `GET /api/abilities` | What this Sensei can do, and what Genba does without. |
+| `GET /api/floor` | Every line with its state, its stations and its numbers. |
+| `GET /api/shapes` | The three starting shapes for a new line. |
+| `POST /api/lines` | Makes a line's file from a starting shape. |
+| `GET /api/lines/:line` | One line: the floor's view of it, what its file says, and its history. |
+| `DELETE /api/lines/:line` | Removes the file of a line that is off. |
+| `GET /api/lines/:line/file` | The text of the line's file. |
+| `PUT /api/lines/:line/file` | Saves the text of the line's file. |
+| `GET /api/lines/:line/stations/:station` | One station: what is on it, what passed, its controls and charts. |
+| `GET /api/lines/:line/items` | The items of one line. |
+| `GET /api/lines/:line/plan` | What turning the line on would make or change on Sensei. |
+| `POST /api/lines/:line/on` | Sends the line to Sensei as the plan said, and turns it on. |
+| `POST /api/lines/:line/off` | Takes away what starts the line. |
+| `POST /api/lines/:line/pause` | Pauses the line on Sensei. |
+| `POST /api/lines/:line/resume` | Lets a paused line run again. |
+| `POST /api/lines/:line/send` | Puts one item on the line by hand. |
+| `POST /api/lines/:line/try` | Says what a try would cost, or tries the line on up to five items. |
+| `PATCH /api/lines/:line/limits` | Changes the line's limits. |
+| `GET /api/tries/:id` | How a try is going, and what it found. |
+| `POST /api/stop-all` | Pauses every line. |
+| `GET /api/items` | The items of every line. |
+| `GET /api/items/:id` | One item: its stations, its question, its change, its pull request. |
+| `GET /api/items/:id/change` | The text of the item's change. |
+| `POST /api/items/:id/answer` | Answers an item that waits for a person. |
+| `POST /api/items/:id/say` | Tells a working item something. |
+| `POST /api/items/:id/cancel` | Cancels an item. |
+| `POST /api/items/:id/outcome` | Says how a pull request turned out, when Sensei does not know. |
+| `GET /api/needs-you` | Everything that waits for a person. |
+| `GET /api/numbers` | Output, spend, where items go and where the time goes. |
+| `GET /api/sources` | Where work comes from: the connected repositories. |
+| `GET /api/sources/:id/shape` | The labels and people of a source. |
+| `GET /api/sources/:id/items` | The open issues of a source. |
+| `GET /api/sources/:id/items/:number` | One issue with its body and comments. |
+| `GET /api/settings` | Where Genba runs, the sign-in, the limits, the files, the usage events. |
+| `GET /api/telemetry` | Every usage event recorded, and whether each was sent. |
+| `PUT /api/telemetry` | Turns usage events on or off. |
+| `POST /api/telemetry/seen` | Notes that a page was viewed or an error was shown. |
+| `GET /api/events` | The one stream: says what changed, so a page reads it again. |
+
+`:line` is the line's id, which is the name of its file without `.yaml`. `:id` of an item is the id of its run on Sensei.
+
+## Session
+
+### GET /api/session
+
+Read it first. `token` goes back as `x-genba-token` on every write. `sign_in.state` is `ok`, `no_key`, `refused`, `unreachable` or `demo`. `person`, `project` and `credits_usd` are `null` when this Sensei cannot say who you are.
+
+```
+GET /api/session
+```
+
+```json
+{
+  "version": "0.1.0",
+  "demo": false,
+  "where": {
+    "kind": "this_machine",
+    "address": "http://127.0.0.1:4747",
+    "sentence": "Genba runs on this machine. Only this machine can open it."
+  },
+  "dir": "/Users/ana/work/app/genba-test-dE3KwP",
+  "sign_in": {
+    "state": "ok",
+    "sentence": "Signed in to Sensei as Ana Lima.",
+    "key_from": "sensei_command",
+    "sensei_url": "https://runs.sense-lab.ai"
+  },
+  "person": {"name": "Ana Lima"},
+  "project": {"name": "Acme", "team": false},
+  "credits_usd": 210.44,
+  "token": "kJ8...a-new-one-at-every-start...Qw",
+  "telemetry": {
+    "on": true,
+    "sentence": "Usage events are on. They say what was done in Genba, never what was in an issue, a change or the code."
+  },
+  "needs_you": 0
+}
+```
+
+Before a key is saved:
+
+```
+GET /api/session
+```
+
+```json
+{
+  "version": "0.1.0",
+  "demo": false,
+  "where": {
+    "kind": "this_machine",
+    "address": "http://127.0.0.1:4747",
+    "sentence": "Genba runs on this machine. Only this machine can open it."
+  },
+  "dir": "/Users/ana/work/app/genba-test-dE3KwP",
+  "sign_in": {
+    "state": "no_key",
+    "sentence": "Genba has no Sensei key yet. Save a key in Settings.",
+    "key_from": null,
+    "sensei_url": "https://runs.sense-lab.ai"
+  },
+  "person": null,
+  "project": null,
+  "credits_usd": null,
+  "token": "kJ8...a-new-one-at-every-start...Qw",
+  "telemetry": {
+    "on": true,
+    "sentence": "Usage events are on. They say what was done in Genba, never what was in an issue, a change or the code."
+  },
+  "needs_you": 0
+}
+```
+
+### POST /api/session/key
+
+Saves a key in the file the `sensei` command uses (`~/.config/sensei/config.json`, readable by you only), after Sensei has taken it. The key is not kept anywhere else and is not sent back. Send `key`, and `url` only for a Sensei that is not the usual one.
+
+Refused with 400 `bad_key` or `bad_url`, 400 `key_refused` when Sensei does not take the key, 503 `sensei_unreachable`, and 409 `demo` in a demo.
+
+```
+POST /api/session/key
+{"key": "amfs_...", "url": "https://runs.sense-lab.ai"}
+```
+
+```json
+{
+  "ok": true,
+  "sentence": "Signed in to Sensei as Ana Lima.",
+  "sign_in": {
+    "state": "ok",
+    "sentence": "Signed in to Sensei as Ana Lima.",
+    "key_from": "sensei_command",
+    "sensei_url": "https://runs.sense-lab.ai"
+  }
+}
+```
+
+### GET /api/abilities
+
+What this Sensei has of the parts Genba uses. `have` is `true`, `false`, or `null` while Genba does not know yet. A part that is missing has one sentence that says what Genba does without it. Add `?again=1` to ask Sensei again.
+
+```
+GET /api/abilities
+```
+
+```json
+{
+  "checked_at": "2026-12-04T10:00:00.000Z",
+  "abilities": [
+    {"id": "step_policy", "have": true, "sentence": ""},
+    {"id": "sources", "have": true, "sentence": ""},
+    {"id": "rules", "have": true, "sentence": ""},
+    {"id": "whoami", "have": true, "sentence": ""},
+    {
+      "id": "pull_request_fate",
+      "have": null,
+      "sentence": "Genba will know whether this Sensei says what became of a pull request once a line has an item."
+    },
+    {"id": "usage_events", "have": true, "sentence": ""}
+  ]
+}
+```
+
+On a Sensei that lacks some parts:
+
+```
+GET /api/abilities?again=1
+```
+
+```json
+{
+  "checked_at": "2026-12-04T10:08:30.000Z",
+  "abilities": [
+    {"id": "step_policy", "have": true, "sentence": ""},
+    {"id": "sources", "have": true, "sentence": ""},
+    {"id": "rules", "have": true, "sentence": ""},
+    {"id": "whoami", "have": false, "sentence": "This Sensei cannot say who you are or how much credit is left yet."},
+    {
+      "id": "pull_request_fate",
+      "have": false,
+      "sentence": "This Sensei cannot say what became of a pull request yet, so say how it turned out on the item."
+    },
+    {
+      "id": "usage_events",
+      "have": false,
+      "sentence": "This Sensei does not take usage events yet, so Genba keeps them here and tries again later."
+    }
+  ]
+}
+```
+
+## The floor
+
+### GET /api/floor
+
+Every line, lines that need someone first. Takes `limit` and `cursor`, `state` (`flowing`, `needs_person`, `stopped`, `quiet`, `off`, `not_pushed`) and `q` (found in the line's name, id or repository).
+
+`counts` counts every line, whatever was searched for. `week` is how many items came out on each of the last seven days, oldest first. `read_at` is when Genba last heard from Sensei, and `stale` is a sentence when it could not.
+
+```
+GET /api/floor
+```
+
+```json
+{
+  "items": [
+    {
+      "id": "issues-to-pull-requests",
+      "name": "Issues to pull requests",
+      "repo": "acme/app",
+      "file": "lines/issues-to-pull-requests.yaml",
+      "state": "needs_person",
+      "sentence": "#483 waits for you at Review, and 1 more waits.",
+      "source": {"kind": "github", "text": "GitHub Issues", "label": "genba", "waiting": 0},
+      "stations": [
+        {"id": "triage", "name": "Triage", "kind": "agent", "lamp": "idle", "on": 0, "items": []},
+        {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": []},
+        {
+          "id": "review",
+          "name": "Review",
+          "kind": "person",
+          "lamp": "asks",
+          "on": 2,
+          "items": [
+            {
+              "id": "00000000-0000-4000-8000-000000000008",
+              "line": "issues-to-pull-requests",
+              "ref": "#483",
+              "title": "Timezone on due dates",
+              "state": "needs_person",
+              "station": "review",
+              "since": "2026-12-04T10:05:53.300Z",
+              "cost_usd": 0.64,
+              "try": false,
+              "started_at": "2026-12-04T10:04:00.000Z",
+              "finished_at": null
+            },
+            {
+              "id": "00000000-0000-4000-8000-000000000006",
+              "line": "issues-to-pull-requests",
+              "ref": "#481",
+              "title": "Discount rounds wrong on invoice totals",
+              "state": "needs_person",
+              "station": "review",
+              "since": "2026-12-04T10:05:53.300Z",
+              "cost_usd": 0.64,
+              "try": false,
+              "started_at": "2026-12-04T10:04:00.000Z",
+              "finished_at": null
+            }
+          ]
+        }
+      ],
+      "on_the_line": 2,
+      "out_today": 0,
+      "week": [0, 0, 0, 0, 0, 0, 0],
+      "limits": {
+        "at_once": {
+          "value": 3,
+          "kept_by": "sensei",
+          "sentence": "Sensei works on at most 3 items of this line at once. The rest wait in order."
+        },
+        "a_day": {
+          "value": 25,
+          "kept_by": "sensei",
+          "sentence": "Sensei starts nothing more on this line once $25 is spent in a day.",
+          "spent_usd": 0.68,
+          "reached": false
+        },
+        "a_month": {
+          "value": null,
+          "kept_by": "nobody",
+          "sentence": "This line has no limit for a month.",
+          "spent_usd": 0.68,
+          "reached": false
+        },
+        "an_item": {"value": 4, "kept_by": "sensei", "sentence": "Sensei stops an item at $4."}
+      },
+      "sync": {
+        "state": "in_sync",
+        "sentence": "Sensei has this line as the file says it.",
+        "pushed_at": "2026-12-04T10:04:00.000Z"
+      },
+      "may": "open_pull_requests",
+      "paused": null,
+      "needs": {
+        "item": {
+          "id": "00000000-0000-4000-8000-000000000008",
+          "line": "issues-to-pull-requests",
+          "ref": "#483",
+          "title": "Timezone on due dates",
+          "state": "needs_person",
+          "station": "review",
+          "since": "2026-12-04T10:05:53.300Z",
+          "cost_usd": 0.64,
+          "try": false,
+          "started_at": "2026-12-04T10:04:00.000Z",
+          "finished_at": null
+        },
+        "station": "review",
+        "since": "2026-12-04T10:05:53.300Z",
+        "sentence": "#483 waits for you at Review."
+      },
+      "problems": []
+    }
+  ],
+  "next": null,
+  "total": 1,
+  "demo": false,
+  "counts": {"all": 1, "flowing": 0, "needs_person": 1, "stopped": 0, "quiet": 0, "off": 0, "not_pushed": 0},
+  "needs_you": 2,
+  "read_at": "2026-12-04T10:08:05.000Z",
+  "stale": null
+}
+```
+
+With a search:
+
+```
+GET /api/floor?state=needs_person&q=issues&limit=1
+```
+
+The answer has the same shape.
+
+## Lines
+
+### GET /api/shapes
+
+```
+GET /api/shapes
+```
+
+```json
+[
+  {
+    "id": "fix-it",
+    "name": "Fix it",
+    "sentence": "Sorts the issue, makes the change with its tests, and asks a person before anything is pushed.",
+    "stations": [{"name": "Triage", "kind": "agent"}, {"name": "Build", "kind": "repo"}, {"name": "Review", "kind": "person"}],
+    "may": "open_pull_requests"
+  },
+  {
+    "id": "reproduce-first",
+    "name": "Reproduce it first",
+    "sentence": "Writes down how to see the bug, proves it with a failing test, fixes it, and asks a person.",
+    "stations": [{"name": "Reproduce", "kind": "agent"}, {"name": "Fix", "kind": "repo"}, {"name": "Review", "kind": "person"}],
+    "may": "open_pull_requests"
+  },
+  {
+    "id": "only-sort",
+    "name": "Only sort it",
+    "sentence": "Says what kind of issue it is and which labels would fit. It changes nothing.",
+    "stations": [{"name": "Triage", "kind": "agent"}, {"name": "Advise", "kind": "agent"}],
+    "may": "propose_only"
+  }
+]
+```
+
+### POST /api/lines
+
+Makes `lines/<id>.yaml` from a starting shape. The id is made from the name. Nothing is sent to Sensei. `starts_when` is `{"issue_labeled": "<label>"}`, `{"schedule": "<when, in words>", "timezone": "<zone>"}` or `{"by_hand": true}`. `limits` may be given too.
+
+Answers with the line, as `GET /api/lines/:line` does. Refused with 400 `bad_shape`, `bad_name` or `bad_repo`.
+
+```
+POST /api/lines
+{"shape": "fix-it", "name": "Issues to pull requests", "repo": "acme/app", "starts_when": {"issue_labeled": "genba"}}
+```
+
+```json
+{
+  "id": "issues-to-pull-requests",
+  "name": "Issues to pull requests",
+  "repo": "acme/app",
+  "file": "lines/issues-to-pull-requests.yaml",
+  "state": "not_pushed",
+  "sentence": "This line is not on Sensei yet. Try it on a few items, then turn it on.",
+  "source": {"kind": "github", "text": "GitHub Issues", "label": "genba", "waiting": null},
+  "stations": [
+    {"id": "triage", "name": "Triage", "kind": "agent", "lamp": "idle", "on": 0, "items": []},
+    {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": []},
+    {"id": "review", "name": "Review", "kind": "person", "lamp": "idle", "on": 0, "items": []}
+  ],
+  "on_the_line": 0,
+  "out_today": 0,
+  "week": [0, 0, 0, 0, 0, 0, 0],
+  "limits": {
+    "at_once": {
+      "value": 3,
+      "kept_by": "sensei",
+      "sentence": "Sensei works on at most 3 items of this line at once. The rest wait in order."
+    },
+    "a_day": {
+      "value": 25,
+      "kept_by": "sensei",
+      "sentence": "Sensei starts nothing more on this line once $25 is spent in a day.",
+      "spent_usd": 0,
+      "reached": false
+    },
+    "a_month": {
+      "value": null,
+      "kept_by": "nobody",
+      "sentence": "This line has no limit for a month.",
+      "spent_usd": 0,
+      "reached": false
+    },
+    "an_item": {"value": 4, "kept_by": "sensei", "sentence": "Sensei stops an item at $4."}
+  },
+  "sync": {"state": "not_pushed", "sentence": "This line is not on Sensei yet. Turn it on to send it.", "pushed_at": null},
+  "may": "open_pull_requests",
+  "paused": null,
+  "needs": null,
+  "problems": [],
+  "definition": {
+    "id": "issues-to-pull-requests",
+    "file": "lines/issues-to-pull-requests.yaml",
+    "name": "Issues to pull requests",
+    "repo": "acme/app",
+    "starts_when": {"kind": "issue_labeled", "label": "genba"},
+    "stations": [
+      {
+        "kind": "agent",
+        "id": "triage",
+        "name": "Triage",
+        "instructions": "Read the issue and decide whether it is ready to be worked on.\n\nIt is ready when you can say, from the issue alone:\n- what is wrong or what is wanted, ...",
+        "passes_when": "the issue says what is wanted and how to tell it is done",
+        "changes_repo": false,
+        "input": null,
+        "output": {"plan": "text", "test": "text", "question": "text"},
+        "check": null,
+        "draft": true,
+        "branch": null
+      },
+      {
+        "kind": "agent",
+        "id": "build",
+        "name": "Build",
+        "instructions": "Make the change the issue asks for, and nothing else.\n\nRead the code around the change and the tests that cover it before you write anything.\nFollow t ...",
+        "passes_when": "the tests pass",
+        "changes_repo": true,
+        "input": null,
+        "output": null,
+        "check": null,
+        "draft": true,
+        "branch": null
+      },
+      {"kind": "person", "id": "review", "name": "Review"}
+    ],
+    "limits": {"at_once": 3, "a_day": 25, "a_month": null, "an_item": 4},
+    "may": "open_pull_requests"
+  },
+  "history": []
+}
+```
+
+### GET /api/lines/:line
+
+The line as the floor shows it, and also `definition` (what its file says) and `history` (what was done to it, newest first).
+
+```
+GET /api/lines/issues-to-pull-requests
+```
+
+```json
+{
+  "id": "issues-to-pull-requests",
+  "name": "Issues to pull requests",
+  "repo": "acme/app",
+  "file": "lines/issues-to-pull-requests.yaml",
+  "state": "needs_person",
+  "sentence": "#483 waits for you at Review, and 1 more waits.",
+  "source": {"kind": "github", "text": "GitHub Issues", "label": "genba", "waiting": 0},
+  "stations": [
+    {"id": "triage", "name": "Triage", "kind": "agent", "lamp": "idle", "on": 0, "items": []},
+    {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": []},
+    {
+      "id": "review",
+      "name": "Review",
+      "kind": "person",
+      "lamp": "asks",
+      "on": 2,
+      "items": [
+        {
+          "id": "00000000-0000-4000-8000-000000000008",
+          "line": "issues-to-pull-requests",
+          "ref": "#483",
+          "title": "Timezone on due dates",
+          "state": "needs_person",
+          "station": "review",
+          "since": "2026-12-04T10:05:53.300Z",
+          "cost_usd": 0.64,
+          "try": false,
+          "started_at": "2026-12-04T10:04:00.000Z",
+          "finished_at": null
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000006",
+          "line": "issues-to-pull-requests",
+          "ref": "#481",
+          "title": "Discount rounds wrong on invoice totals",
+          "state": "needs_person",
+          "station": "review",
+          "since": "2026-12-04T10:05:53.300Z",
+          "cost_usd": 0.64,
+          "try": false,
+          "started_at": "2026-12-04T10:04:00.000Z",
+          "finished_at": null
+        }
+      ]
+    }
+  ],
+  "on_the_line": 2,
+  "out_today": 0,
+  "week": [0, 0, 0, 0, 0, 0, 0],
+  "limits": {
+    "at_once": {
+      "value": 3,
+      "kept_by": "sensei",
+      "sentence": "Sensei works on at most 3 items of this line at once. The rest wait in order."
+    },
+    "a_day": {
+      "value": 25,
+      "kept_by": "sensei",
+      "sentence": "Sensei starts nothing more on this line once $25 is spent in a day.",
+      "spent_usd": 0.68,
+      "reached": false
+    },
+    "a_month": {
+      "value": null,
+      "kept_by": "nobody",
+      "sentence": "This line has no limit for a month.",
+      "spent_usd": 0.68,
+      "reached": false
+    },
+    "an_item": {"value": 4, "kept_by": "sensei", "sentence": "Sensei stops an item at $4."}
+  },
+  "sync": {
+    "state": "in_sync",
+    "sentence": "Sensei has this line as the file says it.",
+    "pushed_at": "2026-12-04T10:04:00.000Z"
+  },
+  "may": "open_pull_requests",
+  "paused": null,
+  "needs": {
+    "item": {
+      "id": "00000000-0000-4000-8000-000000000008",
+      "line": "issues-to-pull-requests",
+      "ref": "#483",
+      "title": "Timezone on due dates",
+      "state": "needs_person",
+      "station": "review",
+      "since": "2026-12-04T10:05:53.300Z",
+      "cost_usd": 0.64,
+      "try": false,
+      "started_at": "2026-12-04T10:04:00.000Z",
+      "finished_at": null
+    },
+    "station": "review",
+    "since": "2026-12-04T10:05:53.300Z",
+    "sentence": "#483 waits for you at Review."
+  },
+  "problems": [],
+  "definition": {
+    "id": "issues-to-pull-requests",
+    "file": "lines/issues-to-pull-requests.yaml",
+    "name": "Issues to pull requests",
+    "repo": "acme/app",
+    "starts_when": {"kind": "issue_labeled", "label": "genba"},
+    "stations": [
+      {
+        "kind": "agent",
+        "id": "triage",
+        "name": "Triage",
+        "instructions": "Read the issue and decide whether it is ready to be worked on.\n\nIt is ready when you can say, from the issue alone:\n- what is wrong or what is wanted, ...",
+        "passes_when": "the issue says what is wanted and how to tell it is done",
+        "changes_repo": false,
+        "input": null,
+        "output": {"plan": "text", "test": "text", "question": "text"},
+        "check": null,
+        "draft": true,
+        "branch": null
+      },
+      {
+        "kind": "agent",
+        "id": "build",
+        "name": "Build",
+        "instructions": "Make the change the issue asks for, and nothing else.\n\nRead the code around the change and the tests that cover it before you write anything.\nFollow t ...",
+        "passes_when": "the tests pass",
+        "changes_repo": true,
+        "input": null,
+        "output": null,
+        "check": null,
+        "draft": true,
+        "branch": null
+      },
+      {"kind": "person", "id": "review", "name": "Review"}
+    ],
+    "limits": {"at_once": 3, "a_day": 25, "a_month": null, "an_item": 4},
+    "may": "open_pull_requests"
+  },
+  "history": [{"at": "2026-12-04T10:04:00.000Z", "what": "turned_on", "sentence": "The line was turned on."}]
+}
+```
+
+### DELETE /api/lines/:line
+
+Removes the file of a line that is off. Refused with 409 `line_is_on` while the line is on.
+
+```
+DELETE /api/lines/issues-to-pull-requests
+```
+
+```json
+{"ok": true, "sentence": "The line's file was removed. What it saved on Sensei is still there and starts nothing."}
+```
+
+### GET /api/lines/:line/file
+
+The text of the file, as it is on disk, and the problems Genba finds in it.
+
+```
+GET /api/lines/issues-to-pull-requests/file
+```
+
+```json
+{
+  "file": "lines/issues-to-pull-requests.yaml",
+  "text": "# Fix it: sort the issue, make the change, and ask a person before anything is pushed.\nname: Issues to pull requests\nrepo: acme/app\nstarts_when:\n  iss ...",
+  "problems": []
+}
+```
+
+### PUT /api/lines/:line/file
+
+Send `{"text": "<the whole file>"}`. A text with problems is not saved: the answer is 422 `line_has_problems` with each problem and its line, as shown above. Answers as `GET /api/lines/:line/file` does.
+
+### GET /api/lines/:line/stations/:station
+
+One station of a line. `waiting` and `on_the_bench` are the items that wait for it and that it works on. `charts` are built from the items Genba has read, and `built_from` says how many.
+
+```
+GET /api/lines/issues-to-pull-requests/stations/build
+```
+
+```json
+{
+  "line": {
+    "id": "issues-to-pull-requests",
+    "name": "Issues to pull requests",
+    "state": "needs_person",
+    "stations": [
+      {"id": "triage", "name": "Triage", "kind": "agent", "lamp": "idle", "on": 0, "items": []},
+      {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": []},
+      {
+        "id": "review",
+        "name": "Review",
+        "kind": "person",
+        "lamp": "asks",
+        "on": 2,
+        "items": [
+          {
+            "id": "00000000-0000-4000-8000-000000000008",
+            "line": "issues-to-pull-requests",
+            "ref": "#483",
+            "title": "Timezone on due dates",
+            "state": "needs_person",
+            "station": "review",
+            "since": "2026-12-04T10:05:53.300Z",
+            "cost_usd": 0.64,
+            "try": false,
+            "started_at": "2026-12-04T10:04:00.000Z",
+            "finished_at": null
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000006",
+            "line": "issues-to-pull-requests",
+            "ref": "#481",
+            "title": "Discount rounds wrong on invoice totals",
+            "state": "needs_person",
+            "station": "review",
+            "since": "2026-12-04T10:05:53.300Z",
+            "cost_usd": 0.64,
+            "try": false,
+            "started_at": "2026-12-04T10:04:00.000Z",
+            "finished_at": null
+          }
+        ]
+      }
+    ],
+    "source": {"kind": "github", "text": "GitHub Issues", "label": "genba", "waiting": 0}
+  },
+  "station": {
+    "id": "build",
+    "name": "Build",
+    "kind": "repo",
+    "lamp": "idle",
+    "does": "Make the change the issue asks for, and nothing else.",
+    "passes_when": "the tests pass"
+  },
+  "waiting": [],
+  "on_the_bench": [],
+  "passed": {
+    "today": 2,
+    "recent": [
+      {
+        "id": "00000000-0000-4000-8000-000000000008",
+        "line": "issues-to-pull-requests",
+        "ref": "#483",
+        "title": "Timezone on due dates",
+        "state": "needs_person",
+        "station": "review",
+        "since": "2026-12-04T10:05:53.300Z",
+        "cost_usd": 0.64,
+        "try": false,
+        "started_at": "2026-12-04T10:04:00.000Z",
+        "finished_at": null
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "line": "issues-to-pull-requests",
+        "ref": "#481",
+        "title": "Discount rounds wrong on invoice totals",
+        "state": "needs_person",
+        "station": "review",
+        "since": "2026-12-04T10:05:53.300Z",
+        "cost_usd": 0.64,
+        "try": false,
+        "started_at": "2026-12-04T10:04:00.000Z",
+        "finished_at": null
+      }
+    ]
+  },
+  "sent_back": {"today": 0, "recent": []},
+  "controls": {
+    "running": true,
+    "asks_a_person": true,
+    "limits": {
+      "at_once": {
+        "value": 3,
+        "kept_by": "sensei",
+        "sentence": "Sensei works on at most 3 items of this line at once. The rest wait in order."
+      },
+      "a_day": {
+        "value": 25,
+        "kept_by": "sensei",
+        "sentence": "Sensei starts nothing more on this line once $25 is spent in a day.",
+        "spent_usd": 0.68,
+        "reached": false
+      },
+      "a_month": {
+        "value": null,
+        "kept_by": "nobody",
+        "sentence": "This line has no limit for a month.",
+        "spent_usd": 0.68,
+        "reached": false
+      },
+      "an_item": {"value": 4, "kept_by": "sensei", "sentence": "Sensei stops an item at $4."}
+    }
+  },
+  "charts": {
+    "passes": {"typical": 1, "series": [null, null, null, null, null, null, 1]},
+    "minutes_for_an_item": {"typical": null, "series": [null, null, null, null, null, null, null]},
+    "cost_of_an_item": {"typical": null, "series": [null, null, null, null, null, null, null]},
+    "why_it_sends_back": [],
+    "built_from": 2
+  }
+}
+```
+
+### GET /api/lines/:line/items
+
+The line's items, newest first. Takes `limit` and `cursor`, `state` (an item's state), `station` (a station's id), `q` (an issue's number or part of its title) and `tries=1` for the items of tries, which are left out otherwise.
+
+```
+GET /api/lines/issues-to-pull-requests/items?limit=2
+```
+
+```json
+{
+  "items": [
+    {
+      "id": "00000000-0000-4000-8000-000000000008",
+      "line": "issues-to-pull-requests",
+      "ref": "#483",
+      "title": "Timezone on due dates",
+      "state": "working",
+      "station": "triage",
+      "since": "2026-12-04T10:04:01.000Z",
+      "cost_usd": 0,
+      "try": false,
+      "started_at": "2026-12-04T10:04:00.000Z",
+      "finished_at": null
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000006",
+      "line": "issues-to-pull-requests",
+      "ref": "#481",
+      "title": "Discount rounds wrong on invoice totals",
+      "state": "working",
+      "station": "triage",
+      "since": "2026-12-04T10:04:01.000Z",
+      "cost_usd": 0,
+      "try": false,
+      "started_at": "2026-12-04T10:04:00.000Z",
+      "finished_at": null
+    }
+  ],
+  "next": "2",
+  "total": 3
+}
+```
+
+### GET /api/lines/:line/plan
+
+What turning the line on would do on Sensei. It changes nothing there. `digest` names this plan: send it to `on`. `blockers` are sentences that say why the line cannot be turned on, and `notes` say what a person should know first.
+
+```
+GET /api/lines/issues-to-pull-requests/plan
+```
+
+```json
+{
+  "line": "issues-to-pull-requests",
+  "digest": "c161ec7a6ac9d885",
+  "summary": "Turning this line on makes 4 things on Sensei.",
+  "steps": [
+    {
+      "on": "agent",
+      "name": "genba-issues-to-pull-requests--triage",
+      "action": "create",
+      "sentence": "Sensei will save the station Triage as genba-issues-to-pull-requests--triage.",
+      "changes": []
+    },
+    {
+      "on": "agent",
+      "name": "genba-issues-to-pull-requests--build",
+      "action": "create",
+      "sentence": "Sensei will save the station Build as genba-issues-to-pull-requests--build.",
+      "changes": []
+    },
+    {
+      "on": "agent",
+      "name": "genba-issues-to-pull-requests",
+      "action": "create",
+      "sentence": "Sensei will save the line as genba-issues-to-pull-requests.",
+      "changes": []
+    },
+    {
+      "on": "rule",
+      "name": "Issues to pull requests",
+      "action": "create",
+      "sentence": "Sensei will start this line when an issue of acme/app gets the label genba.",
+      "changes": []
+    }
+  ],
+  "blockers": [],
+  "notes": [],
+  "can_turn_on": true
+}
+```
+
+When Sensei already has the line as the file says it:
+
+```
+GET /api/lines/issues-to-pull-requests/plan
+```
+
+```json
+{
+  "line": "issues-to-pull-requests",
+  "digest": "76b80bdf88694f9f",
+  "summary": "Sensei already has this line as the file says it. Turning it on changes nothing there.",
+  "steps": [
+    {
+      "on": "agent",
+      "name": "genba-issues-to-pull-requests--triage",
+      "action": "keep",
+      "sentence": "Sensei already has the station Triage as the file says it.",
+      "changes": []
+    },
+    {
+      "on": "agent",
+      "name": "genba-issues-to-pull-requests--build",
+      "action": "keep",
+      "sentence": "Sensei already has the station Build as the file says it.",
+      "changes": []
+    },
+    {
+      "on": "agent",
+      "name": "genba-issues-to-pull-requests",
+      "action": "keep",
+      "sentence": "Sensei already has the line as the file says it.",
+      "changes": []
+    },
+    {
+      "on": "rule",
+      "name": "Issues to pull requests",
+      "action": "keep",
+      "sentence": "Sensei already starts this line as the file says.",
+      "changes": []
+    }
+  ],
+  "blockers": [],
+  "notes": [],
+  "can_turn_on": true
+}
+```
+
+### POST /api/lines/:line/on
+
+Send `{"digest": "<from the plan>"}`. Genba sends the line to Sensei only when the plan is still the one that was shown.
+
+```
+POST /api/lines/issues-to-pull-requests/on
+{"digest": "2d9ddfd264d04c9e"}
+```
+
+```json
+{"ok": true, "sentence": "The line is on. It starts when an issue of acme/app gets the label genba."}
+```
+
+When the file or Sensei changed since the plan was read:
+
+```
+POST /api/lines/issues-to-pull-requests/on
+{"digest": "c161ec7a6ac9d885"}
+```
+
+```json
+{
+  "error": {"code": "plan_changed", "sentence": "The line or Sensei changed since the plan was shown. Look at the plan again."}
+}
+```
+
+The status is 409.
+
+Also refused with 409 `cannot_turn_on` and the first blocker of the plan, and with 422 `line_has_problems`.
+
+### POST /api/lines/:line/off
+
+Removes the rule or the schedule that starts the line. The saved agents stay on Sensei, so its items can still be read. No body.
+
+```
+POST /api/lines/issues-to-pull-requests/off
+```
+
+```json
+{"ok": true, "sentence": "The line is off. Nothing starts it."}
+```
+
+### POST /api/lines/:line/pause
+
+Pauses what starts the line, on Sensei. No body.
+
+```
+POST /api/lines/issues-to-pull-requests/pause
+```
+
+```json
+{
+  "ok": true,
+  "sentence": "The line is paused on Sensei. It stays paused when Genba is closed. Items already at work finish."
+}
+```
+
+### POST /api/lines/:line/resume
+
+No body.
+
+```
+POST /api/lines/issues-to-pull-requests/resume
+```
+
+```json
+{"ok": true, "sentence": "The line runs again."}
+```
+
+### POST /api/lines/:line/send
+
+Puts one issue on the line by hand. Send `{"issue": <number>}`, or an empty object for a line that does not work on issues.
+
+```
+POST /api/lines/issues-to-pull-requests/send
+{"issue": 483}
+```
+
+```json
+{
+  "ok": true,
+  "item": {
+    "id": "00000000-0000-4000-8000-000000000008",
+    "line": "issues-to-pull-requests",
+    "ref": "#483",
+    "title": "Timezone on due dates",
+    "state": "waiting_to_start",
+    "station": "triage",
+    "since": "2026-12-04T10:04:00.000Z",
+    "cost_usd": 0,
+    "try": false,
+    "started_at": "2026-12-04T10:04:00.000Z",
+    "finished_at": null
+  },
+  "sentence": "#483 is on the line."
+}
+```
+
+Refused with 409 when the line is off, paused, full, or has spent what it may:
+
+```
+POST /api/lines/issues-to-pull-requests/send
+{"issue": 484}
+```
+
+```json
+{"error": {"code": "line_is_paused", "sentence": "This line is paused. Resume it, then send it an item."}}
+```
+
+The status is 409.
+
+### POST /api/lines/:line/try
+
+Tries the line on one to five real issues. A try works through the stations and opens nothing. Send `{"items": [<numbers>], "estimate_only": true}` first to read what it would cost. `about_usd` is `null` until an item of this line has finished.
+
+```
+POST /api/lines/issues-to-pull-requests/try
+{"items": [481, 482], "estimate_only": true}
+```
+
+```json
+{
+  "estimate": {"items": 2, "at_most_usd": 8, "about_usd": null, "sentence": "At most $8 for 2 items: Sensei stops each at $4."},
+  "try_id": null,
+  "sentence": "At most $8 for 2 items: Sensei stops each at $4."
+}
+```
+
+Without `estimate_only` the try starts:
+
+```
+POST /api/lines/issues-to-pull-requests/try
+{"items": [484]}
+```
+
+```json
+{
+  "estimate": {"items": 1, "at_most_usd": 4, "about_usd": null, "sentence": "At most $4 for 1 item: Sensei stops each at $4."},
+  "try_id": "c9a54f81-fcb4-487c-84d4-8c03a7f454fa",
+  "sentence": "The line is trying 1 item. Nothing will be opened."
+}
+```
+
+### PATCH /api/lines/:line/limits
+
+Send any of `at_once`, `a_day`, `a_month` and `an_item`. A money limit of `null` takes the limit away. The limits are written into the line's file, and sent to Sensei when the line is on and Sensei has it as the file says.
+
+```
+PATCH /api/lines/issues-to-pull-requests/limits
+{"a_day": 40, "at_once": 2}
+```
+
+```json
+{"ok": true, "sentence": "The limit is saved in the line's file and on Sensei."}
+```
+
+### GET /api/tries/:id
+
+While the try works:
+
+```
+GET /api/tries/c9a54f81-fcb4-487c-84d4-8c03a7f454fa
+```
+
+```json
+{
+  "id": "c9a54f81-fcb4-487c-84d4-8c03a7f454fa",
+  "line": "issues-to-pull-requests",
+  "line_name": "Issues to pull requests",
+  "started_at": "2026-12-04T10:00:00.000Z",
+  "done": false,
+  "estimate": {"items": 1, "at_most_usd": 4, "about_usd": null, "sentence": "At most $4 for 1 item: Sensei stops each at $4."},
+  "cost_usd": 0,
+  "seconds": 0,
+  "source": {"kind": "github", "text": "GitHub Issues", "label": "genba", "waiting": null},
+  "stations": [
+    {
+      "id": "triage",
+      "name": "Triage",
+      "kind": "agent",
+      "lamp": "working",
+      "on": 1,
+      "items": [
+        {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "line": "issues-to-pull-requests",
+          "ref": "#484",
+          "title": "Search is slow on long names",
+          "state": "waiting_to_start",
+          "station": "triage",
+          "since": "2026-12-04T10:00:00.000Z",
+          "cost_usd": 0,
+          "try": true,
+          "started_at": "2026-12-04T10:00:00.000Z",
+          "finished_at": null
+        }
+      ]
+    },
+    {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": []},
+    {"id": "review", "name": "Review", "kind": "person", "lamp": "idle", "on": 0, "items": []}
+  ],
+  "items": [
+    {
+      "number": 484,
+      "item_id": "00000000-0000-4000-8000-000000000002",
+      "ref": "#484",
+      "title": "Search is slow on long names",
+      "station": "triage",
+      "result": "working",
+      "sentence": "It is still on the line.",
+      "change": null,
+      "checked": null
+    }
+  ],
+  "summary": "1 still on the line. Nothing was opened or changed.",
+  "from_here": "What an item costs is known once one has finished."
+}
+```
+
+When it is done. `result` of an item is `working`, `would_open`, `stopped` or `failed`:
+
+```
+GET /api/tries/c9a54f81-fcb4-487c-84d4-8c03a7f454fa
+```
+
+```json
+{
+  "id": "c9a54f81-fcb4-487c-84d4-8c03a7f454fa",
+  "line": "issues-to-pull-requests",
+  "line_name": "Issues to pull requests",
+  "started_at": "2026-12-04T10:00:00.000Z",
+  "done": true,
+  "estimate": {"items": 1, "at_most_usd": 4, "about_usd": null, "sentence": "At most $4 for 1 item: Sensei stops each at $4."},
+  "cost_usd": 0.64,
+  "seconds": 110,
+  "source": {"kind": "github", "text": "GitHub Issues", "label": "genba", "waiting": null},
+  "stations": [
+    {"id": "triage", "name": "Triage", "kind": "agent", "lamp": "idle", "on": 0, "items": []},
+    {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": []},
+    {"id": "review", "name": "Review", "kind": "person", "lamp": "idle", "on": 0, "items": []}
+  ],
+  "items": [
+    {
+      "number": 484,
+      "item_id": "00000000-0000-4000-8000-000000000002",
+      "ref": "#484",
+      "title": "Search is slow on long names",
+      "station": "review",
+      "result": "would_open",
+      "sentence": "It would open a pull request with 2 files changed.",
+      "change": {
+        "files": [
+          {"path": "src/orders/total.ts", "added": 4, "removed": 1},
+          {"path": "src/orders/total.test.ts", "added": 12, "removed": 0}
+        ],
+        "total_files": 2,
+        "added": 16,
+        "removed": 1,
+        "branch": null
+      },
+      "checked": null
+    }
+  ],
+  "summary": "1 of 1 would open a pull request. Nothing was opened or changed.",
+  "from_here": "An item of this line costs about $0.64."
+}
+```
+
+### POST /api/stop-all
+
+Pauses every line. Genba reads the rules and schedules from Sensei itself, so a line it has no file for is paused too. `could_not` lists each line that could not be paused, with the reason. No body.
+
+```
+POST /api/stop-all
+```
+
+```json
+{
+  "ok": true,
+  "sentence": "1 line was paused. 1 item already at work finishes.",
+  "paused": [{"line": "issues-to-pull-requests", "name": "Issues to pull requests"}],
+  "could_not": [],
+  "still_working": 1
+}
+```
+
+## Items
+
+### GET /api/items
+
+The items of every line, newest first. Takes `limit` and `cursor`, `line`, `state`, `station`, `q` and `tries=1`, as the items of one line do.
+
+```
+GET /api/items?state=needs_person&limit=1
+```
+
+```json
+{
+  "items": [
+    {
+      "id": "00000000-0000-4000-8000-000000000008",
+      "line": "issues-to-pull-requests",
+      "ref": "#483",
+      "title": "Timezone on due dates",
+      "state": "needs_person",
+      "station": "review",
+      "since": "2026-12-04T10:05:53.300Z",
+      "cost_usd": 0.64,
+      "try": false,
+      "started_at": "2026-12-04T10:04:00.000Z",
+      "finished_at": null
+    }
+  ],
+  "next": "1",
+  "total": 2
+}
+```
+
+### GET /api/items/:id
+
+One item. `stations` has one entry for each station of the line, in order. `question` is set while the item waits for a person. `can` says which actions the item takes now.
+
+An item that waits for a person:
+
+```
+GET /api/items/00000000-0000-4000-8000-000000000006
+```
+
+```json
+{
+  "id": "00000000-0000-4000-8000-000000000006",
+  "line": "issues-to-pull-requests",
+  "ref": "#481",
+  "title": "Discount rounds wrong on invoice totals",
+  "state": "needs_person",
+  "station": "review",
+  "since": "2026-12-04T10:05:53.300Z",
+  "cost_usd": 0.64,
+  "try": false,
+  "started_at": "2026-12-04T10:04:00.000Z",
+  "finished_at": null,
+  "line_name": "Issues to pull requests",
+  "sentence": "It waits for you at Review.",
+  "source": {"kind": "github", "text": "Issue #481", "url": "https://github.com/acme/app/issues/481"},
+  "stations": [
+    {
+      "id": "triage",
+      "name": "Triage",
+      "kind": "agent",
+      "state": "passed",
+      "run_id": "00000000-0000-4000-8000-000000000009",
+      "on_sensei": "https://sensei.demo.invalid/sensei/runs/00000000-0000-4000-8000-000000000009",
+      "started_at": "2026-12-04T10:04:02.000Z",
+      "finished_at": "2026-12-04T10:04:22.000Z",
+      "seconds": 20,
+      "cost_usd": 0.04,
+      "tries": 1,
+      "doing": null,
+      "progress": null,
+      "summary": null,
+      "evidence": [],
+      "not_sure": [],
+      "why": null
+    },
+    {
+      "id": "build",
+      "name": "Build",
+      "kind": "repo",
+      "state": "passed",
+      "run_id": "00000000-0000-4000-8000-00000000000c",
+      "on_sensei": "https://sensei.demo.invalid/sensei/runs/00000000-0000-4000-8000-00000000000c",
+      "started_at": "2026-12-04T10:04:23.300Z",
+      "finished_at": null,
+      "seconds": 90,
+      "cost_usd": 0.6,
+      "tries": 1,
+      "doing": null,
+      "progress": null,
+      "summary": "Made the change.",
+      "evidence": [],
+      "not_sure": [],
+      "why": null
+    },
+    {
+      "id": "review",
+      "name": "Review",
+      "kind": "person",
+      "state": "asks",
+      "run_id": null,
+      "on_sensei": null,
+      "started_at": "2026-12-04T10:05:53.300Z",
+      "finished_at": null,
+      "seconds": null,
+      "cost_usd": null,
+      "tries": 0,
+      "doing": null,
+      "progress": null,
+      "summary": null,
+      "evidence": [],
+      "not_sure": [],
+      "why": null
+    }
+  ],
+  "question": {
+    "kind": "approval",
+    "text": "Open the pull request?",
+    "why": null,
+    "action": null,
+    "station": "review",
+    "since": "2026-12-04T10:05:53.300Z",
+    "choices": [
+      {"decision": "approve", "label": "Open it", "key": "A", "needs_text": false},
+      {"decision": "correct", "label": "Say what to change", "key": "C", "needs_text": true},
+      {"decision": "reject", "label": "Do not open it", "key": "R", "needs_text": false}
+    ]
+  },
+  "change": {
+    "files": [
+      {"path": "src/orders/total.ts", "added": 4, "removed": 1},
+      {"path": "src/orders/total.test.ts", "added": 12, "removed": 0}
+    ],
+    "total_files": 2,
+    "added": 16,
+    "removed": 1,
+    "branch": null
+  },
+  "pull_request": null,
+  "outcome": null,
+  "on_sensei": "https://sensei.demo.invalid/sensei/runs/00000000-0000-4000-8000-000000000006",
+  "worked_s": 110,
+  "waited_s": 132,
+  "read_at": "2026-12-04T10:08:05.000Z",
+  "can": {"answer": true, "say": false, "cancel": true, "say_outcome": false}
+}
+```
+
+An item that came out. `pull_request.state` is `open`, `merged`, `closed`, `missing` or `not_known`:
+
+```
+GET /api/items/00000000-0000-4000-8000-000000000006
+```
+
+```json
+{
+  "id": "00000000-0000-4000-8000-000000000006",
+  "line": "issues-to-pull-requests",
+  "ref": "#481",
+  "title": "Discount rounds wrong on invoice totals",
+  "state": "out",
+  "station": "review",
+  "since": "2026-12-04T10:08:06.800Z",
+  "cost_usd": 0.64,
+  "try": false,
+  "started_at": "2026-12-04T10:04:00.000Z",
+  "finished_at": "2026-12-04T10:08:06.800Z",
+  "line_name": "Issues to pull requests",
+  "sentence": "It came out as a pull request.",
+  "source": {"kind": "github", "text": "Issue #481", "url": "https://github.com/acme/app/issues/481"},
+  "stations": [
+    {
+      "id": "triage",
+      "name": "Triage",
+      "kind": "agent",
+      "state": "passed",
+      "run_id": "00000000-0000-4000-8000-000000000009",
+      "on_sensei": "https://sensei.demo.invalid/sensei/runs/00000000-0000-4000-8000-000000000009",
+      "started_at": "2026-12-04T10:04:02.000Z",
+      "finished_at": "2026-12-04T10:04:22.000Z",
+      "seconds": 20,
+      "cost_usd": 0.04,
+      "tries": 1,
+      "doing": null,
+      "progress": null,
+      "summary": null,
+      "evidence": [],
+      "not_sure": [],
+      "why": null
+    },
+    {
+      "id": "build",
+      "name": "Build",
+      "kind": "repo",
+      "state": "passed",
+      "run_id": "00000000-0000-4000-8000-00000000000c",
+      "on_sensei": "https://sensei.demo.invalid/sensei/runs/00000000-0000-4000-8000-00000000000c",
+      "started_at": "2026-12-04T10:04:23.300Z",
+      "finished_at": "2026-12-04T10:08:06.500Z",
+      "seconds": 90,
+      "cost_usd": 0.6,
+      "tries": 1,
+      "doing": null,
+      "progress": null,
+      "summary": "Made the change.",
+      "evidence": [],
+      "not_sure": [],
+      "why": null
+    },
+    {
+      "id": "review",
+      "name": "Review",
+      "kind": "person",
+      "state": "passed",
+      "run_id": null,
+      "on_sensei": null,
+      "started_at": null,
+      "finished_at": "2026-12-04T10:08:06.500Z",
+      "seconds": null,
+      "cost_usd": null,
+      "tries": 0,
+      "doing": null,
+      "progress": null,
+      "summary": null,
+      "evidence": [],
+      "not_sure": [],
+      "why": null
+    }
+  ],
+  "question": null,
+  "change": {
+    "files": [
+      {"path": "src/orders/total.ts", "added": 4, "removed": 1},
+      {"path": "src/orders/total.test.ts", "added": 12, "removed": 0}
+    ],
+    "total_files": 2,
+    "added": 16,
+    "removed": 1,
+    "branch": "sensei/0000000c"
+  },
+  "pull_request": {
+    "url": "https://github.com/acme/app/pull/485",
+    "number": 485,
+    "state": "open",
+    "checks": "passed",
+    "merged_at": null,
+    "closed_at": null,
+    "sentence": "The pull request is open."
+  },
+  "outcome": null,
+  "on_sensei": "https://sensei.demo.invalid/sensei/runs/00000000-0000-4000-8000-000000000006",
+  "worked_s": 110,
+  "waited_s": 132,
+  "read_at": "2026-12-04T10:08:15.000Z",
+  "can": {"answer": false, "say": false, "cancel": false, "say_outcome": false}
+}
+```
+
+An item that works:
+
+```
+GET /api/items/00000000-0000-4000-8000-000000000006
+```
+
+```json
+{
+  "id": "00000000-0000-4000-8000-000000000006",
+  "line": "issues-to-pull-requests",
+  "ref": "#481",
+  "title": "Discount rounds wrong on invoice totals",
+  "state": "working",
+  "station": "triage",
+  "since": "2026-12-04T10:04:01.000Z",
+  "cost_usd": 0,
+  "try": false,
+  "started_at": "2026-12-04T10:04:00.000Z",
+  "finished_at": null,
+  "line_name": "Issues to pull requests",
+  "sentence": "Triage is working on it.",
+  "source": {"kind": "github", "text": "Issue #481", "url": "https://github.com/acme/app/issues/481"},
+  "stations": [
+    {
+      "id": "triage",
+      "name": "Triage",
+      "kind": "agent",
+      "state": "working",
+      "run_id": "00000000-0000-4000-8000-000000000009",
+      "on_sensei": "https://sensei.demo.invalid/sensei/runs/00000000-0000-4000-8000-000000000009",
+      "started_at": "2026-12-04T10:04:02.000Z",
+      "finished_at": null,
+      "seconds": null,
+      "cost_usd": null,
+      "tries": 1,
+      "doing": "Reading the issue",
+      "progress": null,
+      "summary": null,
+      "evidence": [],
+      "not_sure": [],
+      "why": null
+    },
+    {
+      "id": "build",
+      "name": "Build",
+      "kind": "repo",
+      "state": "ahead",
+      "run_id": null,
+      "on_sensei": null,
+      "started_at": null,
+      "finished_at": null,
+      "seconds": null,
+      "cost_usd": null,
+      "tries": 0,
+      "doing": null,
+      "progress": null,
+      "summary": null,
+      "evidence": [],
+      "not_sure": [],
+      "why": null
+    },
+    {
+      "id": "review",
+      "name": "Review",
+      "kind": "person",
+      "state": "ahead",
+      "run_id": null,
+      "on_sensei": null,
+      "started_at": null,
+      "finished_at": null,
+      "seconds": null,
+      "cost_usd": null,
+      "tries": 0,
+      "doing": null,
+      "progress": null,
+      "summary": null,
+      "evidence": [],
+      "not_sure": [],
+      "why": null
+    }
+  ],
+  "question": null,
+  "change": null,
+  "pull_request": null,
+  "outcome": null,
+  "on_sensei": "https://sensei.demo.invalid/sensei/runs/00000000-0000-4000-8000-000000000006",
+  "worked_s": 0,
+  "waited_s": 0,
+  "read_at": "2026-12-04T10:04:05.000Z",
+  "can": {"answer": false, "say": true, "cancel": true, "say_outcome": false}
+}
+```
+
+### GET /api/items/:id/change
+
+The text of the change, read from Sensei each time. Other people's text: show it as text.
+
+```
+GET /api/items/00000000-0000-4000-8000-000000000006/change
+```
+
+```json
+{
+  "patch": "diff --git a/src/orders/total.ts b/src/orders/total.ts\n--- a/src/orders/total.ts\n+++ b/src/orders/total.ts\n@@ -1,1 +1,4 @@\n-  // line 1 as it was\n+  / ...",
+  "sentence": "This is the change as the station made it."
+}
+```
+
+An item with no change:
+
+```
+GET /api/items/00000000-0000-4000-8000-000000000007/change
+```
+
+```json
+{"patch": null, "sentence": "This item has no change to show."}
+```
+
+### POST /api/items/:id/answer
+
+Send `{"decision": "approve"}`, `{"decision": "reject"}`, or `{"decision": "correct", "text": "<what to change>"}`.
+
+```
+POST /api/items/00000000-0000-4000-8000-000000000006/answer
+{"decision": "approve"}
+```
+
+```json
+{
+  "ok": true,
+  "item": {
+    "id": "00000000-0000-4000-8000-000000000006",
+    "line": "issues-to-pull-requests",
+    "ref": "#481",
+    "title": "Discount rounds wrong on invoice totals",
+    "state": "needs_person",
+    "station": "review",
+    "since": "2026-12-04T10:05:53.300Z",
+    "cost_usd": 0.64,
+    "try": false,
+    "started_at": "2026-12-04T10:04:00.000Z",
+    "finished_at": null
+  },
+  "sentence": "Sensei is pushing the change."
+}
+```
+
+```
+POST /api/items/00000000-0000-4000-8000-000000000008/answer
+{"decision": "correct", "text": "Round half up, as the ledger does."}
+```
+
+```json
+{
+  "ok": true,
+  "item": {
+    "id": "00000000-0000-4000-8000-000000000008",
+    "line": "issues-to-pull-requests",
+    "ref": "#483",
+    "title": "Timezone on due dates",
+    "state": "needs_person",
+    "station": "review",
+    "since": "2026-12-04T10:05:53.300Z",
+    "cost_usd": 0.64,
+    "try": false,
+    "started_at": "2026-12-04T10:04:00.000Z",
+    "finished_at": null
+  },
+  "sentence": "The station works on it again with what you said."
+}
+```
+
+### POST /api/items/:id/say
+
+Tells a working item something. Send `{"text": "<at most 4,000 characters>"}`.
+
+```
+POST /api/items/00000000-0000-4000-8000-000000000006/say
+{"text": "Keep the name applyDiscount."}
+```
+
+```json
+{"ok": true, "sentence": "The station reads it at its next step."}
+```
+
+### POST /api/items/:id/cancel
+
+No body.
+
+```
+POST /api/items/00000000-0000-4000-8000-000000000008/cancel
+```
+
+```json
+{
+  "ok": true,
+  "item": {
+    "id": "00000000-0000-4000-8000-000000000008",
+    "line": "issues-to-pull-requests",
+    "ref": "#483",
+    "title": "Timezone on due dates",
+    "state": "cancelled",
+    "station": "build",
+    "since": "2026-12-04T10:08:20.000Z",
+    "cost_usd": 0.64,
+    "try": false,
+    "started_at": "2026-12-04T10:04:00.000Z",
+    "finished_at": "2026-12-04T10:08:20.000Z"
+  },
+  "sentence": "The item was cancelled."
+}
+```
+
+### POST /api/items/:id/outcome
+
+For a Sensei that cannot say what became of a pull request. Send `{"turned_out": "merged"}` or `{"turned_out": "closed"}`, and a `note` when there is one.
+
+```
+POST /api/items/00000000-0000-4000-8000-000000000006/outcome
+{"turned_out": "merged"}
+```
+
+```json
+{
+  "ok": true,
+  "item": {
+    "id": "00000000-0000-4000-8000-000000000006",
+    "line": "issues-to-pull-requests",
+    "ref": "#481",
+    "title": "Discount rounds wrong on invoice totals",
+    "state": "out",
+    "station": "review",
+    "since": "2026-12-04T10:08:06.800Z",
+    "cost_usd": 0.64,
+    "try": false,
+    "started_at": "2026-12-04T10:04:00.000Z",
+    "finished_at": "2026-12-04T10:08:06.800Z"
+  },
+  "sentence": "Sensei was told how it turned out. It learns from that."
+}
+```
+
+When Sensei knows already:
+
+```
+POST /api/items/00000000-0000-4000-8000-000000000006/outcome
+{"turned_out": "merged"}
+```
+
+```json
+{"error": {"code": "already_known", "sentence": "Sensei already knows what became of this pull request."}}
+```
+
+The status is 409.
+
+## Needs you
+
+### GET /api/needs-you
+
+Everything that waits for a person, oldest first: items with a question, and lines that stopped. Takes `limit` and `cursor`. `dots` is one mark for each station of the line.
+
+```
+GET /api/needs-you
+```
+
+```json
+{
+  "items": [
+    {
+      "kind": "item",
+      "id": "00000000-0000-4000-8000-000000000008",
+      "line": "issues-to-pull-requests",
+      "line_name": "Issues to pull requests",
+      "since": "2026-12-04T10:05:53.300Z",
+      "sentence": "#483 waits for you at Review.",
+      "dots": ["done", "done", "asks"],
+      "item": {
+        "id": "00000000-0000-4000-8000-000000000008",
+        "line": "issues-to-pull-requests",
+        "ref": "#483",
+        "title": "Timezone on due dates",
+        "state": "needs_person",
+        "station": "review",
+        "since": "2026-12-04T10:05:53.300Z",
+        "cost_usd": 0.64,
+        "try": false,
+        "started_at": "2026-12-04T10:04:00.000Z",
+        "finished_at": null
+      },
+      "question": {
+        "kind": "approval",
+        "text": "Open the pull request?",
+        "why": null,
+        "action": null,
+        "station": "review",
+        "since": "2026-12-04T10:05:53.300Z",
+        "choices": [
+          {"decision": "approve", "label": "Open it", "key": "A", "needs_text": false},
+          {"decision": "correct", "label": "Say what to change", "key": "C", "needs_text": true},
+          {"decision": "reject", "label": "Do not open it", "key": "R", "needs_text": false}
+        ]
+      }
+    },
+    {
+      "kind": "item",
+      "id": "00000000-0000-4000-8000-000000000006",
+      "line": "issues-to-pull-requests",
+      "line_name": "Issues to pull requests",
+      "since": "2026-12-04T10:05:53.300Z",
+      "sentence": "#481 waits for you at Review.",
+      "dots": ["done", "done", "asks"],
+      "item": {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "line": "issues-to-pull-requests",
+        "ref": "#481",
+        "title": "Discount rounds wrong on invoice totals",
+        "state": "needs_person",
+        "station": "review",
+        "since": "2026-12-04T10:05:53.300Z",
+        "cost_usd": 0.64,
+        "try": false,
+        "started_at": "2026-12-04T10:04:00.000Z",
+        "finished_at": null
+      },
+      "question": {
+        "kind": "approval",
+        "text": "Open the pull request?",
+        "why": null,
+        "action": null,
+        "station": "review",
+        "since": "2026-12-04T10:05:53.300Z",
+        "choices": [
+          {"decision": "approve", "label": "Open it", "key": "A", "needs_text": false},
+          {"decision": "correct", "label": "Say what to change", "key": "C", "needs_text": true},
+          {"decision": "reject", "label": "Do not open it", "key": "R", "needs_text": false}
+        ]
+      }
+    }
+  ],
+  "next": null,
+  "total": 2,
+  "demo": false
+}
+```
+
+## Numbers
+
+### GET /api/numbers
+
+Takes `days` (7, 30 or 90, and 30 when left out) and `line` for one line only. `built_from` says how many items the numbers come from.
+
+```
+GET /api/numbers?days=7
+```
+
+```json
+{
+  "days": 7,
+  "line": null,
+  "lines": [{"id": "issues-to-pull-requests", "name": "Issues to pull requests"}],
+  "out_each_day": [
+    {"day": "2026-11-28", "out": 0, "merged": 0, "sent_back": 0, "stopped": 0},
+    {"day": "2026-11-29", "out": 0, "merged": 0, "sent_back": 0, "stopped": 0},
+    {"day": "2026-11-30", "out": 0, "merged": 0, "sent_back": 0, "stopped": 0}
+  ],
+  "spend_each_day": [{"day": "2026-11-28", "usd": 0}, {"day": "2026-11-29", "usd": 0}, {"day": "2026-11-30", "usd": 0}],
+  "where_items_go": {
+    "came_in": 3,
+    "stations": [
+      {"name": "Triage", "reached": 3, "stopped_here": 1},
+      {"name": "Build", "reached": 2, "stopped_here": 0},
+      {"name": "Review", "reached": 2, "stopped_here": 0}
+    ],
+    "came_out": 1,
+    "merged": 0
+  },
+  "cost_of_a_pull_request": {
+    "typical_usd": null,
+    "each_day": [{"day": "2026-11-28", "usd": null}, {"day": "2026-11-29", "usd": null}, {"day": "2026-11-30", "usd": null}],
+    "counts": "merged",
+    "sentence": "What was spent each day, for each pull request that was merged."
+  },
+  "where_the_time_goes": {
+    "working_s": 240,
+    "waiting_for_a_person_s": 287,
+    "waiting_to_start_s": 2,
+    "sentence": "45% of an item's time is work, 54% is waiting for a person."
+  },
+  "built_from": {
+    "items": 3,
+    "sentence": "Built from 3 items that finished in the last 7 days. Sensei lists the newest 200 items of a line, so older ones are not counted."
+  }
+}
+```
+
+## Sources
+
+### GET /api/sources
+
+The repositories connected to Sensei, and which lines start from each. On a Sensei without sources, `have` is `false`, `sources` is empty and `sentence` says so.
+
+```
+GET /api/sources
+```
+
+```json
+{
+  "have": true,
+  "sentence": null,
+  "sources": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "kind": "github",
+      "where": "acme/app",
+      "url": "https://github.com/acme/app",
+      "state": "connected",
+      "can": {"read": true, "start": true, "write_back": true},
+      "why": null,
+      "lines": [{"id": "issues-to-pull-requests", "name": "Issues to pull requests"}]
+    }
+  ],
+  "later": [
+    {"kind": "linear", "name": "Linear", "sentence": "Linear is not a source yet. It comes later."},
+    {"kind": "jira", "name": "Jira", "sentence": "Jira is not a source yet. It comes later."}
+  ]
+}
+```
+
+### GET /api/sources/:id/shape
+
+```
+GET /api/sources/00000000-0000-4000-8000-000000000001/shape
+```
+
+```json
+{"labels": [{"name": "bug", "color": "d73a4a"}, {"name": "genba", "color": "6d5df6"}], "columns": [], "assignees": []}
+```
+
+### GET /api/sources/:id/items
+
+The open issues of a source, read from Sensei each time. Takes `limit` (100 at most), `label`, `assignee`, `q` and `cursor`.
+
+The pages are Sensei's own. Send `next` back as `cursor` together with the same `label`, `assignee` and `limit`. `q` narrows only the page that was read, and `total` counts that page: Sensei cannot search issues.
+
+```
+GET /api/sources/00000000-0000-4000-8000-000000000001/items?limit=2
+```
+
+```json
+{
+  "items": [
+    {
+      "number": 484,
+      "title": "Search is slow on long names",
+      "url": "https://github.com/acme/app/issues/484",
+      "labels": ["bug"],
+      "assignees": [],
+      "author": "leo",
+      "may_start": true,
+      "why_not": null,
+      "comments": 1,
+      "created_at": "2026-12-04T10:00:00.000Z",
+      "updated_at": "2026-12-04T10:00:00.000Z",
+      "item_id": null
+    },
+    {
+      "number": 483,
+      "title": "Timezone on due dates",
+      "url": "https://github.com/acme/app/issues/483",
+      "labels": ["bug"],
+      "assignees": [],
+      "author": "leo",
+      "may_start": true,
+      "why_not": null,
+      "comments": 1,
+      "created_at": "2026-12-04T10:00:00.000Z",
+      "updated_at": "2026-12-04T10:00:00.000Z",
+      "item_id": null
+    }
+  ],
+  "next": "2",
+  "total": 2
+}
+```
+
+### GET /api/sources/:id/items/:number
+
+One issue with its body and the comments that count. Other people's text.
+
+```
+GET /api/sources/00000000-0000-4000-8000-000000000001/items/481
+```
+
+```json
+{
+  "number": 481,
+  "title": "Discount rounds wrong on invoice totals",
+  "url": "https://github.com/acme/app/issues/481",
+  "labels": ["bug", "genba"],
+  "assignees": [],
+  "author": "leo",
+  "may_start": true,
+  "why_not": null,
+  "comments": 1,
+  "created_at": "2026-12-04T10:00:00.000Z",
+  "updated_at": "2026-12-04T10:04:00.000Z",
+  "item_id": null,
+  "body": "Totals drift by a cent when a discount is applied.\n\nSteps: open an invoice with three lines and a 10% discount.",
+  "comments_text": [{"author": "ana", "body": "It rounds each line, not the total."}]
+}
+```
+
+## Settings and usage events
+
+### GET /api/settings
+
+```
+GET /api/settings
+```
+
+```json
+{
+  "where": {
+    "kind": "this_machine",
+    "address": "http://127.0.0.1:4747",
+    "sentence": "Genba runs on this machine. Only this machine can open it."
+  },
+  "sign_in": {
+    "state": "ok",
+    "sentence": "Signed in to Sensei as Ana Lima.",
+    "key_from": "sensei_command",
+    "sensei_url": "https://runs.sense-lab.ai"
+  },
+  "team": {"available": false, "sentence": "Genba is for one person on one machine for now. Working as a team comes later."},
+  "server": {"available": false, "sentence": "Genba runs on this machine only for now. Running it on a server comes later."},
+  "limits": [
+    {
+      "line": "issues-to-pull-requests",
+      "name": "Issues to pull requests",
+      "limits": {
+        "at_once": {
+          "value": 2,
+          "kept_by": "sensei",
+          "sentence": "Sensei works on at most 2 items of this line at once. The rest wait in order."
+        },
+        "a_day": {
+          "value": 40,
+          "kept_by": "sensei",
+          "sentence": "Sensei starts nothing more on this line once $40 is spent in a day.",
+          "spent_usd": 0.68,
+          "reached": false
+        },
+        "a_month": {
+          "value": null,
+          "kept_by": "nobody",
+          "sentence": "This line has no limit for a month.",
+          "spent_usd": 0.68,
+          "reached": false
+        },
+        "an_item": {"value": 4, "kept_by": "sensei", "sentence": "Sensei stops an item at $4."}
+      }
+    }
+  ],
+  "line_files": [
+    {
+      "id": "issues-to-pull-requests",
+      "file": "lines/issues-to-pull-requests.yaml",
+      "name": "Issues to pull requests",
+      "problems": [],
+      "sync": {
+        "state": "in_sync",
+        "sentence": "Sensei has this line as the file says it.",
+        "pushed_at": "2026-12-04T10:08:30.000Z"
+      }
+    }
+  ],
+  "data": {
+    "folder": ".genba",
+    "sentence": "Genba keeps its own notes here: what it sent to Sensei, the usage events, and the history of each line. No key is kept here."
+  },
+  "telemetry": {
+    "on": true,
+    "off_by": null,
+    "can_switch": true,
+    "never_sent": false,
+    "sentence": "Usage events are on. They say what was done in Genba, never what was in an issue, a change or the code.",
+    "install": "532661e6-98a6-438c-bb34-b33900e919d0",
+    "recorded": 16,
+    "sent": 14,
+    "waiting": 2,
+    "dropped": 0,
+    "last_sent_at": "2026-12-04T10:08:30.000Z"
+  }
+}
+```
+
+### GET /api/telemetry
+
+Every usage event Genba recorded, newest first, exactly as it is kept and sent. Takes `limit` and `cursor`. `sent` of an event is `sent`, `waiting`, `dropped` or `kept_here`. See [telemetry.md](telemetry.md).
+
+```
+GET /api/telemetry?limit=2
+```
+
+```json
+{
+  "items": [
+    {
+      "id": "3299f7d6-28d6-4edf-969a-4652f771d478",
+      "at": "2026-12-04T10:08:30.000Z",
+      "kind": "page.viewed",
+      "line": null,
+      "rule_id": null,
+      "run_id": null,
+      "station": null,
+      "data": {"page": "floor"},
+      "sent": "sent"
+    },
+    {
+      "id": "07bb6cfd-65e5-448a-ac87-b65ba90fa642",
+      "at": "2026-12-04T10:08:30.000Z",
+      "kind": "limit.changed",
+      "line": "issues-to-pull-requests",
+      "rule_id": null,
+      "run_id": null,
+      "station": null,
+      "data": {"limit": "a_day", "value": 40},
+      "sent": "sent"
+    }
+  ],
+  "next": "2",
+  "total": 17,
+  "state": {
+    "on": true,
+    "off_by": null,
+    "can_switch": true,
+    "never_sent": false,
+    "sentence": "Usage events are on. They say what was done in Genba, never what was in an issue, a change or the code.",
+    "install": "532661e6-98a6-438c-bb34-b33900e919d0",
+    "recorded": 17,
+    "sent": 17,
+    "waiting": 0,
+    "dropped": 0,
+    "last_sent_at": "2026-12-04T10:08:30.000Z"
+  }
+}
+```
+
+### PUT /api/telemetry
+
+Send `{"on": false}` or `{"on": true}`. Answers with the new state. Turning them on is refused with 409 `off_by_environment` when `GENBA_TELEMETRY=off` or `DO_NOT_TRACK=1` is set.
+
+```
+PUT /api/telemetry
+{"on": false}
+```
+
+```json
+{
+  "on": false,
+  "off_by": "switch",
+  "can_switch": true,
+  "never_sent": false,
+  "sentence": "Usage events are off. Nothing is recorded and nothing is sent.",
+  "install": "532661e6-98a6-438c-bb34-b33900e919d0",
+  "recorded": 17,
+  "sent": 17,
+  "waiting": 0,
+  "dropped": 0,
+  "last_sent_at": "2026-12-04T10:08:30.000Z"
+}
+```
+
+### POST /api/telemetry/seen
+
+A page says it was viewed, or that it showed an error. Send `{"page": "<name>"}` with one of `floor`, `station`, `item`, `start`, `try`, `needs_you`, `numbers`, `sources`, `settings`, or `{"error": "<code>"}` with the code of the error. Never send the error's sentence.
+
+```
+POST /api/telemetry/seen
+{"page": "floor"}
+```
+
+```json
+{"ok": true, "sentence": "Noted."}
+```
+
+## The stream
+
+### GET /api/events
+
+One stream of server-sent events. It carries no data of its own. It says which things changed, and the page reads those again.
+
+The first event is `hello`. After that each `change` event lists topics. Changes that come close together arrive as one event. A comment line arrives every 25 seconds so the connection stays open. At most 16 streams are open at once, and one more is refused with 503 `too_many_pages`.
+
+```
+event: hello
+data: {"type":"hello","demo":false,"version":"0.1.0"}
+
+event: change
+data: {"type":"change","topics":["abilities","floor","item:00000000-0000-4000-8000-000000000002","item:00000000-0000-4000-8000-000000000006","item:00000000-0000-4000-8000-000000000007","item:00000000-0000-4000-8000-000000000008","line:issues-to-pull-requests","needs_you","numbers","session","settings","sources","telemetry","try:8372d0c7-95db-4512-8f2b-412cd4d525c0"],"at":"2026-12-04T14:25:44.833Z"}
+```
+
+| Topic | Read again |
+| --- | --- |
+| `session` | `GET /api/session` |
+| `abilities` | `GET /api/abilities` |
+| `floor` | `GET /api/floor` |
+| `line:<id>` | `GET /api/lines/<id>`, its stations, its items and its plan |
+| `item:<id>` | `GET /api/items/<id>` |
+| `try:<id>` | `GET /api/tries/<id>` |
+| `needs_you` | `GET /api/needs-you` |
+| `numbers` | `GET /api/numbers` |
+| `sources` | `GET /api/sources` |
+| `settings` | `GET /api/settings` |
+| `telemetry` | `GET /api/telemetry` |

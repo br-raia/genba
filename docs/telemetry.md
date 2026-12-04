@@ -1,0 +1,103 @@
+# Usage events
+
+Genba records what is done in it: a line was turned on, an item was answered, a page was viewed. It sends these events to Sensei, so the people who build Genba can see which parts are used and which are not.
+
+An event says what was done. It never says what it was done to.
+
+Usage events are on unless you turn them off. This page says exactly what is in them, where they go, and how to turn them off.
+
+## Turning them off
+
+Any one of these turns them off:
+
+- Set `GENBA_TELEMETRY=off` when you start Genba.
+- Set `DO_NOT_TRACK=1`.
+- Turn off the switch in Settings. It is kept in Genba's data folder, so it holds for this folder until you turn it on again.
+
+The Settings page is not built yet. Until it is, use one of the first two.
+
+When they are off, nothing is recorded and nothing is sent. Turning the switch off also lets go of the events that were still waiting to be sent.
+
+Genba prints one line about usage events each time it starts, so you always know which it is.
+
+In a demo (`genba --demo`) events are recorded so that you can look at them, and they are never sent.
+
+## What is in an event
+
+Every event has the same eight fields.
+
+| Field | What it holds |
+| --- | --- |
+| `id` | A random id for the event. |
+| `at` | The time. |
+| `kind` | One of the kinds listed below. |
+| `line` | The line's id, which is the name of its file without `.yaml`. |
+| `rule_id` | The id Sensei gave the rule that starts the line. |
+| `run_id` | The id Sensei gave the item's run. |
+| `station` | The station's id, as the line's file names it. |
+| `data` | A few numbers, yes or no values, and short words from Genba's own lists. |
+
+A field that does not apply is `null`.
+
+Two of these come from what you wrote: the line's id is made from the name you gave the line, and a station's id is the one in the line's file. If a line's name should stay private, turn usage events off.
+
+A batch of events also carries Genba's version and an install id. The install id is a random id that Genba makes the first time it starts in a folder. It is not made from anything about you or your machine.
+
+## Every kind of event
+
+| Kind | When | What `data` may hold |
+| --- | --- | --- |
+| `genba.started` | Genba started. | `demo`, `lines` (how many), `version`, `node` (the major version), `platform` |
+| `line.created` | A line's file appeared. | `shape`, `stations` (how many), `starts` (label, schedule or by hand) |
+| `line.changed` | A line's file changed. | `stations`, `starts`, `problems` (how many) |
+| `line.turned_on` | A line was sent to Sensei and turned on. | `stations`, `starts`, `created`, `changed`, `removed` (how many things on Sensei) |
+| `line.turned_off` | A line was turned off. | nothing |
+| `line.paused` | A line was paused. | `by` (a person, or the line itself), `kept_on` (Sensei or Genba) |
+| `line.resumed` | A line was resumed. | `kept_on` |
+| `line.tried` | A try started or finished. | `phase`, `items`, `would_open`, `stopped`, `failed` (how many), `usd`, `seconds` |
+| `item.sent` | An item was sent by hand. | `by` |
+| `item.answered` | An item that waited for a person was answered. | `decision` (approve, correct or reject), `waited_s` |
+| `item.said` | Something was said to a working item. | nothing |
+| `item.cancelled` | An item was cancelled. | nothing |
+| `item.outcome` | A person said how a pull request turned out. | `turned_out` (merged or closed) |
+| `stop_all` | Stop all lines was pressed. | `paused`, `could_not`, `still_working` (how many) |
+| `limit.changed` | A limit of a line was changed. | `limit` (which one), `value` (the new number) |
+| `shape.picked` | A starting shape was picked. | `shape` |
+| `page.viewed` | A page was opened. | `page` (its name) |
+| `error.shown` | A page showed an error. | `code` (the error's code, never its sentence) |
+
+## What is never in an event
+
+- The text or title of an issue or a pull request.
+- Code, a change, or the name of a file in your repository.
+- The instructions of a station.
+- Anything you typed: an answer, what you said to an item, a note.
+- An email address, or anyone's name.
+- The Sensei key.
+
+This is not left to care. `data` is built from the list above: a field that is not on the list for its kind is left out, and a value is kept only when it is a number, a yes or no, or a short word made of small letters, digits and a few marks. A sentence cannot pass, and neither can anything that looks like a key. The list is `ALLOWED` in `src/telemetry/telemetry.ts`, and the tests check it.
+
+## Where they go
+
+Events are kept in Genba's data folder first, in `.genba/telemetry-events.json`. At most 1,000 are kept, and the oldest goes when there are more. The counts and the switch are in `.genba/telemetry.json`. Both are plain JSON that you can open.
+
+Genba sends what waits to Sensei, with your Sensei key, in batches of at most 200:
+
+```
+POST /v1/client-events
+{"client": "genba", "version": "0.1.0", "install": "<the install id>", "events": [ ... ]}
+```
+
+They go to the same Sensei that Genba is signed in to, and nowhere else. Genba talks to no other service.
+
+Sending never holds anything up.
+
+- When Sensei has no place for events yet, or cannot be reached, they stay in the data folder and Genba tries again later. It waits a minute first and twice as long each time, up to an hour.
+- When Sensei refuses a batch, those events are dropped.
+- Nothing is shown and nothing fails when events cannot be sent.
+
+## Seeing them
+
+Every event that is kept is at `GET /api/telemetry` while Genba runs, with whether it was sent, and how many were recorded, sent, dropped and still wait. The Settings page will show the same when it is built.
+
+They are also in the two files named above. What you see there is exactly what is sent: there is no second list.

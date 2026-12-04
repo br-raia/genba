@@ -3,7 +3,7 @@ name: Genba on Sensei
 overview: "Genba is an open-source control room for standing lines of work on Sensei. A line takes work in (a labelled issue, a failed check, a Monday morning), passes it through checked stations, asks a person only where it must, and puts out pull requests. A person runs Genba on their own machine with nothing but a Sensei sign-in, or a team runs it on a server. The pressure test changed one thing above all: Genba does not run the lines, Sensei does. Genba writes them, shows the floor, collects what needs a person, and keeps the numbers. Nothing is built yet; this is the plan and its mock screens."
 todos:
   - id: decide
-    content: "Owner decided on 4 Dec: Sensei runs the lines and Genba is the control room; the Sensei additions may be planned after Stage 0. The picture-first screens are agreed and all nine are drawn. Sources has its own plan : GitHub Issues first, then Linear, Jira later. The repository is `br-raia/genba` (his own GitHub account, private until he says otherwise). Still his: telemetry"
+    content: "Owner decided on 4 Dec: Sensei runs the lines and Genba is the control room; the Sensei additions may be planned after Stage 0. The picture-first screens are agreed and all nine are drawn. Sources has its own plan : GitHub Issues first, then Linear, Jira later. The repository is `br-raia/genba` (his own GitHub account, private until he says otherwise). Telemetry is decided too: usage events, on by default, described in docs/telemetry.md"
     status: in_progress
   - id: sources
     content: "Sources in Sensei: start a saved agent from GitHub Issues, Linear or Jira, with its own cap and number at once; read what waits there. A plan and its pressure test first, then one PR a source, GitHub Issues first"
@@ -285,7 +285,7 @@ Checked today in their documentation: Linear's agents (assign and mention, `acto
 - **Secrets.** On a person's machine the sign-in is the `sensei` command's own, read where that command keeps it. On a server the project's key comes from a file or the environment. Neither is ever shown, logged or written to Genba's data file. A person's sign-in on a server is kept encrypted and is only used to send their own answers.
 - **Local by default.** On a person's machine Genba listens on that machine only. A server refuses to start without an address, HTTPS and sign-in.
 - **Issue and pull request text is untrusted.** A line starts only from someone who can push to the repository (Sensei's rule, not Genba's). The text reaches the agent as data. The limits in dollars and "never merges until a person lets it" bound what a bad issue can do.
-- **No telemetry.** Genba calls Sensei and nothing else. Looking for a new version is off unless a person turns it on.
+- **Usage events, and nothing else.** Genba calls Sensei and nothing else. It records what was done in it (a line turned on, an item answered, a page viewed) and sends that to Sensei with the person's key. An event never holds the text of an issue or a pull request, code, file names, instructions, what a person typed, an email address or the key. They are on unless turned off with `GENBA_TELEMETRY=off`, `DO_NOT_TRACK=1` or the switch in Settings, and a demo never sends any. [telemetry.md](telemetry.md) lists every event. Looking for a new version is off unless a person turns it on.
 - **Stop all lines** pauses the lines on Sensei, so it holds after Genba is closed. A schedule can be paused through the API today. A label cannot (it is turned off in the repository's `sensei.yaml`), so pausing a rule that starts a line is part of Sources.
 
 ## Stages
@@ -355,7 +355,7 @@ For you to decide now:
 
 - **The new pictures.** Whether this is the direction, and what to change.
 - **Sources in Sensei.** Whether to plan it as its own piece of work now, and which source after GitHub Issues: Linear (my recommendation: smaller, and it has a place for agents) or Jira.
-- **Telemetry.** None (my recommendation).
+- **Telemetry.** Decided since: the owner wants usage events. They are on by default, can be turned off, and are described in [telemetry.md](telemetry.md).
 
 ## What I am not sure about
 
