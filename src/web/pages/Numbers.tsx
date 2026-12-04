@@ -19,10 +19,10 @@ type NumbersRoute = Extract<Route, { page: "numbers" }>;
 const H = 150;
 
 /** A card that holds one chart, drawn at the width the card has. */
-function ChartCard({ title, right, third = false, name, children, foot }: { title: string; right?: ReactNode; third?: boolean; name: string; children(width: number): ReactNode; foot?: ReactNode }) {
+function ChartCard({ title, right, small = false, name, children, foot }: { title: string; right?: ReactNode; small?: boolean; name: string; children(width: number): ReactNode; foot?: ReactNode }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   return (
-    <div className={`card${third ? " third" : ""}`} data-chart={name}>
+    <div className={`card${small ? " small" : ""}`} data-chart={name}>
       <h4>
         {title}
         {right}
@@ -226,7 +226,7 @@ function WhereTheTimeGoes({ numbers }: { numbers: NumbersResponse }) {
   );
   const first = whole > 0 ? parts[0].s / whole : 0;
   return (
-    <div className="card third" data-chart="time">
+    <div className="card small" data-chart="time">
       <h4>Where the time goes</h4>
       <div className="dn">
         <svg width="120" height="120" viewBox="0 0 120 120" role="img" aria-label={time.sentence} style={{ flex: "none" }}>
@@ -250,6 +250,78 @@ function WhereTheTimeGoes({ numbers }: { numbers: NumbersResponse }) {
         </div>
       </div>
       <p className="built">{time.sentence}</p>
+    </div>
+  );
+}
+
+type Fates = Pick<NumbersResponse["pull_requests"], "opened" | "merged" | "closed" | "open" | "not_known">;
+
+/** One bar for what became of some pull requests: merged, closed without merging, still open, not known. */
+function FateBar({ fates, thin = false }: { fates: Fates; thin?: boolean }) {
+  const parts = [
+    { n: fates.merged, c: C.done },
+    { n: fates.closed, c: C.bad },
+    { n: fates.open, c: C.work },
+    { n: fates.not_known, c: C.idle },
+  ].filter((part) => part.n > 0);
+  return (
+    <span
+      className={`fbar${thin ? " thin" : ""}`}
+      role="img"
+      aria-label={`${fates.merged} merged, ${fates.closed} closed without merging, ${fates.open} still open${fates.not_known > 0 ? `, ${fates.not_known} not known` : ""}`}
+    >
+      {parts.map((part, at) => (
+        <i key={at} style={{ background: part.c, flexGrow: part.n }} />
+      ))}
+    </span>
+  );
+}
+
+/** What became of the pull requests: all of them in one bar with its words, then a bar a line. */
+function PullRequests({ numbers, days }: { numbers: NumbersResponse; days: Days }) {
+  const fates = numbers.pull_requests;
+  const rows = [
+    { c: C.done, word: "Merged", n: fates.merged, id: "merged" },
+    { c: C.bad, word: "Closed without merging", n: fates.closed, id: "closed" },
+    { c: C.work, word: "Still open", n: fates.open, id: "open" },
+    ...(fates.not_known > 0 ? [{ c: C.idle, word: "Not known yet", n: fates.not_known, id: "not_known" }] : []),
+  ];
+  const lines = numbers.line === null ? fates.lines : [];
+  return (
+    <div className="card small" data-chart="fates">
+      <h4>
+        Pull requests
+        <Help label="How this is counted">{fates.sentence} A pull request is counted on the day its item finished.</Help>
+        {fates.known && fates.opened > 0 && <em>{fates.opened}</em>}
+      </h4>
+      {!fates.known || fates.opened === 0 ? (
+        <p className="nothing">{fates.sentence}</p>
+      ) : (
+        <>
+          <FateBar fates={fates} />
+          <div className="fw">
+            {rows.map((row) => (
+              <span key={row.id} data-fate={row.id}>
+                <b style={{ background: row.c }} />
+                {row.word}
+                <em>{row.n}</em>
+              </span>
+            ))}
+          </div>
+          {fates.checks_failing > 0 && <p className="mute small">{fates.checks_failing === 1 ? "1 open one has failing checks." : `${fates.checks_failing} open ones have failing checks.`}</p>}
+          {lines.length > 1 && (
+            <div className="fls">
+              {lines.map((line) => (
+                <Link key={line.id} className="fl" to={to.numbers(days, line.id)} data-line={line.id} title={`${line.name}: ${line.merged} merged, ${line.closed} closed without merging, ${line.open} still open`}>
+                  <span>{line.name}</span>
+                  <FateBar fates={line} thin />
+                </Link>
+              ))}
+              {fates.more_lines > 0 && <p className="mute small">and {count(fates.more_lines, "more line")}</p>}
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }
@@ -301,10 +373,10 @@ export function NumbersPage({ route }: { route: NumbersRoute }) {
           )}
         </div>
       </Head>
-      <div className="grid five" data-days={found.days}>
+      <div className="grid nums-grid" data-days={found.days}>
         <OutEachDay numbers={found} />
         <WhereItemsGo numbers={found} />
-        <ChartCard name="spend" third title="Spend each day" right={<em>{money(Math.round(spent * 100) / 100)}</em>}>
+        <ChartCard name="spend" small title="Spend each day" right={<em>{money(Math.round(spent * 100) / 100)}</em>}>
           {(width) => (
             <LineChart
               width={width}
@@ -317,7 +389,7 @@ export function NumbersPage({ route }: { route: NumbersRoute }) {
         </ChartCard>
         <ChartCard
           name="cost"
-          third
+          small
           title={cost.counts === "merged" ? "Cost of a merged pull request" : "Cost of a pull request"}
           right={
             <>
@@ -337,6 +409,7 @@ export function NumbersPage({ route }: { route: NumbersRoute }) {
             />
           )}
         </ChartCard>
+        <PullRequests numbers={found} days={route.days} />
         <WhereTheTimeGoes numbers={found} />
       </div>
       <p className="built">{found.built_from.sentence}</p>

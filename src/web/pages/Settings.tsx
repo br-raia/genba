@@ -4,9 +4,10 @@
  * the usage events with their switch.
  */
 import { useMemo, useState, type ReactNode } from "react";
-import type { LimitView, SettingsResponse, SignedIn, TelemetryResponse, TelemetryState } from "../../shared/api.js";
+import type { Done, LimitView, SettingsResponse, SignedIn, TelemetryResponse, TelemetryState } from "../../shared/api.js";
 import { withQuery } from "../api.js";
 import { Link, useAct, useApp, useLacks, useRead } from "../ctx.js";
+import { C, Crate } from "../draw.js";
 import { count, eventData, eventWords, moment, money } from "../lib/format.js";
 import { to, type Route } from "../lib/route.js";
 import { Help, Lacks, Loading, PageProblem, Pager, ProblemLine, Seg, Switch } from "../ui.js";
@@ -73,7 +74,13 @@ function ThisGenba({ settings }: { settings: SettingsResponse }) {
           <dt>Its own notes</dt>
           <dd>
             <span className="mono">{settings.data.folder}</span>
-            <Help label="What Genba keeps there">{settings.data.sentence}</Help>
+            {settings.data.newer ? (
+              <span className="newer" data-newer>
+                {settings.data.sentence}
+              </span>
+            ) : (
+              <Help label="What Genba keeps there">{settings.data.sentence}</Help>
+            )}
           </dd>
           <dt>Version</dt>
           <dd>{session.version}</dd>
@@ -174,11 +181,60 @@ function Limit({ limit, moneyOf = true }: { limit: LimitView & { spent_usd?: num
   );
 }
 
+/** The two rules Genba goes by, each with its number. The second one's number can be changed. */
+function Rules({ settings }: { settings: SettingsResponse }) {
+  const { say } = useApp();
+  const act = useAct();
+  const { stop, offer } = settings.rules;
+  const change = async (after: number): Promise<void> => {
+    const done = await act.run<Done>("PATCH", "/api/settings/rules", { offer_after: after });
+    if (done) say(done.sentence);
+  };
+  return (
+    <div className="card rules" data-rules>
+      <div className="rule" data-rule="stop">
+        <svg className="glyph" width="54" height="16" viewBox="0 0 54 16" aria-hidden="true">
+          {Array.from({ length: stop.after }, (_, at) => (
+            <Crate key={at} x={at * 19} y={1} c={C.bad} />
+          ))}
+        </svg>
+        <span>
+          <b>A line stops itself</b> after {stop.after} items in a row fail the same way.
+        </span>
+        <Help label="When a line stops itself">{stop.sentence}</Help>
+      </div>
+      <div className="rule" data-rule="offer">
+        <svg className="glyph" width="54" height="16" viewBox="0 0 54 16" aria-hidden="true">
+          <path d="M1 15h12v-4h12V7h12V3h12" fill="none" stroke={C.work} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        <span>
+          <b>A line is offered its next step</b> after
+        </span>
+        <span className="step">
+          <button type="button" aria-label="Five fewer items in a row" disabled={act.busy || offer.after <= offer.least} onClick={() => void change(Math.max(offer.least, offer.after - 5))}>
+            −
+          </button>
+          <b aria-label={`${offer.after} items in a row`}>{offer.after}</b>
+          <button type="button" aria-label="Five more items in a row" disabled={act.busy || offer.after >= offer.most} onClick={() => void change(Math.min(offer.most, offer.after + 5))}>
+            +
+          </button>
+        </span>
+        <span>items in a row came out without a correction.</span>
+        <Help label="How a line gets to do more">
+          Genba only offers. A person says yes or no, and can lower a line at any time. Genba keeps both rules, so they hold only while it runs.
+        </Help>
+      </div>
+      <ProblemLine problem={act.problem} />
+    </div>
+  );
+}
+
 function Limits({ settings }: { settings: SettingsResponse }) {
   const lacks = useLacks("step_policy");
   const list = useWindow(settings.limits, (one) => one.name);
   return (
     <>
+      <Rules settings={settings} />
       <div className="list" data-list="limits">
         <div className="list-tools">
           <b>The limits of each line</b>

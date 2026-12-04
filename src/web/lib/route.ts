@@ -4,7 +4,7 @@
  */
 import type { PageName } from "../../shared/telemetry.js";
 
-export type StationTab = "now" | "history" | "rules";
+export type StationTab = "now" | "history" | "may" | "rules";
 export type ItemTab = "journey" | "change" | "sensei";
 export type SettingsTab = "genba" | "limits" | "lines" | "usage";
 export type Days = 7 | 30 | 90;
@@ -21,7 +21,7 @@ export type Route =
   | { page: "settings"; tab: SettingsTab }
   | { page: "not_found" };
 
-const STATION_TABS: readonly StationTab[] = ["now", "history", "rules"];
+const STATION_TABS: readonly StationTab[] = ["now", "history", "may", "rules"];
 const ITEM_TABS: readonly ItemTab[] = ["journey", "change", "sensei"];
 const SETTINGS_TABS: readonly SettingsTab[] = ["genba", "limits", "lines", "usage"];
 

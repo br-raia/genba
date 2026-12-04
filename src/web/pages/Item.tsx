@@ -12,7 +12,7 @@ import { count, duration, itemTone, itemWord, moment, money, since, stopTone } f
 import { needsYouKey } from "../lib/keys.js";
 import { to, type Route } from "../lib/route.js";
 import { Dialog, Loading, PageProblem, ProblemLine, Seg } from "../ui.js";
-import { AnswerButtons, ChangeCard, Checked, Journey, QuestionWords, type Pressed } from "./parts.js";
+import { AnswerButtons, ChangeCard, Checked, FateLine, Journey, QuestionWords, type Pressed } from "./parts.js";
 
 type ItemRoute = Extract<Route, { page: "item" }>;
 
@@ -298,6 +298,7 @@ export function ItemPage({ route }: { route: ItemRoute }) {
         <>
           <div className="card route">
             <Journey item={found} />
+            {pull && <FateLine pull={pull} />}
             <div className="route-foot">
               <span>
                 <Glyph name="coin" s={14} c={C.mute} /> {money(found.cost_usd)}
@@ -309,11 +310,6 @@ export function ItemPage({ route }: { route: ItemRoute }) {
               {found.source.url && (
                 <a className="lnk" href={found.source.url} target="_blank" rel="noreferrer">
                   The issue
-                </a>
-              )}
-              {pull && (
-                <a className="lnk" href={pull.url} target="_blank" rel="noreferrer">
-                  The pull request{pull.number !== null ? ` #${pull.number}` : ""}
                 </a>
               )}
               {found.on_sensei && (
