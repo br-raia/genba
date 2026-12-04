@@ -177,6 +177,8 @@ name them. Genba then says the item waits for someone else and does not count
 it as yours. It can be answered here or handed to another person. Whether
 Sensei should move the wait is for Sensei to decide.
 
-"That person is already the one asked" is read in the fake as the person the
-run waits for now, which counts the person who started it. Genba does not
-lean on that: it reads who an item waits for from the events.
+"That person is already the one asked" means, on Sensei and in the fake, the
+person the newest `asked` event of this wait names. The person who started
+the run is not that until an event names them: asking them first writes an
+event, and it counts as one of the five. Genba does not lean on either
+reading: it reads who an item waits for from the events.

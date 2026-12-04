@@ -557,7 +557,9 @@ export class Runs {
       throw new Refused(409, "run_not_waiting", "The wait is not on the timeline yet. Ask again in a moment.");
     }
     const since = events.slice(wait + 1).filter((event) => event.kind === "asked");
-    const now = (since.at(-1)?.data.user_id as string | undefined) ?? leaf.run.started_by ?? null;
+    // As Sensei does it: only a person named by an `asked` event of this wait is "already the one asked".
+    // Asking the person who started the run, when nobody was asked yet, writes an event like any other.
+    const now = (since.at(-1)?.data.user_id as string | undefined) ?? null;
     const answer = { asked: { id: found.id, name: publicName(found.name) }, run_id: leaf.run.id };
     if (now === found.id) return answer;
     if (since.length >= ASK_CAP) throw new Refused(429, "asked_too_often", "This wait was handed on five times.");

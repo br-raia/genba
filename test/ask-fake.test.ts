@@ -160,13 +160,19 @@ describe("the fake's ask, check by check in Sensei's order", () => {
     expect(asked(stage.fake, stage.step)[1].data).toEqual({ user_id: stage.sam, by_user_id: USER_ID, by: "genba" });
   });
 
-  it("202 and nothing written when that person is already the one the run waits for", async () => {
+  it("202 and nothing written when that person is the one an asked event of this wait names", async () => {
     const stage = await waiting();
-    // Nobody was asked yet: it waits for the person who started it.
-    expect(ask(stage.fake, stage.item, { person: USER_ID })).toMatchObject({ status: 202, body: { asked: { id: USER_ID, name: "Ana Lima" } } });
-    expect(asked(stage.fake, stage.step)).toHaveLength(0);
     ask(stage.fake, stage.item, { person: stage.dara });
     expect(ask(stage.fake, stage.item, { person: stage.dara, note: "Again." })).toMatchObject({ status: 202 });
+    expect(asked(stage.fake, stage.step)).toHaveLength(1);
+  });
+
+  it("writes an event for the person who started the run when nobody was asked yet, as Sensei does", async () => {
+    const stage = await waiting();
+    // It waits for the starter already, but no event names them: Sensei writes one, and it counts as a hand-on.
+    expect(ask(stage.fake, stage.item, { person: USER_ID })).toMatchObject({ status: 202, body: { asked: { id: USER_ID, name: "Ana Lima" } } });
+    expect(asked(stage.fake, stage.step)).toMatchObject([{ data: { user_id: USER_ID } }]);
+    expect(ask(stage.fake, stage.item, { person: USER_ID })).toMatchObject({ status: 202 });
     expect(asked(stage.fake, stage.step)).toHaveLength(1);
   });
 
@@ -191,8 +197,6 @@ describe("the fake's ask, check by check in Sensei's order", () => {
     stage.fake.runs.answer(stage.item, "correct", "Keep the old name.");
     stage.fake.advance(200);
     expect(stage.fake.world.runs.get(stage.step)!.run.status).toBe("waiting");
-    expect(ask(stage.fake, stage.item, { person: USER_ID })).toMatchObject({ status: 202 });
-    expect(asked(stage.fake, stage.step)).toHaveLength(5);
     expect(ask(stage.fake, stage.item, { person: stage.sam })).toMatchObject({ status: 202 });
     expect(asked(stage.fake, stage.step)).toHaveLength(6);
   });
