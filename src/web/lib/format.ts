@@ -2,7 +2,7 @@
  * How numbers and times are said on a page. Nothing here draws: each takes
  * a value and gives the few words that stand beside a picture.
  */
-import type { ItemState, Lamp, LineState, StationRunState } from "../../shared/api.js";
+import type { ItemState, Lamp, LineState, StationRunState, WaitsFor } from "../../shared/api.js";
 
 /** `$4`, `$1.40`. Null is said as it is: Genba does not guess. */
 export function money(usd: number | null | undefined): string {
@@ -201,4 +201,41 @@ export function eventData(data: Record<string, number | boolean | string | null>
   return Object.entries(data)
     .map(([key, value]) => `${key.replace(/_/g, " ")} ${value === null ? "none" : value === true ? "yes" : value === false ? "no" : String(value)}`)
     .join(", ");
+}
+
+// ------------------------------------------------------------------ who a waiting item waits for
+
+/** `you`, or the word for whoever else it is. */
+export function whoWord(waits: Pick<WaitsFor, "name"> | null | undefined): string {
+  return waits?.name ?? "you";
+}
+
+/** The heading of a waiting item: `Waits for you`, `Waits for Dara Okafor`. */
+export function waitsTitle(waits: Pick<WaitsFor, "name"> | null | undefined): string {
+  return `Waits for ${whoWord(waits)}`;
+}
+
+/** The word under a station that asks: `asks you`, `asks Dara Okafor`. */
+export function asksWord(waits: Pick<WaitsFor, "name"> | null | undefined, most = 22): string {
+  return `asks ${cut(whoWord(waits), most)}`;
+}
+
+/** That a question was handed on, and when: `Dara Okafor was asked, 14:05.` Null when nobody handed it on. */
+export function askedLine(waits: WaitsFor | null | undefined, now: number): string | null {
+  if (!waits?.sentence) return null;
+  return waits.asked_at ? `${waits.sentence}, ${moment(waits.asked_at, now)}.` : `${waits.sentence}.`;
+}
+
+/** What Needs you says under its title: how much waits for you, and how much for someone else. */
+export function needsSub(total: number, forOthers: number): string {
+  const mine = total - forOthers;
+  if (forOthers <= 0) return total === 1 ? "One thing waits." : `${total} things wait.`;
+  const others = `${forOthers} ${forOthers === 1 ? "waits" : "wait"} for someone else.`;
+  if (mine <= 0) return `Nothing waits for you. ${others}`;
+  return `${mine === 1 ? "One thing waits" : `${mine} things wait`} for you. ${others}`;
+}
+
+/** How many characters of a note are used: `12 of 500`. */
+export function noteCount(length: number, most: number): string {
+  return `${length} of ${most}`;
 }

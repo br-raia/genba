@@ -40,9 +40,11 @@ function tell(line: FloorLine): { sentence: string; tone: "ask" | "bad" | "idle"
 function TellButton({ line, button, small = true, onPlan }: { line: FloorLine; button: TellDo; small?: boolean; onPlan(): void }) {
   const size = small ? "btn small" : "btn";
   if (button === "answer") {
+    // What waits for someone else is not yours to do: the way to it is there, and it is not the main thing.
+    const yours = line.needs?.for_you !== false;
     return (
-      <Link className={`${size} primary`} to={to.needsYou(line.needs?.item?.id ?? null)}>
-        Answer
+      <Link className={yours ? `${size} primary` : size} to={to.needsYou(line.needs?.item?.id ?? null)}>
+        {yours ? "Answer" : "Open it"}
       </Link>
     );
   }

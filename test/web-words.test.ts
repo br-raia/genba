@@ -3,9 +3,86 @@
  * the addresses of the pages, and the palette's search. None of it draws.
  */
 import { describe, expect, it } from "vitest";
-import { count, cut, dayLabel, duration, eventData, eventWords, itemTone, itemWord, lampTone, lineTone, moment, money, moneyShort, percent, shortPath, since, stopTone, weekday } from "../src/web/lib/format.js";
+import {
+  askedLine,
+  asksWord,
+  count,
+  cut,
+  dayLabel,
+  duration,
+  eventData,
+  eventWords,
+  itemTone,
+  itemWord,
+  lampTone,
+  lineTone,
+  moment,
+  money,
+  moneyShort,
+  needsSub,
+  noteCount,
+  percent,
+  shortPath,
+  since,
+  stopTone,
+  waitsTitle,
+  weekday,
+  whoWord,
+} from "../src/web/lib/format.js";
+import { findPeople, SEARCH_ABOVE } from "../src/shared/ask.js";
 import { commands, fit, search, type PaletteFacts } from "../src/web/lib/palette.js";
 import { href, pageName, parse, title, to, topTab, type Route } from "../src/web/lib/route.js";
+
+describe("the words for who a waiting item waits for", () => {
+  const you = { you: true, name: null, asked_at: null, sentence: null };
+  const dara = { you: false, name: "Dara Okafor", asked_at: "2026-12-04T14:05:00.000Z", sentence: "Dara Okafor was asked" };
+  const at = Date.parse("2026-12-04T14:30:00.000Z");
+
+  it("says you, or the name of whoever else it is, and never leaves a station that asks without a word", () => {
+    expect([whoWord(you), whoWord(dara), whoWord(null), whoWord(undefined)]).toEqual(["you", "Dara Okafor", "you", "you"]);
+    expect([waitsTitle(you), waitsTitle(dara)]).toEqual(["Waits for you", "Waits for Dara Okafor"]);
+    expect([asksWord(you), asksWord(dara), asksWord(null)]).toEqual(["asks you", "asks Dara Okafor", "asks you"]);
+    // A long name is cut, so the word under a station does not run into the next one.
+    const long = asksWord({ name: "Maximiliana Featherstonehaugh-Montgomery" }, 22);
+    expect(long).toBe("asks Maximiliana Featherst...");
+  });
+
+  it("says who was asked and when, and nothing when nobody handed it on", () => {
+    expect(askedLine(dara, at)).toBe(`Dara Okafor was asked, ${moment(dara.asked_at, at)}.`);
+    expect(askedLine({ ...you, sentence: "You were asked", asked_at: dara.asked_at }, at)).toBe(`You were asked, ${moment(dara.asked_at, at)}.`);
+    expect([askedLine(you, at), askedLine(null, at), askedLine(undefined, at)]).toEqual([null, null, null]);
+    // Never a word about an email: Sensei may have told nobody.
+    expect(askedLine(dara, at)?.toLowerCase().includes("email")).toBe(false);
+  });
+
+  it("says under Needs you how much waits for you and how much for someone else", () => {
+    expect([needsSub(1, 0), needsSub(3, 0), needsSub(0, 0)]).toEqual(["One thing waits.", "3 things wait.", "0 things wait."]);
+    expect(needsSub(4, 1)).toBe("3 things wait for you. 1 waits for someone else.");
+    expect(needsSub(3, 2)).toBe("One thing waits for you. 2 wait for someone else.");
+    expect(needsSub(2, 2)).toBe("Nothing waits for you. 2 wait for someone else.");
+  });
+
+  it("counts a note against its most", () => {
+    expect([noteCount(0, 500), noteCount(501, 500)]).toEqual(["0 of 500", "501 of 500"]);
+  });
+
+  it("finds people by every word typed, in the name or the end of the id, whatever the case", () => {
+    const people = [
+      { label: "Dana Bakshi", mark: null },
+      { label: "Sam Reed", mark: "0a1b2c" },
+      { label: "Sam Reed", mark: "9f8e7d" },
+      { label: "A person with no name", mark: null },
+    ];
+    expect(findPeople(people, "")).toEqual(people);
+    expect(findPeople(people, "   ")).toEqual(people);
+    expect(findPeople(people, "BAK dana").map((one) => one.label)).toEqual(["Dana Bakshi"]);
+    expect(findPeople(people, "sam").map((one) => one.mark)).toEqual(["0a1b2c", "9f8e7d"]);
+    expect(findPeople(people, "sam 9f8").map((one) => one.mark)).toEqual(["9f8e7d"]);
+    expect(findPeople(people, "no name").map((one) => one.label)).toEqual(["A person with no name"]);
+    expect(findPeople(people, "sam nobody")).toEqual([]);
+    expect(SEARCH_ABOVE).toBe(8);
+  });
+});
 
 describe("the words for numbers", () => {
   it("says money without cents when there are none, and never guesses", () => {

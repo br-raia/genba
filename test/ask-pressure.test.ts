@@ -11,6 +11,7 @@ import { askOptions, askSomeone, peopleList, personNamed } from "../src/actions/
 import { answerItem } from "../src/actions/items.js";
 import { itemDetail } from "../src/floor/items.js";
 import { needsYou } from "../src/floor/pages.js";
+import { USER_ID } from "../src/fake/world.js";
 import { explain } from "../src/refusal.js";
 import { session } from "../src/server/views.js";
 import type { ItemDetail } from "../src/shared/api.js";
@@ -128,13 +129,16 @@ describe("what changed while the dialog was open", () => {
     const stage = await waiting();
     await askOptions(stage.engine, stage.item);
     stage.fake.runs.answer(stage.item, "approve", undefined);
+    const from = stage.fake.seen.length;
     expect(await refusal(askSomeone(stage.engine, stage.item, { person: stage.dara }))).toEqual({
       code: "not_waiting",
       sentence: "This item is not waiting for an answer now. If it only just began to wait, ask again in a moment.",
     });
     expect(asked(stage.fake, stage.step)).toEqual([]);
     expect(events(stage.engine, "item.asked")).toEqual([]);
-    // The item is read again as soon as Sensei has moved it on: it is no longer one that waits.
+    // The item was read again because of the refusal, once, before any round.
+    expect(calls(stage.fake, from, /^GET \/v1\/runs\/[^/]+$/)).toEqual([`GET /v1/runs/${stage.item}`]);
+    // As soon as Sensei has moved it on, it is no longer one that waits.
     await pass(stage, 3);
     expect(item(stage, stage.item).state).not.toBe("needs_person");
     expect(needsYou(stage.engine.ctx, 50, 0).total).toBe(0);
@@ -188,6 +192,50 @@ describe("a Sensei that has less", () => {
     }
     for (let round = 0; round < 25; round++) await stage.engine.watcher.round();
     expect(calls(stage.fake, from, /people|ask|events/)).toEqual([]);
+    // Nor as the minutes pass: the people are not asked for on a Sensei that has no such list.
+    for (let round = 0; round < 25; round++) {
+      stage.fake.advance(30);
+      await stage.engine.watcher.round();
+    }
+    expect(calls(stage.fake, from, /people|ask/)).toEqual([]);
+
+    // An item someone else started reads as yours too: this Sensei cannot say who it waits for.
+    stage.fake.world.keyMaker = stage.dara;
+    stage.fake.label("acme/app", 2, "genba");
+    stage.fake.world.keyMaker = USER_ID;
+    await pass(stage);
+    const theirs = stage.engine.ctx.store.all().find((one) => one.number === 2)!.id;
+    expect(item(stage, theirs)).toMatchObject({ sentence: "It waits for you at Review.", waits_for: { you: true, name: null } });
+    expect(count(stage)).toBe(2);
+  });
+
+  it("A Sensei without the routes, lost while Genba runs: opening the dialog, the command, and the watcher's own reading each see it", async () => {
+    const sentence = "This Sensei cannot hand a waiting item's question to someone else yet.";
+    for (const way of ["dialog", "command"] as const) {
+      const stage = await waiting();
+      stage.fake.world.parts.people = false;
+      expect(await refusal(way === "dialog" ? askOptions(stage.engine, stage.item) : peopleList(stage.engine))).toEqual({ code: "no_ask", sentence });
+      expect(stage.engine.ctx.have.ask_someone).toBe(false);
+      expect(item(stage, stage.item).can.ask).toBe(false);
+    }
+    // Nobody asks anything: the watcher's reading of the people, a minute on, finds the list gone and says nothing.
+    const stage = await waiting();
+    await askSomeone(stage.engine, stage.item, { person: stage.dara });
+    expect(count(stage)).toBe(0);
+    stage.fake.world.parts.people = false;
+    stage.fake.advance(61);
+    for (let round = 0; round < 12; round++) await stage.engine.watcher.round();
+    expect(stage.engine.ctx.have.ask_someone).toBe(false);
+    expect(stage.engine.ctx.stale).toBeNull();
+    // Everything reads and counts as before.
+    expect(item(stage, stage.item)).toMatchObject({ sentence: "It waits for you at Review.", can: { answer: true, ask: false } });
+    expect(count(stage)).toBe(1);
+    const from = stage.fake.seen.length;
+    for (let round = 0; round < 25; round++) {
+      stage.fake.advance(30);
+      await stage.engine.watcher.round();
+    }
+    expect(calls(stage.fake, from, /people|ask|events/)).toEqual([]);
   });
 
   it("A Sensei without the routes, lost while Genba runs: the first refusal is one sentence, and the action goes away", async () => {
@@ -224,6 +272,15 @@ describe("a Sensei that has less", () => {
     expect(listed.items.map((need) => need.id)).toEqual([stage.item, second]);
     expect(count(stage)).toBe(2);
     expect((await askOptions(stage.engine, stage.item)).people.filter((person) => person.asked_now).map((person) => person.label)).toEqual(["Dara Okafor"]);
+
+    // An item someone else started, that nobody handed on: Sensei does not say who you are, so it reads as it did before.
+    stage.fake.world.keyMaker = stage.sam;
+    stage.fake.label("acme/app", 3, "genba");
+    stage.fake.world.keyMaker = null;
+    await pass(stage);
+    const theirs = stage.engine.ctx.store.all().find((one) => one.number === 3)!.id;
+    expect(item(stage, theirs)).toMatchObject({ sentence: "It waits for you at Review.", waits_for: { you: true, name: null, asked_at: null } });
+    expect(count(stage)).toBe(3);
   });
 });
 
@@ -385,7 +442,8 @@ describe("the pressure table and its tests", () => {
   });
 
   it("has no long dash and no exclamation mark in the document, promises no email, and names no real Sensei", () => {
-    expect(DESIGN).not.toMatch(/[\u2014\u2013!]/);
+    // A picture's mark is not an exclamation.
+    expect(DESIGN.replace(/!\[/g, "[")).not.toMatch(/[\u2014\u2013!]/);
     expect(DESIGN).not.toMatch(/emailed|an email|was sent|notified/i);
     expect(DESIGN).toContain("None of it\nhas run against a real Sensei");
   });

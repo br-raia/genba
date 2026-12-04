@@ -156,7 +156,9 @@ export function askSomeone(engine: Engine, id: string, request: AskRequest): Pro
       { line: item.line, run_id: id, station: item.station },
       { waited_s: waited, with_note: note !== "", handed: after.handed, people: ctx.people?.all.filter((one) => one.can_answer).length ?? null },
     );
-    return { ok: true, item: brief(now), sentence: `${capital(name)} was asked.`, waits_for: waitsView(ctx, now) };
+    // Handed back to the person at this machine: said as what it is.
+    const sentence = asked.id === youAre(ctx) ? "It waits for you again." : `${capital(name)} was asked.`;
+    return { ok: true, item: brief(now), sentence, waits_for: waitsView(ctx, now) };
   });
 }
 

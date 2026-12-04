@@ -14,7 +14,7 @@ import type { Engine } from "../src/engine/engine.js";
 import { itemDetail } from "../src/floor/items.js";
 import { floor } from "../src/floor/lines.js";
 import { needsYou, stationDetail } from "../src/floor/pages.js";
-import { MOST_PEOPLE, PEOPLE_EVERY_MS } from "../src/floor/people.js";
+import { keepPeople, MOST_PEOPLE, PEOPLE_EVERY_MS } from "../src/floor/people.js";
 import { askedOf } from "../src/floor/read.js";
 import { explain } from "../src/refusal.js";
 import { WITHOUT } from "../src/sensei/abilities.js";
@@ -160,6 +160,32 @@ describe("who an item waits for, on the pages", () => {
     await stage.engine.watcher.readAsked(theirs);
     expect(item(stage, theirs)).toMatchObject({ sentence: "It waits for you at Review.", waits_for: { you: true, name: null, sentence: "You were asked" } });
     expect(count(stage)).toBe(2);
+  });
+
+  it("does not trust what it read of an item that has changed since: until it is read again it waits for you", async () => {
+    const stage = await waiting();
+    await askSomeone(stage.engine, stage.item, { person: stage.dara });
+    expect(item(stage, stage.item).waits_for).toMatchObject({ you: false, name: "Dara Okafor" });
+    // Sensei's list says the item changed (a new wait, say), and its stations were not read again yet.
+    const kept = stage.engine.ctx.store.get(stage.item)!;
+    const print = kept.fingerprint;
+    kept.fingerprint = `${print} changed`;
+    expect(item(stage, stage.item)).toMatchObject({ sentence: "It waits for you at Review.", waits_for: { you: true, name: null, asked_at: null, sentence: null } });
+    expect(count(stage)).toBe(1);
+    kept.fingerprint = print;
+    expect(count(stage)).toBe(0);
+  });
+
+  it("says it waits for you again when a person takes the question back, and counts it as theirs", async () => {
+    const stage = await waiting();
+    await askSomeone(stage.engine, stage.item, { person: stage.dara });
+    expect(count(stage)).toBe(0);
+    const back = await askSomeone(stage.engine, stage.item, { person: USER_ID });
+    expect(back).toMatchObject({ sentence: "It waits for you again.", waits_for: { you: true, name: null, sentence: "You were asked" } });
+    expect(count(stage)).toBe(1);
+    expect(needs(stage)).toMatchObject({ for_you: 1, for_others: 0 });
+    // Both hand-ons were counted, and the person at this machine is in neither.
+    expect(events(stage.engine, "item.asked").map((event) => event.data.handed).sort()).toEqual([1, 2]);
   });
 
   it("calls a person with no name a person with no name, and a person the list does not hold someone else", async () => {
@@ -337,6 +363,32 @@ describe("how often Sensei is asked", () => {
     }
     expect(people(from)).toBeGreaterThanOrEqual(1);
     expect(people(from)).toBeLessThanOrEqual((200 * 3000) / PEOPLE_EVERY_MS);
+  });
+
+  it("does not read the people again within a minute of a reading the dialog made", async () => {
+    const stage = await waiting();
+    stage.fake.advance(61);
+    await askOptions(stage.engine, stage.item);
+    const from = stage.fake.seen.length;
+    await rounds(stage.engine, 30);
+    expect(calls(stage.fake, from, /people/)).toEqual([]);
+    // A minute after that reading it is due again, and read once.
+    stage.fake.advance(61);
+    await rounds(stage.engine, 30);
+    expect(calls(stage.fake, from, /people/)).toEqual(["GET /v1/people"]);
+  });
+
+  it("keeps 200 people at most, whatever Sensei answers, with names and ids cut", async () => {
+    const stage = await ready();
+    const many = Array.from({ length: MOST_PEOPLE + 50 }, (_, at) => ({ id: `id-${at}-${"x".repeat(100)}`, name: `Person ${at} ${"n".repeat(300)}`, role: "developer", can: { change: true, admin: false }, you: false }));
+    const kept = keepPeople(stage.engine.ctx, { object: "list", data: many, truncated: true });
+    expect(kept.all.length).toBe(MOST_PEOPLE);
+    expect(kept.truncated).toBe(true);
+    expect(Math.max(...kept.all.map((one) => one.id.length))).toBe(64);
+    expect(Math.max(...kept.all.map((one) => (one.name ?? "").length))).toBeLessThanOrEqual(123);
+    // What is not a list, or holds what is not a person, keeps nothing and throws nothing.
+    expect(keepPeople(stage.engine.ctx, { object: "list", data: [null, { name: "No id" }], truncated: false } as never).all).toEqual([]);
+    expect(keepPeople(stage.engine.ctx, {} as never).all).toEqual([]);
   });
 
   it("does not read the people every round when Sensei fails to answer for them", async () => {
