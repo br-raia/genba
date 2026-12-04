@@ -1,0 +1,244 @@
+/**
+ * What the pages say and where they are: the words for numbers and states,
+ * the addresses of the pages, and the palette's search. None of it draws.
+ */
+import { describe, expect, it } from "vitest";
+import { count, cut, dayLabel, duration, eventData, eventWords, itemTone, itemWord, lampTone, lineTone, moment, money, moneyShort, percent, shortPath, since, stopTone, weekday } from "../src/web/lib/format.js";
+import { commands, fit, search, type PaletteFacts } from "../src/web/lib/palette.js";
+import { href, pageName, parse, title, to, topTab, type Route } from "../src/web/lib/route.js";
+
+describe("the words for numbers", () => {
+  it("says money without cents when there are none, and never guesses", () => {
+    expect([money(4), money(1.4), money(0), money(0.115)]).toEqual(["$4", "$1.40", "$0", "$0.12"]);
+    expect([money(null), money(undefined), money(Number.NaN)]).toEqual(["not known", "not known", "not known"]);
+    expect([moneyShort(212.4), moneyShort(99.999), moneyShort(71.08), moneyShort(null)]).toEqual(["$212", "$100", "$71.08", "not known"]);
+  });
+
+  it("counts one thing and many", () => {
+    expect([count(1, "item"), count(0, "item"), count(3, "item"), count(2, "person", "people")]).toEqual(["1 item", "0 items", "3 items", "2 people"]);
+  });
+
+  it("says how long something took in the largest unit that fits", () => {
+    expect([duration(0), duration(40), duration(59.6), duration(60), duration(360), duration(3600), duration(3900), duration(86_400), duration(200_000)]).toEqual([
+      "0 s",
+      "40 s",
+      "60 s",
+      "1 min",
+      "6 min",
+      "1 h",
+      "1 h 5 min",
+      "1 day",
+      "2 days",
+    ]);
+    expect([duration(null), duration(-1), duration(Number.POSITIVE_INFINITY)]).toEqual(["not known", "not known", "not known"]);
+  });
+
+  it("says how long ago a moment was", () => {
+    const now = Date.parse("2026-12-04T12:00:00Z");
+    const ago = (seconds: number): string | null => since(new Date(now - seconds * 1000).toISOString(), now);
+    expect([ago(5), ago(59), ago(60), ago(38 * 60), ago(2 * 3600 + 59 * 60), ago(3 * 86_400)]).toEqual(["now", "now", "1 min", "38 min", "2 h", "3 days"]);
+    // A clock a little ahead is not a time in the future.
+    expect(ago(-30)).toBe("now");
+    expect([since(null, now), since("not a date", now)]).toEqual([null, null]);
+  });
+
+  it("says a share, a day and a moment", () => {
+    expect([percent(0.864), percent(1), percent(0), percent(null)]).toEqual(["86%", "100%", "0%", "not known"]);
+    expect([dayLabel("2026-12-04"), dayLabel("2026-01-31"), dayLabel("soon")]).toEqual(["Dec 4", "Jan 31", "soon"]);
+    expect([weekday("2026-12-04"), weekday("2026-12-06"), weekday("soon")]).toEqual(["Fri", "Sun", ""]);
+    const now = new Date(2026, 11, 4, 15, 0).getTime();
+    expect(moment(new Date(2026, 11, 4, 9, 5).toISOString(), now)).toBe("09:05");
+    expect(moment(new Date(2026, 11, 3, 14, 5).toISOString(), now)).toBe("Dec 3, 14:05");
+    expect([moment(null, now), moment("not a date", now)]).toEqual(["not known", "not known"]);
+  });
+
+  it("cuts text at a word when one is near, and says it was cut", () => {
+    expect(cut("Triage", 10)).toBe("Triage");
+    expect(cut("Issues to pull requests", 16)).toBe("Issues to pull...");
+    expect(cut("Reproduce", 6)).toBe("Repro...");
+    expect(cut("Issues to pull requests", 16).length).toBeLessThanOrEqual(18);
+  });
+
+  it("fits a path by leaving out its first folders, never by cutting a name", () => {
+    expect(shortPath("src/ui/Table.tsx", 20)).toBe("src/ui/Table.tsx");
+    expect(shortPath("src/orders/total.test.ts", 20)).toBe(".../total.test.ts");
+    expect(shortPath("packages/app/src/lib/dates.ts", 20)).toBe(".../src/lib/dates.ts");
+    expect(shortPath("packages/app/src/lib/dates.ts", 19)).toBe(".../lib/dates.ts");
+    // A name longer than the room is kept whole: the page cuts it with the full path one hover away.
+    expect(shortPath("src/a-very-long-file-name-of-a-test.test.ts", 20)).toBe(".../a-very-long-file-name-of-a-test.test.ts");
+    expect(shortPath("a-very-long-file-name-of-a-test.test.ts", 20)).toBe("a-very-long-file-name-of-a-test.test.ts");
+  });
+
+  it("says a usage event in words", () => {
+    expect([eventWords("line.turned_on"), eventWords("page.viewed"), eventWords("")]).toEqual(["Line turned on", "Page viewed", ""]);
+    expect(eventData({ page: "floor", items: 3, would_open: 2, ok: true, sent: false, code: null })).toBe("page floor, items 3, would open 2, ok yes, sent no, code none");
+    expect(eventData({})).toBe("");
+  });
+});
+
+describe("one meaning for each colour", () => {
+  it("purple works, amber asks a person, red stopped, green is done, grey is quiet", () => {
+    expect((["flowing", "needs_person", "stopped", "quiet", "off", "not_pushed"] as const).map((state) => lineTone(state).tone)).toEqual(["work", "ask", "bad", "idle", "idle", "idle"]);
+    expect((["working", "asks", "stopped", "idle"] as const).map(lampTone)).toEqual(["work", "ask", "bad", "idle"]);
+    expect((["working", "needs_person", "out", "failed", "sent_back", "waiting_to_start", "cancelled"] as const).map(itemTone)).toEqual(["work", "ask", "done", "bad", "ask", "idle", "idle"]);
+  });
+
+  it("has a word beside every colour", () => {
+    for (const state of ["flowing", "needs_person", "stopped", "quiet", "off", "not_pushed"] as const) expect(lineTone(state).word).not.toBe("");
+    for (const state of ["working", "needs_person", "out", "failed", "sent_back", "waiting_to_start", "cancelled"] as const) expect(itemWord(state)).not.toBe("");
+    // A station an item passed needs no word, and one it has not come to has none yet.
+    expect(stopTone("passed")).toEqual({ tone: "done", word: null, reached: true });
+    expect(stopTone("ahead")).toEqual({ tone: "idle", word: null, reached: false });
+    expect(stopTone("asks")).toEqual({ tone: "ask", word: "asks you", reached: true });
+    expect(stopTone("failed").tone).toBe("bad");
+    expect(stopTone("skipped").reached).toBe(false);
+  });
+});
+
+describe("the addresses of the pages", () => {
+  const routes: Route[] = [
+    { page: "floor", state: null, q: "" },
+    { page: "floor", state: "needs_person", q: "bugs first" },
+    { page: "station", line: "issues-to-prs", station: null, tab: "rules" },
+    { page: "station", line: "issues-to-prs", station: null, tab: "history" },
+    { page: "station", line: "issues-to-prs", station: "triage", tab: "now" },
+    { page: "station", line: "issues-to-prs", station: "read_it", tab: "rules" },
+    { page: "item", id: "00000000-0000-4000-8000-0000000000f3", tab: "journey" },
+    { page: "item", id: "run 1/2", tab: "change" },
+    { page: "start" },
+    { page: "try", id: "8372d0c7" },
+    { page: "needs_you", at: null },
+    { page: "needs_you", at: "issues-to-prs" },
+    { page: "numbers", days: 30, line: null },
+    { page: "numbers", days: 90, line: "bugs" },
+    { page: "sources", source: null },
+    { page: "sources", source: "acme/app" },
+    { page: "settings", tab: "genba" },
+    { page: "settings", tab: "usage" },
+  ];
+
+  it("reads back every address it writes", () => {
+    for (const route of routes) {
+      const address = new URL(href(route), "http://genba.test");
+      expect(parse(address.pathname, address.search), href(route)).toEqual(route);
+    }
+  });
+
+  it("writes short addresses, with what is usual left out", () => {
+    expect(routes.map(href)).toEqual([
+      "/",
+      "/?state=needs_person&q=bugs+first",
+      "/lines/issues-to-prs",
+      "/lines/issues-to-prs?tab=history",
+      "/lines/issues-to-prs/stations/triage",
+      "/lines/issues-to-prs/stations/read_it?tab=rules",
+      "/items/00000000-0000-4000-8000-0000000000f3",
+      "/items/run%201%2F2?tab=change",
+      "/start",
+      "/tries/8372d0c7",
+      "/needs-you",
+      "/needs-you?at=issues-to-prs",
+      "/numbers",
+      "/numbers?days=90&line=bugs",
+      "/sources",
+      "/sources?source=acme%2Fapp",
+      "/settings",
+      "/settings/usage",
+    ]);
+    expect([to.line("bugs"), to.station("bugs", "fix"), to.item("r1", "sensei"), to.numbers(7), to.settings("limits")]).toEqual([
+      "/lines/bugs",
+      "/lines/bugs/stations/fix",
+      "/items/r1?tab=sensei",
+      "/numbers?days=7",
+      "/settings/limits",
+    ]);
+  });
+
+  it("takes what it does not know as the usual, and an address it does not have as not found", () => {
+    expect(parse("/numbers", "?days=12")).toEqual({ page: "numbers", days: 30, line: null });
+    expect(parse("/items/r1", "?tab=team")).toEqual({ page: "item", id: "r1", tab: "journey" });
+    expect(parse("/lines/bugs/", "")).toEqual({ page: "station", line: "bugs", station: null, tab: "rules" });
+    for (const address of ["/team", "/settings/team", "/lines", "/lines/bugs/stations", "/items/a/b", "/start/now", "/%E0%A4%A"]) {
+      expect(parse(address), address).toEqual({ page: "not_found" });
+    }
+  });
+
+  it("says which tab of the top bar a page is under, and the name its view is recorded by", () => {
+    expect(routes.map(topTab)).toEqual([
+      "floor",
+      "floor",
+      "floor",
+      "floor",
+      "floor",
+      "floor",
+      "floor",
+      "floor",
+      "sources",
+      "sources",
+      "needs_you",
+      "needs_you",
+      "numbers",
+      "numbers",
+      "sources",
+      "sources",
+      "settings",
+      "settings",
+    ]);
+    expect(topTab({ page: "not_found" })).toBeNull();
+    expect(pageName({ page: "not_found" })).toBeNull();
+    expect(pageName({ page: "needs_you", at: null })).toBe("needs_you");
+    expect(title({ page: "numbers", days: 30, line: null })).toBe("Numbers · Genba");
+  });
+});
+
+describe("the palette", () => {
+  const facts: PaletteFacts = {
+    lines: [
+      { id: "issues-to-prs", name: "Issues to pull requests", repo: "acme/app" },
+      { id: "bugs-reproduced-first", name: "Bugs, reproduced first", repo: "acme/billing" },
+    ],
+    needsYou: 3,
+    usageOn: true,
+    usageCanSwitch: true,
+  };
+  const list = commands(facts);
+
+  it("lists every page, the main actions and every line", () => {
+    expect(list.filter((one) => one.kind === "Go to").map((one) => one.to)).toEqual(["/", "/needs-you", "/numbers", "/sources", "/settings", "/settings/limits", "/settings/lines", "/settings/usage"]);
+    expect(list.filter((one) => one.kind === "Do").map((one) => one.act)).toEqual(["new_line", "stop_all", "usage_off"]);
+    expect(list.filter((one) => one.kind === "Line").map((one) => one.to)).toEqual(["/lines/issues-to-prs", "/lines/bugs-reproduced-first"]);
+    expect(list.find((one) => one.id === "go-needs")?.label).toBe("Needs you (3)");
+    expect(new Set(list.map((one) => one.id)).size).toBe(list.length);
+  });
+
+  it("offers the usage switch only when it can be switched, and the way it would go", () => {
+    expect(commands({ ...facts, usageOn: false }).some((one) => one.act === "usage_on")).toBe(true);
+    const fixed = commands({ ...facts, usageCanSwitch: false });
+    expect(fixed.some((one) => one.act === "usage_on" || one.act === "usage_off")).toBe(false);
+    expect(commands({ ...facts, needsYou: 0 }).find((one) => one.id === "go-needs")?.label).toBe("Needs you");
+  });
+
+  it("shows the pages first when nothing is typed", () => {
+    expect(search(list, "").map((one) => one.id)).toEqual(list.slice(0, 8).map((one) => one.id));
+    expect(search(list, "   ", 3)).toHaveLength(3);
+  });
+
+  it("finds by the start of any word, the shown words before the hidden ones", () => {
+    expect(search(list, "num")[0].id).toBe("go-numbers");
+    expect(search(list, "stop")[0].id).toBe("do-stop");
+    expect(search(list, "BUGS")[0].id).toBe("line-bugs-reproduced-first");
+    // "lines" is in a page's name and in the hidden words of the floor.
+    expect(search(list, "lines").map((one) => one.id)).toEqual(["go-lines", "do-stop", "go-floor"]);
+    // A hidden word finds it too: the repository of a line, another word for stopping.
+    expect(search(list, "billing").map((one) => one.id)).toEqual(["line-bugs-reproduced-first"]);
+    expect(search(list, "pause").map((one) => one.id)).toEqual(["do-stop"]);
+    expect(search(list, "telemetry").map((one) => one.id)).toEqual(["go-usage", "do-usage-off"]);
+  });
+
+  it("wants every typed word to fit", () => {
+    expect(search(list, "settings usage").map((one) => one.id)).toEqual(["go-usage"]);
+    expect(search(list, "settings zebra")).toEqual([]);
+    expect(fit(list[0], "zebra")).toBeNull();
+    expect(fit(list[0], "")).toBe(0);
+  });
+});
