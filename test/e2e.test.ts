@@ -243,6 +243,8 @@ describe.each<[string, Partial<Parts>]>([
     expect([...topics]).toEqual(expect.arrayContaining(["floor", "needs_you", `line:${LINE}`, `item:${idOf("#481")}`, "telemetry"]));
 
     // ---- usage events: what was done, and nothing of what it was done to
+    // The last few wait half a minute for more to go with.
+    fake.advance(31);
     await engine.ctx.telemetry.flush(engine.ctx.client);
     engine.ctx.telemetry.save();
     const shown = (await ok("GET", "/api/telemetry?limit=200")) as { items: { kind: string; sent: string }[]; state: { sent: number; waiting: number } };

@@ -92,6 +92,9 @@ Sending never holds anything up.
 
 - When Sensei has no place for events yet, or cannot be reached, they stay in the data folder and Genba tries again later. It waits a minute first and twice as long each time, up to an hour.
 - When Sensei refuses a batch, those events are dropped.
+- Genba makes at most five of these calls a minute. A backlog goes in full batches. A few events wait half a minute for more to go with.
+- On Sensei, who sent an event is read from the key, never from what Genba sends. Sensei keeps events for 90 days.
+- An account can have usage events off on Sensei. Sensei then keeps none, Settings shows them as not kept, and Genba asks again after an hour.
 - Nothing is shown and nothing fails when events cannot be sent.
 
 ## Seeing them

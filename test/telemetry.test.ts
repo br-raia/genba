@@ -153,20 +153,77 @@ describe("turning usage events off", () => {
 describe("sending", () => {
   it("sends what waits in batches, with the person's key, and says what was sent", async () => {
     const fake = fakeWith();
-    const one = telemetry();
+    let at = Date.parse("2026-12-04T10:00:00Z");
+    const one = telemetry({}, false, () => new Date(at));
     for (let n = 0; n < 450; n++) one.record("page.viewed", {}, { page: "floor" });
     const client = clientFor(fake);
     expect(await one.flush(client)).toBe(true);
     expect(one.state()).toMatchObject({ recorded: 450, sent: 200, waiting: 250 });
     await one.flush(client);
+    // The fifty left are not a full batch: they wait half a minute for more to go with.
+    expect(await one.flush(client)).toBe(false);
+    at += 30_000;
+    fake.advance(30);
     await one.flush(client);
     expect(await one.flush(client)).toBe(false);
-    expect(one.state()).toMatchObject({ sent: 450, waiting: 0, dropped: 0, last_sent_at: "2026-12-04T10:00:00.000Z" });
+    expect(one.state()).toMatchObject({ sent: 450, waiting: 0, dropped: 0, last_sent_at: "2026-12-04T10:00:30.000Z" });
     expect(fake.seen).toEqual(["POST /v1/client-events", "POST /v1/client-events", "POST /v1/client-events"]);
     expect(fake.clientEvents.size).toBe(450);
     const [kept] = [...fake.clientEvents.values()];
     expect(Object.keys(kept).sort()).toEqual(["at", "data", "id", "kind", "line", "rule_id", "run_id", "station"]);
     expect(events(one).every((event) => (event as TelemetryEvent & { sent: string }).sent === "sent")).toBe(true);
+  });
+
+  it("never makes more calls than Sensei takes from a key, however much is recorded", async () => {
+    const fake = fakeWith();
+    let at = Date.parse("2026-12-04T10:00:00Z");
+    const one = telemetry({}, false, () => new Date(at));
+    const client = clientFor(fake);
+    // Ten minutes of a busy Genba: a few events every three seconds, and a look at Sensei as often.
+    for (let tick = 0; tick < 200; tick++) {
+      for (let n = 0; n < 4; n++) one.record("page.viewed", {}, { page: "floor" });
+      await one.flush(client);
+      at += 3000;
+      fake.advance(3);
+    }
+    // Sensei refuses the seventh call of a minute. None was refused, and nothing was lost.
+    const calls = fake.seen.filter((call) => call === "POST /v1/client-events").length;
+    expect(calls).toBeGreaterThan(10);
+    expect(calls).toBeLessThanOrEqual(21);
+    expect(one.state()).toMatchObject({ recorded: 800, dropped: 0 });
+    expect(fake.clientEvents.size).toBe(one.state().sent);
+
+    // A backlog goes in full batches, five calls in a minute at most.
+    const two = telemetry({}, false, () => new Date(at));
+    for (let n = 0; n < 1000; n++) two.record("page.viewed", {}, { page: "floor" });
+    fake.advance(120);
+    at += 120_000;
+    const before = fake.seen.length;
+    for (let n = 0; n < 9; n++) await two.flush(client);
+    expect(fake.seen.length - before).toBe(5);
+    expect(two.state()).toMatchObject({ sent: 1000, waiting: 0, dropped: 0 });
+  });
+
+  it("rests for an hour when the account has usage events off on Sensei, and says they were not kept", async () => {
+    const fake = fakeWith();
+    fake.clientEventsOff = true;
+    let at = Date.parse("2026-12-04T10:00:00Z");
+    const one = telemetry({}, false, () => new Date(at));
+    const client = clientFor(fake);
+    one.record("page.viewed", {}, { page: "floor" });
+    expect(await one.flush(client)).toBe(true);
+    expect(one.state()).toMatchObject({ sent: 0, waiting: 0, dropped: 1 });
+    expect(events(one).map((event) => (event as TelemetryEvent & { sent: string }).sent)).toEqual(["dropped"]);
+    one.record("page.viewed", {}, { page: "numbers" });
+    at += 59 * 60_000;
+    fake.advance(59 * 60);
+    expect(await one.flush(client)).toBe(false);
+    at += 2 * 60_000;
+    fake.advance(120);
+    fake.clientEventsOff = false;
+    expect(await one.flush(client)).toBe(true);
+    expect(one.state()).toMatchObject({ sent: 1, dropped: 1 });
+    expect(fake.clientEvents.size).toBe(1);
   });
 
   it("keeps the events and tries later, each time after a longer wait, while Sensei has no route for them", async () => {

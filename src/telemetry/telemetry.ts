@@ -43,6 +43,9 @@ const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const KEPT = 1000;
 const BATCH = 200;
 const MINUTE = 60_000;
+/** Sensei takes six calls a minute from a key. Genba makes five at most, and a batch that is not full waits this long after the last call. */
+const CALLS_A_MINUTE = 5;
+const GAP = 30_000;
 
 export interface About {
   line?: string | null;
@@ -85,6 +88,8 @@ export class Telemetry {
   #sending = false;
   #retryAt = 0;
   #wait = MINUTE;
+  /** When the calls of the last minute were made. */
+  #calls: number[] = [];
 
   constructor(options: TelemetryOptions) {
     this.#options = options;
@@ -203,16 +208,26 @@ export class Telemetry {
     if (this.#now().getTime() < this.#retryAt) return false;
     const batch = this.#events.filter((event) => event.sent === "waiting").slice(0, BATCH);
     if (batch.length === 0) return false;
+    // A backlog goes in full batches, a few a minute. A handful of events waits for more to send with.
+    const now = this.#now().getTime();
+    this.#calls = this.#calls.filter((at) => now - at < MINUTE);
+    if (this.#calls.length >= CALLS_A_MINUTE) return false;
+    const last = this.#calls.at(-1);
+    if (batch.length < BATCH && last !== undefined && now - last < GAP) return false;
+    this.#calls.push(now);
     this.#sending = true;
     try {
       const events = batch.map(({ sent: _sent, ...event }) => event);
       const answer = await client.sendEvents({ client: "genba", version: this.#options.version, install: this.#settings.install, events });
-      for (const event of batch) event.sent = "sent";
       const dropped = Math.min(batch.length, Math.max(0, answer?.dropped ?? 0));
+      // Sensei says how many it did not keep, not which. Only when it kept none is each one known to be dropped.
+      for (const event of batch) event.sent = dropped === batch.length ? "dropped" : "sent";
       this.#settings.sent += batch.length - dropped;
       this.#settings.dropped += dropped;
       this.#settings.last_sent_at = this.#now().toISOString();
       this.#wait = MINUTE;
+      // The account has usage events off on Sensei: nothing is kept there, so Genba asks again only after an hour.
+      if (answer?.off === true) this.#retryAt = now + 60 * MINUTE;
     } catch (thrown) {
       const problem = toProblem(thrown, "");
       if (problem.missing || problem.passing) {

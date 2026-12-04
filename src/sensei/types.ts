@@ -160,13 +160,16 @@ export interface TryResult {
   runs: Run[];
 }
 
-/** Contract part C. Any field may be null. */
+/** `GET /v1/me`. Any field may be null: a key nobody made has no person, and a plan that is not metered has no credit. */
 export interface Me {
   account: { id: string | null } | null;
-  project: { id: string | null; name: string | null; team: boolean | null } | null;
-  person: { id: string | null; name: string | null } | null;
-  key: { id: string | null; prefix: string | null } | null;
+  project: { id: string | null; name: string | null; slug?: string | null; team: boolean | null } | null;
+  person: { id: string | null; name: string | null; role?: string | null } | null;
+  /** What the dashboard would let this person do. Sensei's API itself checks no role. */
+  can?: { change: boolean; admin: boolean } | null;
+  key: { id: string | null; prefix: string | null; name?: string | null; kind?: "person" | "run" | null } | null;
   credits_usd: number | null;
+  plan?: { name: string | null; active: boolean; basis: string | null; metered: boolean } | null;
 }
 
 /** The body of `POST /v1/runs` as Genba sends it. */
@@ -188,6 +191,8 @@ export interface ClientEventsBody {
 export interface ClientEventsKept {
   kept: number;
   dropped: number;
+  /** True when the account has usage events off: Sensei kept none. */
+  off?: boolean;
 }
 
 /** A run that will not move again by itself. */

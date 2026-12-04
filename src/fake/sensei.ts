@@ -56,6 +56,9 @@ export class FakeSensei {
   readonly schedules: Schedules;
   /** The usage events it kept, by id. */
   readonly clientEvents = new Map<string, Record<string, unknown>>();
+  /** True: the account has usage events off, and Sensei keeps none. */
+  clientEventsOff = false;
+  #eventCalls: number[] = [];
   /** Every call it got, as `GET /v1/runs`, newest last. For tests that count calls. */
   readonly seen: string[] = [];
   /** Answer the next calls with this status, as a busy or broken Sensei would. With `only`, just the calls it matches, written as `POST /v1/runs`. */
@@ -306,26 +309,34 @@ export class FakeSensei {
 
   // ---------------------------------------------------------------- usage events
 
+  /**
+   * Usage events, as Sensei takes them: six calls a minute for a key, at
+   * most 200 events a call, an event that breaks a rule dropped and the
+   * rest kept, the same id again counted as kept, and nothing kept while
+   * the account has them off.
+   */
   #keepEvents(body: unknown): Answer {
+    const now = this.world.clock.now;
+    this.#eventCalls = this.#eventCalls.filter((at) => now - at < 60_000);
+    if (this.#eventCalls.length >= 6) throw new Refused(429, "rate_limited", "Too many calls with events. Try again in a minute.");
+    this.#eventCalls.push(now);
     const sent = body as { client?: unknown; events?: unknown };
-    if (sent?.client !== "genba" || !Array.isArray(sent.events) || sent.events.length > 200) {
-      throw new Refused(400, "invalid_events", "Send a client and at most 200 events.");
+    if (typeof sent?.client !== "string" || !/^[a-z][a-z0-9-]{1,19}$/.test(sent.client)) {
+      throw new Refused(400, "invalid_client", "Say which client sends the events.");
     }
+    if (!Array.isArray(sent.events)) throw new Refused(400, "invalid_events", "Send the events as a list.");
+    if (sent.events.length > 200) throw new Refused(400, "too_many_events", "Send at most 200 events in a call.");
+    if (this.clientEventsOff) return ok({ kept: 0, dropped: sent.events.length, off: true });
     let kept = 0;
     let dropped = 0;
     for (const event of sent.events as Record<string, unknown>[]) {
-      const good =
-        typeof event?.id === "string" &&
-        typeof event.kind === "string" &&
-        /^[a-z0-9_.]{1,64}$/.test(event.kind) &&
-        JSON.stringify(event.data ?? {}).length <= 2000;
-      if (!good) dropped += 1;
-      else if (!this.clientEvents.has(event.id as string)) {
-        this.clientEvents.set(event.id as string, event);
+      if (!goodEvent(event, now)) dropped += 1;
+      else {
+        if (!this.clientEvents.has(event.id as string)) this.clientEvents.set(event.id as string, event);
         kept += 1;
       }
     }
-    return ok({ kept, dropped });
+    return ok({ kept, dropped, off: false });
   }
 
   // ---------------------------------------------------------------- the routes
@@ -476,12 +487,30 @@ export class FakeSensei {
       }],
       ["GET", "/v1/client-events", (call) => {
         part("client_events");
-        const limit = Math.min(200, number(call, "limit") ?? 50);
-        return ok({ events: [...this.clientEvents.values()].slice(-limit) });
+        const limit = Math.max(1, Math.min(500, number(call, "limit") ?? 100));
+        const data = this.clientEventsOff ? [] : [...this.clientEvents.values()].reverse().slice(0, limit);
+        return ok({ object: "list", data, next: null, off: this.clientEventsOff });
       }],
     ];
     return routes.map(([method, path, handler]) => [method, new RegExp(`^${path}$`), handler]);
   }
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const NOT_LABELS = new Set(["id", "at", "kind", "data", "run_id", "rule_id", "agent"]);
+
+/** Whether Sensei keeps an event: its id, time, kind, labels and data are each within what it takes. */
+function goodEvent(event: Record<string, unknown>, now: number): boolean {
+  if (typeof event !== "object" || event === null) return false;
+  if (typeof event.id !== "string" || !UUID.test(event.id)) return false;
+  const at = typeof event.at === "string" ? Date.parse(event.at) : NaN;
+  if (Number.isNaN(at) || at > now + 24 * 3600_000 || at < now - 30 * 24 * 3600_000) return false;
+  if (typeof event.kind !== "string" || !/^[a-z0-9_.]{1,64}$/.test(event.kind)) return false;
+  const data = event.data ?? {};
+  if (typeof data !== "object" || Array.isArray(data) || Buffer.byteLength(JSON.stringify(data)) > 2000) return false;
+  const labels = Object.entries(event).filter(([name, value]) => !NOT_LABELS.has(name) && value !== null && value !== undefined);
+  if (labels.length > 8) return false;
+  return labels.every(([name, value]) => /^[a-z_]{1,32}$/.test(name) && typeof value === "string" && value.length <= 200);
 }
 
 const TYPES: Record<number, string> = { 401: "authentication_error", 402: "insufficient_quota", 403: "permission_error", 429: "rate_limit_error" };
