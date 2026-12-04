@@ -57,6 +57,8 @@ interface Planned {
   at: number;
   line: SceneLine;
   end: End;
+  /** Works only a few seconds and is answered at once, so it is out minutes after it started. */
+  brisk?: boolean;
   number?: number;
   title?: string;
   why?: string;
@@ -178,6 +180,23 @@ class Driver {
   }
 }
 
+/**
+ * When today's items started, so that each came out before now and after
+ * midnight: the floor counts a day from midnight, and a demo opened at
+ * night should not show a floor where nothing came out.
+ *
+ * Later in the day they are spread over the hours behind. In the first
+ * two hours there is no room for an item that works for minutes and waits
+ * for a person, so they are brisk ones. In the first quarter of an hour
+ * there is room for none: they fall on yesterday.
+ */
+export function todayOf(now: number, midnight: number): { from: number; to: number; brisk: boolean } {
+  const into = now - midnight;
+  if (into > 2 * HOUR) return { from: Math.max(midnight + MINUTE, now - 9 * HOUR), to: now - 50 * MINUTE, brisk: false };
+  if (into >= 15 * MINUTE) return { from: midnight + MINUTE, to: now - 5 * MINUTE, brisk: true };
+  return { from: now - 9 * HOUR, to: now - 50 * MINUTE, brisk: false };
+}
+
 /** What happened on a line over the last seven days, and what it is doing now. */
 function planOf(line: SceneLine, now: number, random: () => number): Planned[] {
   const plans: Planned[] = [];
@@ -188,15 +207,12 @@ function planOf(line: SceneLine, now: number, random: () => number): Planned[] {
     const day = midnight.getTime() - daysAgo * DAY;
     let from = day + 9 * HOUR;
     let to = day + 18 * HOUR;
-    if (daysAgo === 0) {
-      // Today's items came out before now. Early in the day there is no room for them, so they fall on yesterday.
-      to = now - 50 * MINUTE;
-      from = now - day > 2 * HOUR ? Math.max(day + MINUTE, now - 9 * HOUR) : now - 9 * HOUR;
-    }
+    const brisk = daysAgo === 0 && todayOf(now, day).brisk;
+    if (daysAgo === 0) ({ from, to } = todayOf(now, day));
     const ends: End[] = Array.from({ length: out }, () => "out");
     if (out > 0 && random() < 0.5) ends.splice(Math.floor(random() * ends.length), 0, "sent_back");
     if (out > 2 && line.person && random() < 0.25) ends.splice(Math.floor(random() * ends.length), 0, "rejected");
-    ends.forEach((end, place) => plans.push({ at: from + ((place + 0.2 + random() * 0.6) / ends.length) * (to - from), line, end }));
+    ends.forEach((end, place) => plans.push({ at: from + ((place + 0.2 + random() * 0.6) / ends.length) * (to - from), line, end, brisk }));
   });
 
   const work = WORK_KNOWN_S * SECOND;
@@ -296,7 +312,7 @@ async function demoIn(dir: string, options: DemoOptions): Promise<Demo> {
       numbered.add(plan.line.repo);
       plan.number ??= firstNumber(scene, plan.line.repo, plans);
     }
-    driver.start(plan, plan.end === "works");
+    driver.start(plan, plan.end === "works" || plan.brisk === true, plan.brisk === true);
   }
   fake.world.clock.advanceTo(now);
   fake.world.credits_usd = CREDIT_SHOWN_USD;

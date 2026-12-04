@@ -7,7 +7,7 @@ import { floor, floorLine } from "../src/floor/lines.js";
 import { needsYou, numbers, stationDetail } from "../src/floor/pages.js";
 import { outline, settled } from "../src/floor/read.js";
 import type { Run } from "../src/sensei/types.js";
-import { engineFor, fakeWith, shapeLine } from "./help.js";
+import { engineFor, fakeWith, shapeLine, tempDir } from "./help.js";
 
 const LINE = "issues-to-prs";
 const TRIAGE = "genba-issues-to-prs--triage";
@@ -235,6 +235,37 @@ describe("the floor", () => {
     // Two of three passed today. A day with nothing to count is null, not zero.
     expect(triage?.charts.passes).toEqual({ typical: 0.67, series: [null, null, null, null, null, null, 0.67] });
     expect(stationDetail(engine.ctx, engine.ctx.line(LINE)!, "nope")).toBeNull();
+  });
+
+  it("fills a station's time and cost from items that finished before Genba was looking", async () => {
+    const fake = fakeWith({}, 12);
+    const dir = tempDir();
+    const engine = engineFor(fake, { dir });
+    await engine.connect();
+    engine.ctx.folder.write(LINE, shapeLine({ limits: { at_once: 5 } }).text);
+    await on(engine);
+    fake.script(TRIAGE, { seconds: 30, usd: 0.1 });
+    fake.script(BUILD, { seconds: 300, usd: 0.9 });
+    for (const issue of [1, 2, 3]) fake.label("acme/app", issue, "genba");
+    fake.advance(400);
+    for (const run of fake.runs.list({ agent: "genba-issues-to-prs", status: "waiting" })) fake.runs.answer(run.id, "approve", undefined);
+    fake.advance(60);
+
+    // A Genba started afterwards, in the same folder: it never saw these three on the line.
+    const later = engineFor(fake, { dir });
+    await later.connect();
+    const build = () => stationDetail(later.ctx, later.ctx.line(LINE)!, "build")!.charts;
+    await later.watcher.round();
+    await later.watcher.round();
+    expect(build().built_from).toBe(3);
+    // Their stations are read two a round, once nothing else is asked for.
+    for (let round = 0; round < 4; round++) await later.watcher.round();
+    expect(build().minutes_for_an_item.typical).toBe(5);
+    expect(build().cost_of_an_item.typical).toBe(0.9);
+    const asked = fake.seen.length;
+    for (let round = 0; round < 4; round++) await later.watcher.round();
+    // Each is read once: later rounds ask for no item again.
+    expect(fake.seen.slice(asked).filter((call) => /^GET \/v1\/runs\/[^/?]+$/.test(call))).toEqual([]);
   });
 
   it("pages and searches lines and items", async () => {

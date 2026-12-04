@@ -40,6 +40,10 @@ const MOST_TRACKS = 400;
 /** The wait between rounds while a line's older items are still to be read. */
 const CATCH_UP_MS = 500;
 
+/** How many finished items a round reads the stations of, when nothing else is asked for, and how far back. */
+const OLDER_A_ROUND = 2;
+const OLDER_FOR_MS = 7 * 24 * 3600 * 1000;
+
 /** How long a pause made here is trusted over a list read from Sensei. */
 const SETTLE_MS = 10_000;
 
@@ -60,6 +64,8 @@ export class Watcher {
   #readIn = new Map<string, number>();
   #tracks = new Map<string, Track>();
   #topics = new Set<string>();
+  /** Finished items asked for once to fill a station's numbers. Each is asked for once, whether or not it could be read. */
+  #askedOnce = new Set<string>();
 
   constructor(ctx: Context, options: WatchOptions = {}) {
     this.#ctx = ctx;
@@ -128,6 +134,7 @@ export class Watcher {
       }
       await this.#backfill();
       this.#wantUnseen(seen);
+      this.#wantOlder();
       await this.#readWanted();
       await this.#judge();
       const first = ctx.read_at === null || ctx.stale !== null;
@@ -268,6 +275,30 @@ export class Watcher {
       .filter((item) => !seen.has(item.id) && !this.#wanted.has(item.id))
       .sort((a, b) => (this.#readIn.get(a.id) ?? 0) - (this.#readIn.get(b.id) ?? 0));
     for (const item of unseen.slice(0, 3)) this.#wanted.add(item.id);
+  }
+
+  /**
+   * A line's last finished items whose stations were never read, because
+   * they ended before Genba was looking: a station's time and cost come
+   * from these. Two a round at most, only when nothing else is asked for,
+   * the newest first, and none older than the seven days a station shows.
+   */
+  #wantOlder(): void {
+    if (this.#wanted.size > 0) return;
+    const ctx = this.#ctx;
+    if (ctx.lines().some((line) => line.record.pushed && !this.#backfilled.has(line.id))) return;
+    const since = new Date(ctx.now().getTime() - OLDER_FOR_MS).toISOString();
+    let room = OLDER_A_ROUND;
+    for (const line of ctx.lines()) {
+      for (const item of ctx.store.recent(line.id)) {
+        if (room === 0) return;
+        if (item.detail_print === item.fingerprint || this.#askedOnce.has(item.id) || (item.finished_at ?? "") < since) continue;
+        if (this.#askedOnce.size >= MOST_TRACKS) this.#askedOnce.clear();
+        this.#wanted.add(item.id);
+        this.#askedOnce.add(item.id);
+        room -= 1;
+      }
+    }
   }
 
   async #readWanted(): Promise<void> {

@@ -52,7 +52,7 @@ const api = async (address, path) => (await fetch(address + path)).json();
 
 /** The demo with three lines: most pages. */
 async function floorPages(browser, size) {
-  const stage = await startDemo("floor");
+  const stage = await startDemo("floor", 4811, { readAll: true });
   const { address } = stage;
   try {
     const page = await openPage(browser, size);

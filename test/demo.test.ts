@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { answerItem } from "../src/actions/items.js";
 import { resumeLine } from "../src/actions/lines.js";
-import { startDemo, type Demo } from "../src/demo/demo.js";
+import { startDemo, todayOf, type Demo } from "../src/demo/demo.js";
 import { sceneOf } from "../src/demo/scenes.js";
 import { floor } from "../src/floor/lines.js";
 import { needsYou, numbers } from "../src/floor/pages.js";
@@ -53,6 +53,26 @@ describe("the demo", () => {
     expect(checks).toMatchObject({ id: "fix-failing-checks", state: "stopped", paused: { by: "itself" }, week: [3, 4, 2, 3, 1, 0, 0] });
     expect(checks.sentence).toBe("This line stopped itself: Fix failed the same way three times. Look at the last item, then resume the line.");
     expect(checks.stations.map((station) => station.name)).toEqual(["Read it", "Fix", "Review"]);
+  });
+
+  it("shows a floor where things came out today when it is opened soon after midnight", async () => {
+    vi.setSystemTime(new Date(2026, 11, 5, 0, 40, 0));
+    const { engine } = await demo("floor");
+    const lines = floor(engine.ctx, { limit: 10, cursor: 0 }).items;
+    const scene = sceneOf("floor");
+    for (const line of lines) {
+      const said = scene.lines.find((one) => one.id === line.id)!.week[6];
+      // Each of today's items started after midnight and was out before now.
+      expect(line.out_today, line.id).toBe(said);
+    }
+    expect(lines.some((line) => line.out_today > 0)).toBe(true);
+
+    const midnight = new Date(2026, 11, 5).getTime();
+    const minute = 60_000;
+    // In the first minutes there is room for none, and later in the day they are spread over the hours behind.
+    expect(todayOf(midnight + 5 * minute, midnight)).toMatchObject({ brisk: false, to: midnight - 45 * minute });
+    expect(todayOf(midnight + 40 * minute, midnight)).toEqual({ from: midnight + minute, to: midnight + 35 * minute, brisk: true });
+    expect(todayOf(midnight + 15 * 60 * minute, midnight)).toEqual({ from: midnight + 6 * 60 * minute, to: midnight + 14 * 60 * minute + 10 * minute, brisk: false });
   });
 
   it("has what the other pages show: what needs someone, the numbers, an answer that works", async () => {

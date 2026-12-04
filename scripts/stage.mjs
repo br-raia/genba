@@ -40,9 +40,10 @@ const part = (path) => import(pathToFileURL(join(ROOT, "dist", path)).href);
 /**
  * Starts a demo and serves it. `scene` is "floor", "many" or "first".
  * Answers with its address, the demo itself (its fake Sensei is `demo.fake`)
- * and `stop()`.
+ * and `stop()`. With `readAll` it first looks at its Sensei until nothing is
+ * left to read, so a picture shows the charts as they are after a few minutes.
  */
-export async function startDemo(scene, port = 4811) {
+export async function startDemo(scene, port = 4811, { readAll = false } = {}) {
   if (!existsSync(join(ROOT, "dist", "web", "index.html"))) throw new Error("There is no build. Run npm run build first.");
   emptyHome();
   const { startDemo: start } = await part("demo/demo.js");
@@ -57,6 +58,14 @@ export async function startDemo(scene, port = 4811) {
   } catch (thrown) {
     demo.stop();
     throw thrown;
+  }
+  if (readAll) {
+    let calm = 0;
+    for (let round = 0; calm < 3 && round < 400; round++) {
+      const before = demo.fake.seen.length;
+      await demo.engine.watcher.round();
+      calm = demo.fake.seen.length - before <= 2 ? calm + 1 : 0;
+    }
   }
   demo.engine.start();
   return {

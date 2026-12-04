@@ -116,13 +116,20 @@ describe("asking Sensei modestly", () => {
     for (let round = 0; round < 4; round++) await engine.watcher.round();
     expect(engine.ctx.store.size).toBe(40);
 
+    // Then the stations of the line's last thirty finished items, two a round, for a station's time and cost.
+    const catchUp = fake.seen.length;
+    for (let round = 0; round < 15; round++) await engine.watcher.round();
+    const single = fake.seen.slice(catchUp).filter((call) => /^GET \/v1\/runs\/[^/]+$/.test(call));
+    expect(single.length).toBeLessThanOrEqual(30);
+    expect(new Set(single).size).toBe(single.length);
+
     const before = fake.seen.length;
     for (let round = 0; round < 10; round++) await engine.watcher.round();
     const calls = fake.seen.slice(before);
     // Ten quiet rounds: the list of runs each time, the rules every other time, the four other lists once, and nothing for any single item.
     expect(calls.filter((call) => call === "GET /v1/runs")).toHaveLength(10);
     expect(calls.filter((call) => /^GET \/v1\/runs\/.+/.test(call))).toEqual([]);
-    expect(calls.length).toBeLessThanOrEqual(10 + 5 + 4);
+    expect(calls.length).toBeLessThanOrEqual(10 + 5 + 2 * 4);
   });
 
   it("reads a waiting item's stations once, not every round", async () => {
