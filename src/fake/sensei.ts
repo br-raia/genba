@@ -1,0 +1,496 @@
+/**
+ * A fake Sensei, in this process. It answers the routes Genba calls the way
+ * the fact sheet and the contract say Sensei does, and holds everything in
+ * memory. The tests run against it and `genba --demo` shows it.
+ *
+ * It is reached two ways: `fetch` hands a call straight to it, and `listen`
+ * puts it behind a real address on this machine.
+ */
+import { createHash } from "node:crypto";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import type { FetchLike, FetchResponse } from "@senselab-ai/sensei";
+import type { Agent, Definition, Repo } from "../sensei/types.js";
+import { check } from "./definitions.js";
+import { Refused, Runs } from "./runs.js";
+import { Rules } from "./rules.js";
+import { Schedules } from "./schedules.js";
+import type { Issue, Parts, StepScript } from "./world.js";
+import { ALL_PARTS, PROJECT_ID, USER_ID, World } from "./world.js";
+
+export interface FakeOptions {
+  /** The key it accepts. It is made up: it opens nothing anywhere else. */
+  key?: string;
+  parts?: Partial<Parts>;
+  /** The time its clock starts at. */
+  start?: number;
+  /** True: the clock follows the real time. False: a test moves it. */
+  real_time?: boolean;
+}
+
+export const FAKE_KEY = "amfs_fake_key_for_the_fake_sensei_only_0000000";
+
+interface Call {
+  method: string;
+  path: string;
+  query: URLSearchParams;
+  headers: Record<string, string>;
+  body: unknown;
+}
+
+interface Answer {
+  status: number;
+  body: unknown;
+}
+
+type Handler = (call: Call, ...parts: string[]) => Answer;
+
+const ok = (body: unknown, status = 200): Answer => ({ status, body });
+const list = (data: unknown[]): Answer => ok({ object: "list", data });
+
+export class FakeSensei {
+  readonly key: string;
+  readonly world: World;
+  readonly runs: Runs;
+  readonly rules: Rules;
+  readonly schedules: Schedules;
+  /** The usage events it kept, by id. */
+  readonly clientEvents = new Map<string, Record<string, unknown>>();
+  /** Every call it got, as `GET /v1/runs`, newest last. For tests that count calls. */
+  readonly seen: string[] = [];
+  /** Answer the next calls with this status, as a busy or broken Sensei would. With `only`, just the calls it matches, written as `POST /v1/runs`. */
+  failing: { times: number; status: number; only?: RegExp } | null = null;
+  /** True: every call fails as if the network were gone. */
+  down = false;
+  #realTime: boolean;
+  readonly #routes: [string, RegExp, Handler][];
+  #server: Server | null = null;
+
+  constructor(options: FakeOptions = {}) {
+    this.key = options.key ?? FAKE_KEY;
+    this.#realTime = options.real_time ?? false;
+    this.world = new World(options.start ?? Date.now(), { ...ALL_PARTS, ...options.parts });
+    this.runs = new Runs(this.world);
+    this.rules = new Rules(this.world, this.runs);
+    this.schedules = new Schedules(this.world, this.runs);
+    this.#routes = this.#table();
+  }
+
+  get parts(): Parts {
+    return this.world.parts;
+  }
+
+  // ---------------------------------------------------------------- setting a scene
+
+  /** Connects a repository, as a person would on Sensei's dashboard. */
+  repo(where: string, connection: "github_app" | "token" = "github_app"): Repo {
+    const repo: Repo = {
+      id: this.world.id(),
+      object: "repo",
+      url: `https://github.com/${where}`,
+      host: "github.com",
+      provider: "github",
+      connection,
+      default_branch: "main",
+      token: connection === "token" ? "…a1b2" : null,
+      error: null,
+      created_at: this.world.clock.iso(),
+    };
+    this.world.repos.push(repo);
+    this.world.issues.set(where, []);
+    return repo;
+  }
+
+  issue(where: string, issue: Partial<Issue> & { number: number; title: string }): Issue {
+    const now = this.world.clock.iso();
+    const full: Issue = {
+      body: "",
+      labels: [],
+      assignees: [],
+      author: "leo",
+      author_may_ask: true,
+      why_not: null,
+      comments: [],
+      created_at: now,
+      updated_at: now,
+      ...issue,
+    };
+    const issues = this.world.issues.get(where);
+    if (!issues) throw new Error(`The fake has no repository ${where}.`);
+    issues.push(full);
+    return full;
+  }
+
+  /** Says what a station does with an item: `agent` is the station's saved agent, `issue` one item or all. */
+  script(agent: string, script: StepScript, issue?: number): void {
+    this.world.scripts.set(issue === undefined ? agent : `${agent}#${issue}`, script);
+  }
+
+  /** GitHub says a label was put on an issue. */
+  label(where: string, number: number, label: string): string {
+    return this.rules.label(where, number, label);
+  }
+
+  /** Moves the clock, and everything that was due with it. */
+  advance(seconds: number): void {
+    this.world.clock.advance(seconds * 1000);
+  }
+
+  /** From here on the clock follows the real time. The demo calls it once its past is made. */
+  followRealTime(): void {
+    this.#realTime = true;
+    this.tick();
+  }
+
+  /** Does what became due since the last call, when the clock follows the real time. */
+  tick(): void {
+    if (this.#realTime) this.world.clock.advanceTo(Date.now());
+  }
+
+  // ---------------------------------------------------------------- being called
+
+  /** The fake as a `fetch`: what Genba's client is given in tests and in the demo. */
+  readonly fetch: FetchLike = async (url, init) => {
+    if (this.down) throw new TypeError("fetch failed");
+    const target = new URL(url);
+    let body: unknown;
+    try {
+      body = init.body ? JSON.parse(init.body) : undefined;
+    } catch {
+      return respond({ status: 400, body: errorBody(400, "invalid_json", "The body is not JSON.") });
+    }
+    const headers = Object.fromEntries(Object.entries(init.headers).map(([name, value]) => [name.toLowerCase(), value]));
+    return respond(this.handle({ method: init.method, path: target.pathname, query: target.searchParams, headers, body }));
+  };
+
+  handle(call: Call): Answer {
+    this.tick();
+    this.seen.push(`${call.method} ${call.path}`);
+    if (this.seen.length > 5000) this.seen.splice(0, 1000);
+    if (this.failing && this.failing.times > 0 && (!this.failing.only || this.failing.only.test(`${call.method} ${call.path}`))) {
+      this.failing.times -= 1;
+      return { status: this.failing.status, body: errorBody(this.failing.status, "fake_failure", "The fake was told to fail.") };
+    }
+    const given = call.headers.authorization?.replace(/^Bearer /, "") ?? call.headers["x-api-key"];
+    if (!given) return { status: 401, body: errorBody(401, "unauthenticated", "No key.") };
+    if (given !== this.key) return { status: 401, body: errorBody(401, "invalid_api_key", "The key is not known.") };
+
+    for (const [method, pattern, handler] of this.#routes) {
+      if (method !== call.method) continue;
+      const hit = pattern.exec(call.path);
+      if (!hit) continue;
+      try {
+        return handler(call, ...hit.slice(1).map(decodeURIComponent));
+      } catch (thrown) {
+        if (thrown instanceof Refused) return { status: thrown.status, body: errorBody(thrown.status, thrown.code, thrown.message) };
+        throw thrown;
+      }
+    }
+    return { status: 404, body: errorBody(404, "not_found", "Not found.") };
+  }
+
+  /** Puts the fake behind an address on this machine. Returns the address. */
+  listen(port = 0): Promise<string> {
+    const server = createServer((request, response) => {
+      const chunks: Buffer[] = [];
+      request.on("data", (chunk: Buffer) => chunks.push(chunk));
+      request.on("end", () => {
+        const target = new URL(request.url ?? "/", "http://127.0.0.1");
+        const text = Buffer.concat(chunks).toString("utf8");
+        const headers = Object.fromEntries(Object.entries(request.headers).map(([name, value]) => [name, String(value)]));
+        let answer: Answer;
+        try {
+          const body: unknown = text ? JSON.parse(text) : undefined;
+          answer = this.handle({ method: request.method ?? "GET", path: target.pathname, query: target.searchParams, headers, body });
+        } catch {
+          answer = { status: 400, body: errorBody(400, "invalid_json", "The body is not JSON.") };
+        }
+        response.writeHead(answer.status, { "content-type": "application/json" });
+        response.end(answer.body === undefined ? "" : JSON.stringify(answer.body));
+      });
+    });
+    this.#server = server;
+    return new Promise((done) => {
+      server.listen(port, "127.0.0.1", () => done(`http://127.0.0.1:${(server.address() as AddressInfo).port}`));
+    });
+  }
+
+  close(): Promise<void> {
+    return new Promise((done) => {
+      if (!this.#server) return done();
+      this.#server.closeAllConnections();
+      this.#server.close(() => done());
+    });
+  }
+
+  // ---------------------------------------------------------------- agents
+
+  #agent(name: string, withDefinition: boolean): Agent {
+    const saved = this.world.agents.get(name);
+    const latest = saved?.versions.at(-1);
+    if (!saved || !latest) throw new Refused(404, "agent_not_found", "No such agent.");
+    return {
+      object: "agent",
+      name,
+      version: latest.version,
+      description: latest.definition.description ?? null,
+      kind: latest.definition.steps ? "steps" : "agent",
+      source: latest.source,
+      updated_at: latest.created_at,
+      ...(withDefinition
+        ? {
+            definition: latest.definition,
+            versions: saved.versions.map(({ version, source, created_at }) => ({ version, source, created_at })),
+            kept: [],
+          }
+        : {}),
+    };
+  }
+
+  #saveAgent(name: string, body: unknown): Answer {
+    const definition = (body as { definition?: Definition } | undefined)?.definition;
+    const checked = check(definition, (other) => this.world.definition(other), this.parts.step_policy);
+    if (checked.error) throw new Refused(400, "invalid_definition", checked.error);
+    if (!definition || definition.agent !== name) throw new Refused(400, "invalid_definition", "The definition's agent must be the name.");
+    const text = createHash("sha256").update(JSON.stringify(definition)).digest("hex");
+    const saved = this.world.agents.get(name) ?? { name, versions: [] };
+    const created = saved.versions.length === 0;
+    // Saving the same text again makes no new version.
+    if (saved.versions.at(-1)?.text !== text) {
+      // The part C that keeps `genba` as where a version came from.
+      const source = this.parts.me ? "genba" : "api";
+      saved.versions.push({ version: saved.versions.length + 1, definition, text, source, created_at: this.world.clock.iso() });
+    }
+    this.world.agents.set(name, saved);
+    const connected = this.world.repos.some((repo) => repo.url === definition.repo);
+    return ok(
+      { ...this.#agent(name, true), created, missing_tools: [], repo: definition.repo ?? null, repo_connected: connected, warnings: [] },
+      created ? 201 : 200,
+    );
+  }
+
+  #removeAgent(name: string): Answer {
+    this.#agent(name, false);
+    for (const other of this.world.agents.values()) {
+      const steps = other.versions.at(-1)?.definition.steps ?? [];
+      if (other.name !== name && steps.some((step) => step.agent === name)) {
+        throw new Refused(409, "agent_in_use", `It is a step of ${other.name}.`);
+      }
+    }
+    this.world.agents.delete(name);
+    const mine = this.schedules.list(name);
+    for (const schedule of mine) this.schedules.remove(schedule.id);
+    return ok({ deleted: true, name, schedules_removed: mine.length });
+  }
+
+  #checkAgent(body: unknown): Answer {
+    const definition = (body as { definition?: Definition } | undefined)?.definition;
+    const checked = check(definition, (other) => this.world.definition(other), this.parts.step_policy);
+    if (checked.error) return ok({ ok: false, error: checked.error, missing_tools: [], missing_secrets: [] });
+    return ok({
+      ok: true,
+      missing_tools: [],
+      missing_secrets: [],
+      needs: {
+        kind: checked.kind,
+        steps: checked.steps,
+        computer: null,
+        tools: [],
+        asks_first: [],
+        check: Boolean(definition?.check),
+        input: definition?.input ?? {},
+        output: definition?.output ?? {},
+      },
+    });
+  }
+
+  // ---------------------------------------------------------------- usage events
+
+  #keepEvents(body: unknown): Answer {
+    const sent = body as { client?: unknown; events?: unknown };
+    if (sent?.client !== "genba" || !Array.isArray(sent.events) || sent.events.length > 200) {
+      throw new Refused(400, "invalid_events", "Send a client and at most 200 events.");
+    }
+    let kept = 0;
+    let dropped = 0;
+    for (const event of sent.events as Record<string, unknown>[]) {
+      const good =
+        typeof event?.id === "string" &&
+        typeof event.kind === "string" &&
+        /^[a-z0-9_.]{1,64}$/.test(event.kind) &&
+        JSON.stringify(event.data ?? {}).length <= 2000;
+      if (!good) dropped += 1;
+      else if (!this.clientEvents.has(event.id as string)) {
+        this.clientEvents.set(event.id as string, event);
+        kept += 1;
+      }
+    }
+    return ok({ kept, dropped });
+  }
+
+  // ---------------------------------------------------------------- the routes
+
+  #table(): [string, RegExp, Handler][] {
+    const { world, runs, rules, schedules } = this;
+    const part = (name: keyof Parts): void => {
+      // A Sensei without the part has no such route.
+      if (!world.parts[name]) throw new Refused(404, "not_found", "Not found.");
+    };
+    const body = (call: Call): Record<string, unknown> => (call.body ?? {}) as Record<string, unknown>;
+    const number = (call: Call, name: string): number | undefined => {
+      const value = call.query.get(name);
+      return value === null || value === "" ? undefined : Number(value);
+    };
+    const text = (call: Call, name: string): string | undefined => call.query.get(name) || undefined;
+    const ID = "([0-9a-f-]{36})";
+    const routes: [string, string, Handler][] = [
+      ["GET", "/v1/me", () => {
+        part("me");
+        return ok({
+          account: { id: "00000000-0000-4000-8000-0000000acc01" },
+          project: { id: PROJECT_ID, name: "Acme", team: false },
+          person: { id: USER_ID, name: "Ana Lima" },
+          key: { id: "00000000-0000-4000-8000-00000000c0de", prefix: this.key.slice(0, 9) },
+          credits_usd: Math.round(world.credits_usd * 100) / 100,
+        });
+      }],
+
+      ["POST", "/v1/runs", (call) => {
+        const sent = body(call);
+        if (typeof sent.agent !== "string") {
+          throw new Refused(400, "missing_task", "The fake Sensei only runs saved agents.");
+        }
+        const kept = runs.start(sent.agent, (sent.input as Record<string, unknown> | undefined) ?? {}, {
+          budget: sent.budget as { usd?: number } | undefined,
+          policy: (sent.policy as Record<string, unknown> | undefined) ?? {},
+        });
+        return ok(world.public(kept), 202);
+      }],
+      ["GET", "/v1/runs", (call) => {
+        const rule = text(call, "rule");
+        if (rule) part("rules");
+        // A value that is not a rule's id: there is no such rule.
+        if (rule && !rules.rules.has(rule)) throw new Refused(404, "rule_not_found", "No such rule.");
+        return list(runs.list({
+          status: text(call, "status"),
+          agent: text(call, "agent"),
+          parent: text(call, "parent"),
+          rule: text(call, "rule"),
+          limit: number(call, "limit"),
+        }));
+      }],
+      ["GET", `/v1/runs/${ID}`, (_call, id) => ok(world.public(runs.get(id), true))],
+      ["GET", `/v1/runs/${ID}/events`, (call, id) => {
+        runs.get(id);
+        const after = number(call, "after") ?? 0;
+        return list((world.events.get(id) ?? []).filter((event) => event.seq > after).slice(0, 500));
+      }],
+      ["POST", `/v1/runs/${ID}/answer`, (call, id) => {
+        const sent = body(call);
+        return ok(runs.answer(id, sent.decision, sent.text ?? sent.guidance), 202);
+      }],
+      ["POST", `/v1/runs/${ID}/approve`, (call, id) => {
+        // Acts on the run named, not on a step of it.
+        const kept = runs.get(id);
+        if (kept.run.waiting_for !== "approval") throw new Refused(409, "run_not_waiting", "The run is not waiting.");
+        return ok(runs.answer(id, "approve", body(call).guidance), 202);
+      }],
+      ["POST", `/v1/runs/${ID}/say`, (call, id) => ok(runs.say(id, body(call).text), 202)],
+      ["POST", `/v1/runs/${ID}/cancel`, (_call, id) => {
+        const changed = runs.cancel(id);
+        return ok(world.public(runs.get(id)), changed ? 202 : 200);
+      }],
+      ["POST", `/v1/runs/${ID}/outcome`, (call, id) => ok(runs.outcome(id, body(call).outcome, body(call).note))],
+
+      ["GET", "/v1/agents", () => list([...world.agents.keys()].map((name) => this.#agent(name, false)))],
+      ["POST", "/v1/agents/check", (call) => this.#checkAgent(call.body)],
+      ["GET", "/v1/agents/([^/]+)", (_call, name) => ok(this.#agent(name, true))],
+      ["PUT", "/v1/agents/([^/]+)", (call, name) => this.#saveAgent(name, call.body)],
+      ["DELETE", "/v1/agents/([^/]+)", (_call, name) => this.#removeAgent(name)],
+
+      ["GET", "/v1/schedules", (call) => list(schedules.list(text(call, "agent")))],
+      ["POST", "/v1/schedules", (call) => ok(schedules.create(body(call)), 201)],
+      ["PATCH", `/v1/schedules/${ID}`, (call, id) => ok(schedules.update(id, body(call)))],
+      ["DELETE", `/v1/schedules/${ID}`, (_call, id) => {
+        schedules.remove(id);
+        return ok({ deleted: true });
+      }],
+
+      ["GET", "/v1/repos", () => list(world.repos)],
+
+      ["GET", "/v1/sources", () => {
+        part("sources");
+        return ok({ sources: rules.sources() });
+      }],
+      ["GET", `/v1/sources/${ID}/items`, (call, id) => {
+        part("sources");
+        return ok(rules.items(id, { label: text(call, "label"), assignee: text(call, "assignee"), limit: number(call, "limit"), cursor: text(call, "cursor") }));
+      }],
+      ["GET", `/v1/sources/${ID}/shape`, (_call, id) => {
+        part("sources");
+        return ok(rules.shape(id));
+      }],
+      ["GET", `/v1/sources/${ID}/items/(\\d+)`, (_call, id, issue) => {
+        part("sources");
+        return ok(rules.item(id, Number(issue)));
+      }],
+
+      ["GET", "/v1/rules", (call) => {
+        part("rules");
+        const source = text(call, "source_id");
+        return ok({ rules: rules.list().filter((rule) => !source || rule.source_id === source) });
+      }],
+      ["POST", "/v1/rules", (call) => {
+        part("rules");
+        return ok(rules.create(body(call)), 201);
+      }],
+      ["GET", `/v1/rules/${ID}`, (_call, id) => {
+        part("rules");
+        return ok(rules.public(rules.get(id)));
+      }],
+      ["PATCH", `/v1/rules/${ID}`, (call, id) => {
+        part("rules");
+        return ok(rules.update(id, body(call)));
+      }],
+      ["DELETE", `/v1/rules/${ID}`, (_call, id) => {
+        part("rules");
+        rules.remove(id);
+        return { status: 204, body: undefined };
+      }],
+      ["POST", `/v1/rules/${ID}/pause`, (_call, id) => {
+        part("rules");
+        return ok(rules.pause(id));
+      }],
+      ["POST", `/v1/rules/${ID}/resume`, (_call, id) => {
+        part("rules");
+        return ok(rules.resume(id));
+      }],
+      ["POST", `/v1/rules/${ID}/try`, (call, id) => {
+        part("rules");
+        return ok(rules.try(id, body(call).items, body(call).estimate_only));
+      }],
+
+      ["POST", "/v1/client-events", (call) => {
+        part("client_events");
+        return this.#keepEvents(call.body);
+      }],
+      ["GET", "/v1/client-events", (call) => {
+        part("client_events");
+        const limit = Math.min(200, number(call, "limit") ?? 50);
+        return ok({ events: [...this.clientEvents.values()].slice(-limit) });
+      }],
+    ];
+    return routes.map(([method, path, handler]) => [method, new RegExp(`^${path}$`), handler]);
+  }
+}
+
+const TYPES: Record<number, string> = { 401: "authentication_error", 402: "insufficient_quota", 403: "permission_error", 429: "rate_limit_error" };
+
+function errorBody(status: number, code: string, message: string): unknown {
+  const type = TYPES[status] ?? (status >= 500 ? "server_error" : "invalid_request_error");
+  return { error: { message, type, code } };
+}
+
+function respond(answer: Answer): FetchResponse {
+  return { status: answer.status, body: null, text: async () => (answer.body === undefined ? "" : JSON.stringify(answer.body)) };
+}
