@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.genba/
+*.tgz
+.DS_Store
