@@ -1,0 +1,315 @@
+/**
+ * What a person does to a line: make it, plan it, turn it on and off,
+ * pause and resume it, change its limits, stop all of them.
+ *
+ * A pause is kept on Sensei wherever Sensei has something to pause, so it
+ * holds when Genba is closed. Each action says where it was kept.
+ */
+import { isMap, parseDocument } from "yaml";
+import type { Done, LimitsRequest, NewLineRequest, PausedBy, Plan, StopAllResult } from "../shared/api.js";
+import type { KnownLine } from "../engine/context.js";
+import type { Engine } from "../engine/engine.js";
+import { startOf } from "../floor/lines.js";
+import { isLive } from "../floor/store.js";
+import type { Compiled } from "../lines/compile.js";
+import { isLineId, lineIdFrom, lineOfAgent, PREFIX } from "../lines/names.js";
+import { look, plan, push, type OnSensei } from "../lines/plan.js";
+import { isShapeId, shapeText } from "../lines/shapes.js";
+import { notFound, Refusal } from "../refusal.js";
+import { toProblem } from "../sensei/errors.js";
+
+export function mustLine(engine: Engine, id: string): KnownLine {
+  const line = isLineId(id) ? engine.ctx.line(id) : undefined;
+  if (!line) throw notFound("a line of that name");
+  return line;
+}
+
+// ---------------------------------------------------------------- making and changing the file
+
+export function createLine(engine: Engine, request: NewLineRequest): KnownLine {
+  const { ctx } = engine;
+  const name = typeof request?.name === "string" ? request.name.trim() : "";
+  if (!isShapeId(request?.shape)) throw new Refusal("bad_shape", "Pick one of the starting shapes.");
+  if (!name || name.length > 80) throw new Refusal("bad_name", "Give the line a name of at most 80 characters.");
+  if (typeof request.repo !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(request.repo)) {
+    throw new Refusal("bad_repo", "Write the repository as owner/name.");
+  }
+  const base = lineIdFrom(name) || "line";
+  let id = base;
+  for (let n = 2; ctx.folder.get(id) || ctx.data.line(id).pushed; n++) id = `${base.slice(0, 28)}-${n}`;
+  ctx.folder.write(id, shapeText({ ...request, name }));
+  const line = mustLine(engine, id);
+  ctx.telemetry.record("shape.picked", { line: id }, { shape: request.shape });
+  ctx.telemetry.record("line.created", { line: id }, { shape: request.shape, stations: line.stations.length, starts: line.line?.starts_when.kind });
+  ctx.hub.changed("floor", "settings", `line:${id}`);
+  return line;
+}
+
+/** Saves the text of a line's file. A text with problems is refused, and says where they are. */
+export function saveFile(engine: Engine, id: string, text: unknown): KnownLine {
+  const { ctx } = engine;
+  if (typeof text !== "string" || text.length > 200_000) throw new Refusal("bad_text", "Send the file's text.");
+  mustLine(engine, id);
+  ctx.folder.write(id, text);
+  const line = mustLine(engine, id);
+  ctx.telemetry.record("line.changed", { line: id }, { stations: line.stations.length, starts: line.line?.starts_when.kind, problems: 0 });
+  ctx.hub.changed("floor", "settings", `line:${id}`);
+  return line;
+}
+
+export function removeLine(engine: Engine, id: string): Done {
+  const { ctx } = engine;
+  const line = mustLine(engine, id);
+  if (line.record.on) throw new Refusal("line_is_on", "Turn the line off first. Then its file can be removed.", 409);
+  ctx.folder.remove(id);
+  ctx.data.forgetLine(id);
+  ctx.store.forget(id);
+  engine.watcher.forget(id);
+  ctx.hub.changed("floor", "settings", "numbers", `line:${id}`);
+  return { ok: true, sentence: "The line's file was removed. What it saved on Sensei is still there and starts nothing." };
+}
+
+// ---------------------------------------------------------------- plan, on, off
+
+interface Prepared {
+  line: KnownLine;
+  compiled: Compiled;
+  sensei: OnSensei;
+  plan: Plan;
+}
+
+async function prepare(engine: Engine, id: string): Promise<Prepared> {
+  const { ctx } = engine;
+  const client = ctx.must();
+  if (ctx.have.step_policy === null || ctx.have.rules === null) await engine.abilities();
+  const line = mustLine(engine, id);
+  if (!line.compiled) {
+    if (line.file === null) throw new Refusal("no_file", "This line has no file in lines/ any more, so there is nothing to send.", 409);
+    throw new Refusal("line_has_problems", "The line's file has problems. Fix them, then look at the plan.", 422, line.problems);
+  }
+  const sensei = await look(client, line.compiled, ctx.have);
+  return { line, compiled: line.compiled, sensei, plan: plan(line.compiled, sensei, ctx.have) };
+}
+
+/** What turning the line on would make or change on Sensei. It changes nothing. */
+export async function planLine(engine: Engine, id: string): Promise<Plan> {
+  return (await prepare(engine, id)).plan;
+}
+
+/** Does what the plan said, and only if it is still the plan that was shown. */
+export async function turnOn(engine: Engine, id: string, digest: unknown): Promise<Done> {
+  const { ctx } = engine;
+  const client = ctx.must();
+  const ready = await prepare(engine, id);
+  if (ready.plan.digest !== digest) {
+    throw new Refusal("plan_changed", "The line or Sensei changed since the plan was shown. Look at the plan again.", 409);
+  }
+  if (!ready.plan.can_turn_on) throw new Refusal("cannot_turn_on", ready.plan.blockers[0], 409);
+  const now = ctx.now().toISOString();
+  const pushed = await push(client, ready.compiled, ready.sensei, ctx.have, now);
+  // A rule or schedule that was paused before starts again: turning on means on.
+  if (pushed.rule_id && ready.sensei.rule?.paused) await client.resumeRule(pushed.rule_id);
+  if (pushed.schedule_id && ready.sensei.schedule && !ready.sensei.schedule.enabled) await client.updateSchedule(pushed.schedule_id, { enabled: true });
+  ctx.data.setLine(id, { pushed, on: true, paused: null, failures_after: now });
+  const made = (action: string): number => ready.plan.steps.filter((step) => step.action === action).length;
+  ctx.data.note(id, "turned_on", "The line was turned on.", now);
+  ctx.telemetry.record(
+    "line.turned_on",
+    { line: id, rule_id: pushed.rule_id },
+    { stations: ready.compiled.stations.length, starts: pushed.start.kind, created: made("create"), changed: made("change"), removed: made("remove") },
+  );
+  await engine.watcher.refreshLists();
+  ctx.hub.changed("floor", "settings", "sources", `line:${id}`);
+  engine.watcher.soon();
+  const how =
+    pushed.start.kind === "rule" && pushed.rule_id
+      ? `It starts when an issue of ${pushed.start.repo} gets the label ${pushed.start.rule.when.label}.`
+      : pushed.start.kind === "schedule"
+        ? `It starts ${pushed.start.schedule.when}.`
+        : "It starts when you send it an item.";
+  return { ok: true, sentence: `The line is on. ${how}` };
+}
+
+/** Takes away what starts the line. Its saved agents stay, so its items can still be read. */
+export async function turnOff(engine: Engine, id: string): Promise<Done> {
+  const { ctx } = engine;
+  const client = ctx.must();
+  const line = mustLine(engine, id);
+  const pushed = line.record.pushed;
+  if (!pushed) throw new Refusal("not_on_sensei", "This line is not on Sensei, so there is nothing to turn off.", 409);
+  await engine.watcher.refreshLists();
+  const { rule, schedule } = ctx.starts(line);
+  if (rule) await client.removeRule(rule.id);
+  if (schedule) await client.removeSchedule(schedule.id);
+  const now = ctx.now().toISOString();
+  ctx.data.setLine(id, { pushed: { ...pushed, rule_id: null, schedule_id: null, schedule_cron: null }, on: false, paused: null });
+  ctx.data.note(id, "turned_off", "The line was turned off.", now);
+  ctx.telemetry.record("line.turned_off", { line: id });
+  await engine.watcher.refreshLists();
+  ctx.hub.changed("floor", "settings", "sources", `line:${id}`);
+  const working = ctx.store.live(id).length;
+  return { ok: true, sentence: working > 0 ? `The line is off. ${working === 1 ? "1 item already at work finishes" : `${working} items already at work finish`}.` : "The line is off. Nothing starts it." };
+}
+
+// ---------------------------------------------------------------- pause and resume
+
+/** Pauses what starts a line, on Sensei where Sensei has it. Returns where the pause is kept. */
+async function pauseOnSensei(engine: Engine, line: KnownLine): Promise<"sensei" | "genba"> {
+  const { ctx } = engine;
+  const { rule, schedule } = ctx.starts(line);
+  const ruleId = rule?.id ?? line.record.pushed?.rule_id;
+  const scheduleId = schedule?.id ?? line.record.pushed?.schedule_id;
+  if (ruleId) await ctx.must().pauseRule(ruleId);
+  if (scheduleId) await ctx.must().updateSchedule(scheduleId, { enabled: false });
+  return ruleId || scheduleId ? "sensei" : "genba";
+}
+
+export async function pauseLine(engine: Engine, id: string, by: PausedBy = "person", why = ""): Promise<Done> {
+  const { ctx } = engine;
+  const line = mustLine(engine, id);
+  if (!line.record.pushed || !line.record.on) throw new Refusal("line_is_off", "This line is off, so there is nothing to pause.", 409);
+  const keptOn = await pauseOnSensei(engine, line);
+  const now = ctx.now().toISOString();
+  ctx.data.setLine(id, { paused: { by, at: now, why } });
+  ctx.data.note(id, "paused", by === "itself" ? `The line stopped itself: ${why}` : "The line was paused.", now);
+  ctx.telemetry.record("line.paused", { line: id, rule_id: line.record.pushed.rule_id }, { by, kept_on: keptOn });
+  await engine.watcher.refreshLists();
+  ctx.hub.changed("floor", "needs_you", "settings", `line:${id}`);
+  return {
+    ok: true,
+    sentence:
+      keptOn === "sensei"
+        ? "The line is paused on Sensei. It stays paused when Genba is closed. Items already at work finish."
+        : "The line is paused here. It starts by hand, so Genba sends it nothing until you resume it.",
+  };
+}
+
+export async function resumeLine(engine: Engine, id: string): Promise<Done> {
+  const { ctx } = engine;
+  const line = mustLine(engine, id);
+  if (!line.record.pushed || !line.record.on) throw new Refusal("line_is_off", "This line is off. Turn it on instead.", 409);
+  await engine.watcher.refreshLists();
+  const { rule, schedule } = ctx.starts(line);
+  if (rule?.paused) await ctx.must().resumeRule(rule.id);
+  if (schedule && !schedule.enabled) await ctx.must().updateSchedule(schedule.id, { enabled: true });
+  const now = ctx.now().toISOString();
+  // What failed before the pause does not count again toward stopping the line.
+  ctx.data.setLine(id, { paused: null, failures_after: now });
+  ctx.data.note(id, "resumed", "The line was resumed.", now);
+  ctx.telemetry.record("line.resumed", { line: id, rule_id: line.record.pushed.rule_id }, { kept_on: rule || schedule ? "sensei" : "genba" });
+  await engine.watcher.refreshLists();
+  ctx.hub.changed("floor", "needs_you", "settings", `line:${id}`);
+  engine.watcher.soon();
+  return { ok: true, sentence: "The line runs again." };
+}
+
+/**
+ * Pauses every line. It reads the rules and schedules from Sensei itself,
+ * so a line this Genba has no file for is paused too, and it says which
+ * could not be paused.
+ */
+export async function stopAll(engine: Engine): Promise<StopAllResult> {
+  const { ctx } = engine;
+  const client = ctx.must();
+  const now = ctx.now().toISOString();
+  const paused: StopAllResult["paused"] = [];
+  const couldNot: StopAllResult["could_not"] = [];
+  const nameOf = (line: string, otherwise?: string | null): string => ctx.line(line)?.name ?? otherwise ?? line;
+  const done = new Set<string>();
+  const mark = (line: string, name: string): void => {
+    if (done.has(line)) return;
+    done.add(line);
+    paused.push({ line, name });
+    if (ctx.data.line(line).pushed) {
+      ctx.data.setLine(line, { paused: { by: "person", at: now, why: "" } });
+      ctx.data.note(line, "paused", "The line was paused with Stop all lines.", now);
+    }
+  };
+  const failed = (line: string, name: string, thrown: unknown): void => {
+    couldNot.push({ line, name, sentence: toProblem(thrown, "").message });
+  };
+
+  if (ctx.have.rules !== false) {
+    try {
+      for (const rule of await client.rules()) {
+        const line = lineOfAgent(rule.start?.agent);
+        if (!line || rule.paused) continue;
+        try {
+          await client.pauseRule(rule.id);
+          mark(line, nameOf(line, rule.name));
+        } catch (thrown) {
+          failed(line, nameOf(line, rule.name), thrown);
+        }
+      }
+    } catch (thrown) {
+      if (!toProblem(thrown, "").missing) couldNot.push({ line: "", name: "Lines that start from a label", sentence: `Genba could not read the rules from Sensei. ${toProblem(thrown, "").message}` });
+    }
+  }
+  try {
+    for (const schedule of await client.schedules()) {
+      const line = schedule.agent.startsWith(PREFIX) ? lineOfAgent(schedule.agent) : null;
+      if (!line || !schedule.enabled) continue;
+      try {
+        await client.updateSchedule(schedule.id, { enabled: false });
+        mark(line, nameOf(line));
+      } catch (thrown) {
+        failed(line, nameOf(line), thrown);
+      }
+    }
+  } catch (thrown) {
+    couldNot.push({ line: "", name: "Lines that start on a schedule", sentence: `Genba could not read the schedules from Sensei. ${toProblem(thrown, "").message}` });
+  }
+  // Lines that start by hand have nothing on Sensei to pause: Genba stops sending to them.
+  for (const line of ctx.lines()) {
+    if (line.record.on && !line.record.paused && startOf(line)?.kind === "by_hand" && !done.has(line.id)) mark(line.id, line.name);
+  }
+
+  const working = ctx.store.allLive().filter((item) => !item.try && isLive(item) && item.state !== "needs_person").length;
+  ctx.telemetry.record("stop_all", {}, { paused: paused.length, could_not: couldNot.length, still_working: working });
+  await engine.watcher.refreshLists();
+  ctx.hub.changed("floor", "needs_you", "settings");
+  const parts = [
+    paused.length === 0 ? "No line was running" : paused.length === 1 ? "1 line was paused" : `${paused.length} lines were paused`,
+    couldNot.length > 0 ? `${couldNot.length} could not be paused` : "",
+  ].filter(Boolean);
+  const rest = working > 0 ? ` ${working === 1 ? "1 item already at work finishes" : `${working} items already at work finish`}.` : "";
+  return { ok: true, sentence: `${parts.join(", and ")}.${rest}`, paused, could_not: couldNot, still_working: working };
+}
+
+// ---------------------------------------------------------------- limits
+
+const LIMITS = ["at_once", "a_day", "a_month", "an_item"] as const;
+
+/** Changes a line's limits in its file, and sends them to Sensei when the line is on and was in step. */
+export async function changeLimits(engine: Engine, id: string, request: LimitsRequest): Promise<Done> {
+  const { ctx } = engine;
+  const line = mustLine(engine, id);
+  const file = ctx.folder.get(id);
+  if (!file || !line.line) throw new Refusal("line_has_problems", "The line's file has problems. Fix them first.", 422, line.problems);
+  const inStep = line.record.on && line.record.pushed?.digest === line.compiled?.digest;
+  const doc = parseDocument(file.text);
+  if (!isMap(doc.get("limits"))) doc.set("limits", doc.createNode({}));
+  const changed: (typeof LIMITS)[number][] = [];
+  for (const key of LIMITS) {
+    const value = request?.[key];
+    if (value === undefined) continue;
+    if (value === null && key !== "at_once") doc.deleteIn(["limits", key]);
+    else if (typeof value === "number" && Number.isFinite(value) && value > 0) doc.setIn(["limits", key], value);
+    else throw new Refusal("bad_limit", "A limit is a number above zero.");
+    changed.push(key);
+  }
+  if (changed.length === 0) throw new Refusal("bad_limit", "Say which limit to change.");
+  ctx.folder.write(id, doc.toString({ lineWidth: 0 }));
+  for (const key of changed) {
+    ctx.telemetry.record("limit.changed", { line: id }, { limit: key, value: request[key] ?? -1 });
+  }
+  ctx.hub.changed("floor", "settings", `line:${id}`);
+  if (!inStep) return { ok: true, sentence: "The limit is saved in the line's file. Turn the line on to send it to Sensei." };
+  const ready = await prepare(engine, id);
+  if (!ready.plan.can_turn_on) return { ok: true, sentence: `The limit is saved in the line's file. It was not sent: ${ready.plan.blockers[0]}` };
+  const pushed = await push(ctx.must(), ready.compiled, ready.sensei, ctx.have, ctx.now().toISOString());
+  ctx.data.setLine(id, { pushed });
+  await engine.watcher.refreshLists();
+  ctx.hub.changed("floor", `line:${id}`);
+  return { ok: true, sentence: "The limit is saved in the line's file and on Sensei." };
+}

@@ -1,0 +1,214 @@
+/**
+ * What the fake Sensei holds, all in memory: agents, runs, events, pull
+ * requests, repositories and their issues. The parts that act on it are in
+ * `runs.ts`, `rules.ts` and `schedules.ts`.
+ */
+import type { Schedule } from "@senselab-ai/sensei";
+import type { Definition, PullRequest, Repo, Run, RunEvent, RunItem } from "../sensei/types.js";
+import { isFinished } from "../sensei/types.js";
+import { Clock } from "./clock.js";
+
+/** The contract's parts, each of which a test can switch off. */
+export interface Parts {
+  /** A1 and A2: a step's `policy`, and `pr_number` and `commit` in what a step hands on. */
+  step_policy: boolean;
+  /** B1 and B2. */
+  sources: boolean;
+  /** B3 and B4. */
+  rules: boolean;
+  /** C: `GET /v1/me`. */
+  me: boolean;
+  /** C: `pull_request` on a run. */
+  pull_request: boolean;
+  /** D. */
+  client_events: boolean;
+}
+
+export const ALL_PARTS: Parts = {
+  step_policy: true,
+  sources: true,
+  rules: true,
+  me: true,
+  pull_request: true,
+  client_events: true,
+};
+
+export interface ScriptFile {
+  path: string;
+  added: number;
+  removed: number;
+}
+
+/** What one station does with one item. Everything has a default. */
+export interface StepScript {
+  /** How long it works. */
+  seconds?: number;
+  usd?: number;
+  /**
+   * `send_back`: an agent station says the item does not pass.
+   * `unverified`: a change that did not pass its check, so it waits for a person.
+   * `ask`: an agent stops before a tool action.
+   */
+  end?: "pass" | "send_back" | "fail" | "unverified" | "ask";
+  /** For `send_back` the reason handed on, for `fail` the error. */
+  why?: string;
+  summary?: string;
+  /** Fields of the output, by name. */
+  output?: Record<string, unknown>;
+  evidence?: string[];
+  not_sure?: string[];
+  files?: ScriptFile[];
+  patch?: string;
+  ask?: { tool: string; action: string; arguments?: Record<string, unknown>; why?: string };
+  /** What it says it is doing, in order, spread over the time it works. */
+  doing?: string[];
+  /** What becomes of the pull request it opens. */
+  fate?: { after_s: number; state: "merged" | "closed" };
+}
+
+export interface SavedAgent {
+  name: string;
+  versions: { version: number; definition: Definition; text: string; source: string; created_at: string }[];
+}
+
+export interface Issue {
+  number: number;
+  title: string;
+  body: string;
+  labels: string[];
+  assignees: string[];
+  author: string | null;
+  author_may_ask: boolean;
+  why_not: string | null;
+  comments: { author: string | null; body: string }[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Pull extends PullRequest {
+  where: string;
+  branch: string;
+  draft: boolean;
+  closes: number | null;
+}
+
+/** A run and what the fake needs to move it. */
+export interface Kept {
+  run: Run;
+  kind: "steps" | "repo" | "agent";
+  definition: Definition;
+  script: StepScript;
+  /** Raised whenever the run changes course, so what was due for the old course is dropped. */
+  phase: number;
+  /** For a run with steps: the index of the step it is at, each step's run, and what steps handed on. */
+  at_step: number;
+  children: Record<string, string>;
+  scope: Record<string, unknown>;
+  summary: { id: string; status: string; runs?: string[]; output?: unknown }[];
+  /** The address of the pull request it opened or worked on. */
+  pull: string | null;
+  /** The child whose wait the parent has already written a `waiting` event for. */
+  told_waiting: string | null;
+  rule_id: string | null;
+  item: RunItem | null;
+}
+
+export const USER_ID = "00000000-0000-4000-8000-00000000a11a";
+export const PROJECT_ID = "00000000-0000-4000-8000-0000000b0b0b";
+
+export class World {
+  readonly clock: Clock;
+  readonly parts: Parts;
+  readonly agents = new Map<string, SavedAgent>();
+  readonly runs = new Map<string, Kept>();
+  /** Every run's id, oldest first. */
+  readonly order: string[] = [];
+  /** The runs with no parent that have not finished. */
+  readonly open = new Set<string>();
+  readonly events = new Map<string, RunEvent[]>();
+  readonly pulls = new Map<string, Pull>();
+  readonly scripts = new Map<string, StepScript>();
+  readonly repos: Repo[] = [];
+  readonly issues = new Map<string, Issue[]>();
+  readonly schedules = new Map<string, Schedule>();
+  credits_usd = 212.4;
+  /** Called when a run that has no parent finishes. */
+  onEnd: (kept: Kept) => void = () => undefined;
+  #ids = 0;
+  #pullNumbers = new Map<string, number>();
+
+  constructor(start: number, parts: Parts) {
+    this.clock = new Clock(start);
+    this.parts = parts;
+  }
+
+  /** Ids look like Sensei's and are the same on every start, so tests can name them. */
+  id(): string {
+    this.#ids += 1;
+    return `00000000-0000-4000-8000-${this.#ids.toString(16).padStart(12, "0")}`;
+  }
+
+  nextPull(where: string): number {
+    const issues = this.issues.get(where) ?? [];
+    const highest = issues.reduce((most, issue) => Math.max(most, issue.number), 0);
+    const next = Math.max(this.#pullNumbers.get(where) ?? 0, highest) + 1;
+    this.#pullNumbers.set(where, next);
+    return next;
+  }
+
+  definition(name: string): Definition | undefined {
+    return this.agents.get(name)?.versions.at(-1)?.definition;
+  }
+
+  /** What an agent with no script of its own does. The demo sets it, so a line made in it has work to show. */
+  unscripted: ((kind: "agent" | "repo" | "steps", issue: number | null) => StepScript) | undefined;
+
+  /** The script for a station's agent on an item: the item's own, else the agent's, else nothing set. */
+  script(agent: string, issue: number | null, kind: "agent" | "repo" | "steps" = "agent"): StepScript {
+    return (issue !== null ? this.scripts.get(`${agent}#${issue}`) : undefined) ?? this.scripts.get(agent) ?? this.unscripted?.(kind, issue) ?? {};
+  }
+
+  emit(runId: string, kind: string, data: Record<string, unknown>): RunEvent {
+    const list = this.events.get(runId) ?? [];
+    const event: RunEvent = { seq: list.length + 1, kind, attempt: this.runs.get(runId)?.run.attempts ?? 1, data, at: this.clock.iso() };
+    list.push(event);
+    this.events.set(runId, list);
+    return event;
+  }
+
+  /** The run as the API answers it. Fields of a part that is off are left out, as on a Sensei without it. */
+  public(kept: Kept, withSteps = false): Run {
+    const run: Run = { ...kept.run, ask: kept.run.status === "waiting" ? kept.run.ask : null };
+    if (this.parts.rules) {
+      run.rule_id = kept.rule_id;
+      run.item = kept.item;
+    }
+    if (this.parts.pull_request) {
+      const pull = kept.pull ? this.pulls.get(kept.pull) : undefined;
+      run.pull_request = pull
+        ? { url: pull.url, number: pull.number, state: pull.state, checks: pull.checks, merged_at: pull.merged_at, closed_at: pull.closed_at }
+        : null;
+    }
+    if (withSteps && kept.kind === "steps") {
+      run.steps = Object.values(kept.children).map((id) => this.public(this.runs.get(id) as Kept));
+    }
+    return run;
+  }
+
+  /** Runs with no parent that are queued or running: what Sensei's limit of 20 counts. */
+  busy(): number {
+    let count = 0;
+    for (const id of this.open) {
+      const status = this.runs.get(id)?.run.status;
+      if (status === "queued" || status === "running") count += 1;
+    }
+    return count;
+  }
+
+  /** Call after a run with no parent changed: keeps `open` right and tells who listens when it ended. */
+  settled(kept: Kept): void {
+    if (kept.run.parent_run_id || !isFinished(kept.run)) return;
+    this.open.delete(kept.run.id);
+    this.onEnd(kept);
+  }
+}

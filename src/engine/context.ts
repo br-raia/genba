@@ -1,0 +1,161 @@
+/**
+ * Everything one running Genba holds: the folder it runs in, its data
+ * folder, the sign-in, the client, what Sensei can do, and what it last
+ * read from Sensei. The read model and the actions all work on this.
+ */
+import type { Schedule } from "@senselab-ai/sensei";
+import type { SignIn } from "../shared/api.js";
+import type { Line, Problem } from "../shared/lines.js";
+import { DataFolder, type LineRecord } from "../data/state.js";
+import { FloorStore } from "../floor/store.js";
+import { compile, type Compiled, type StationRef } from "../lines/compile.js";
+import { LinesFolder } from "../lines/folder.js";
+import { lineAgent } from "../lines/names.js";
+import { notSignedIn } from "../refusal.js";
+import { NOTHING_KNOWN, type Have } from "../sensei/abilities.js";
+import type { SenseiClient } from "../sensei/client.js";
+import type { Agent, Me, Rule, Source } from "../sensei/types.js";
+import type { Env } from "../signin/config.js";
+import { Telemetry } from "../telemetry/telemetry.js";
+import { Hub } from "./hub.js";
+
+export interface ContextOptions {
+  /** The folder Genba runs in. Lines are in `lines/` under it. */
+  dir: string;
+  /** Genba's own data folder. */
+  dataDir: string;
+  demo: boolean;
+  version: string;
+  env: Env;
+  home: string;
+  now?: () => Date;
+}
+
+/** A line as Genba knows it: its file, what it compiles to, and what Genba keeps of it. */
+export interface KnownLine {
+  id: string;
+  name: string;
+  /** Null: there is no file here. The line is known from what was pushed. */
+  file: string | null;
+  line: Line | null;
+  problems: Problem[];
+  compiled: Compiled | null;
+  record: LineRecord;
+  /** The line's saved agent on Sensei. */
+  parent: string;
+  /** The stations items are read by: what was pushed, else what the file says. */
+  stations: StationRef[];
+}
+
+export class Context {
+  readonly dir: string;
+  readonly demo: boolean;
+  readonly version: string;
+  readonly env: Env;
+  readonly home: string;
+  readonly data: DataFolder;
+  readonly folder: LinesFolder;
+  readonly telemetry: Telemetry;
+  readonly store = new FloorStore();
+  readonly hub = new Hub();
+  readonly now: () => Date;
+
+  signIn: SignIn;
+  client: SenseiClient | null = null;
+  me: Me | null = null;
+  have: Have = { ...NOTHING_KNOWN };
+  checked_at: string | null = null;
+
+  /** What Genba last read of Sensei's own lists. Null: not read, or Sensei has no such list. */
+  lists: { agents: Agent[] | null; rules: Rule[] | null; schedules: Schedule[] | null; sources: Source[] | null } = {
+    agents: null,
+    rules: null,
+    schedules: null,
+    sources: null,
+  };
+  /** When Genba last heard from Sensei. */
+  read_at: string | null = null;
+  /** Set while Sensei cannot be reached: what is shown may be old. */
+  stale: string | null = null;
+
+  #compiled = new Map<string, { text: string; policy: boolean; compiled: Compiled }>();
+
+  constructor(options: ContextOptions) {
+    this.dir = options.dir;
+    this.demo = options.demo;
+    this.version = options.version;
+    this.env = options.env;
+    this.home = options.home;
+    this.now = options.now ?? (() => new Date());
+    this.data = new DataFolder(options.dataDir);
+    this.folder = new LinesFolder(options.dir);
+    this.telemetry = new Telemetry({
+      dir: options.dataDir,
+      env: options.env,
+      demo: options.demo,
+      version: options.version,
+      now: this.now,
+      onRecord: () => this.hub.changed("telemetry"),
+    });
+    this.signIn = { state: "no_key", sentence: "Genba has no Sensei key yet. Save a key in Settings.", key_from: null, sensei_url: "" };
+    this.folder.refresh();
+  }
+
+  /** The client, or a refusal a person can read when there is no sign-in. */
+  must(): SenseiClient {
+    if (!this.client) throw notSignedIn();
+    return this.client;
+  }
+
+  /**
+   * Lines compile for the Sensei there is. Until Genba has asked, it
+   * compiles for one that has the contract: the plan is checked again
+   * before anything is pushed.
+   */
+  get stepPolicy(): boolean {
+    return this.have.step_policy !== false;
+  }
+
+  #compile(id: string, text: string, line: Line): Compiled {
+    const kept = this.#compiled.get(id);
+    if (kept && kept.text === text && kept.policy === this.stepPolicy) return kept.compiled;
+    const compiled = compile(line, { step_policy: this.stepPolicy });
+    this.#compiled.set(id, { text, policy: this.stepPolicy, compiled });
+    return compiled;
+  }
+
+  line(id: string): KnownLine | undefined {
+    const file = this.folder.get(id);
+    const record = this.data.line(id);
+    if (!file && !record.pushed) return undefined;
+    const compiled = file?.line ? this.#compile(id, file.text, file.line) : null;
+    return {
+      id,
+      name: file?.line?.name ?? record.pushed?.name ?? id,
+      file: file?.file ?? null,
+      line: file?.line ?? null,
+      problems: file?.problems ?? [],
+      compiled,
+      record,
+      parent: lineAgent(id),
+      stations: record.pushed?.stations ?? compiled?.stations ?? [],
+    };
+  }
+
+  /** Every line with a file here, then every line that was pushed and has no file any more. */
+  lines(): KnownLine[] {
+    const ids = new Set(this.folder.all().map((file) => file.id));
+    for (const id of this.data.known()) {
+      if (this.data.line(id).pushed) ids.add(id);
+    }
+    return [...ids].sort().flatMap((id) => this.line(id) ?? []);
+  }
+
+  /** The rule and the schedule Sensei has for a line, from what was last read. */
+  starts(line: KnownLine): { rule: Rule | null; schedule: Schedule | null } {
+    return {
+      rule: this.lists.rules?.find((rule) => rule.start?.agent === line.parent) ?? null,
+      schedule: this.lists.schedules?.find((schedule) => schedule.agent === line.parent) ?? null,
+    };
+  }
+}

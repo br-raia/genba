@@ -1,0 +1,287 @@
+/**
+ * A line as the floor shows it: its state in one sentence, its stations
+ * and what is on each, what came out, its limits and who keeps them.
+ * Built on demand from what the store and the context hold. Nothing here
+ * calls Sensei.
+ */
+import type {
+  Dot,
+  FloorCounts,
+  FloorLine,
+  FloorResponse,
+  FloorStation,
+  Lamp,
+  LineLimits,
+  LineSource,
+  LineState,
+  LimitView,
+} from "../shared/api.js";
+import type { Context, KnownLine } from "../engine/context.js";
+import type { CompiledStart } from "../lines/compile.js";
+import { drift } from "../lines/plan.js";
+import { brief, dayOf, type Item } from "./store.js";
+
+const BOXES = 4;
+
+export function money(usd: number): string {
+  return Number.isInteger(usd) ? `$${usd}` : `$${usd.toFixed(2)}`;
+}
+
+/** `3 items`, `1 item`. */
+export function count(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/** The last `days` days in this machine's time, oldest first, ending today. */
+export function lastDays(now: Date, days: number): string[] {
+  const out: string[] = [];
+  for (let back = days - 1; back >= 0; back--) {
+    out.push(dayOf(new Date(now.getFullYear(), now.getMonth(), now.getDate() - back, 12)));
+  }
+  return out;
+}
+
+/** What starts a line on Sensei: as pushed, else as the file would have it. */
+export function startOf(line: KnownLine): CompiledStart | null {
+  return line.record.pushed?.start ?? line.compiled?.start ?? null;
+}
+
+export function sourceOf(ctx: Context, line: KnownLine): LineSource {
+  const start = startOf(line);
+  // On a Sensei that cannot start a line from a label, such a line starts by hand, and the floor says so.
+  if (start?.kind === "rule" && ctx.have.rules !== false) {
+    return { kind: "github", text: "GitHub Issues", label: start.rule.when.label, waiting: ctx.starts(line).rule?.today.waiting ?? null };
+  }
+  if (start?.kind === "schedule") {
+    const when = start.schedule.when;
+    return { kind: "schedule", text: when.charAt(0).toUpperCase() + when.slice(1), label: null, waiting: null };
+  }
+  return { kind: "hand", text: "By hand", label: null, waiting: null };
+}
+
+/** What a line's finished and live items cost today and this month, as Genba counted it. */
+function countedSpend(ctx: Context, line: KnownLine): { today: number; month: number } {
+  const now = ctx.now();
+  const today = dayOf(now);
+  let day = 0;
+  let month = 0;
+  for (const name of lastDays(now, now.getDate())) {
+    const usd = ctx.store.bucket(line.id, name)?.usd ?? 0;
+    month += usd;
+    if (name === today) day += usd;
+  }
+  for (const id of ctx.store.live(line.id)) {
+    const cost = ctx.store.get(id)?.cost_usd ?? 0;
+    day += cost;
+    month += cost;
+  }
+  return { today: Math.round(day * 100) / 100, month: Math.round(month * 100) / 100 };
+}
+
+export function limitsOf(ctx: Context, line: KnownLine): LineLimits {
+  const start = startOf(line);
+  const pushedRule = line.record.pushed?.start.kind === "rule" ? line.record.pushed.start.rule : null;
+  const limits = line.line?.limits ?? {
+    at_once: pushedRule?.at_once ?? 3,
+    a_day: pushedRule?.a_day_usd ?? null,
+    a_month: pushedRule?.a_month_usd ?? null,
+    an_item: pushedRule?.an_item_usd ?? line.record.pushed?.request.budget_usd ?? null,
+  };
+  const rule = ctx.starts(line).rule;
+  const counted = rule ? null : countedSpend(ctx, line);
+  const by = start?.kind === "rule" ? "sensei" : start?.kind === "schedule" ? "nobody" : "genba";
+
+  const cap = (value: number | null, each: "day" | "month"): LimitView => {
+    if (value === null) return { value, kept_by: "nobody", sentence: `This line has no limit for a ${each}.` };
+    if (by === "sensei") return { value, kept_by: "sensei", sentence: `Sensei starts nothing more on this line once ${money(value)} is spent in a ${each}.` };
+    if (by === "genba") return { value, kept_by: "genba", sentence: `Genba sends nothing more to this line once ${money(value)} is spent in a ${each}. Sensei does not keep this limit.` };
+    return { value, kept_by: "nobody", sentence: `Sensei has no limit for a ${each} on a line that starts on a schedule, so this one is not kept.` };
+  };
+  const atOnce: LimitView =
+    by === "sensei"
+      ? { value: limits.at_once, kept_by: "sensei", sentence: `Sensei works on at most ${count(limits.at_once, "item")} of this line at once. The rest wait in order.` }
+      : by === "genba"
+        ? { value: limits.at_once, kept_by: "genba", sentence: `Genba sends at most ${count(limits.at_once, "item")} to this line at once. Sensei does not keep this limit.` }
+        : { value: 1, kept_by: "sensei", sentence: "A schedule starts one item at a time." };
+  const spentDay = rule?.today.spent_usd ?? counted?.today ?? null;
+  const spentMonth = rule?.month.spent_usd ?? counted?.month ?? null;
+  return {
+    at_once: atOnce,
+    a_day: { ...cap(limits.a_day, "day"), spent_usd: spentDay, reached: limits.a_day !== null && spentDay !== null && spentDay >= limits.a_day },
+    a_month: { ...cap(limits.a_month, "month"), spent_usd: spentMonth, reached: limits.a_month !== null && spentMonth !== null && spentMonth >= limits.a_month },
+    an_item:
+      limits.an_item === null
+        ? { value: null, kept_by: "sensei", sentence: "Sensei stops an item at its own limit, $5 unless the account says otherwise." }
+        : { value: limits.an_item, kept_by: "sensei", sentence: `Sensei stops an item at ${money(limits.an_item)}.` },
+  };
+}
+
+/** Who paused a line, from Genba's own record and from what Sensei says of its rule or schedule. */
+export function pausedOf(ctx: Context, line: KnownLine): FloorLine["paused"] {
+  const kept = line.record.paused;
+  if (kept) {
+    const sentence =
+      kept.by === "itself"
+        ? `This line stopped itself: ${kept.why} Look at the last item, then resume the line.`
+        : kept.by === "person"
+          ? "This line is paused. Resume it when you are ready."
+          : `Sensei paused this line: ${kept.why}`;
+    return { by: kept.by, since: kept.at, sentence };
+  }
+  if (!line.record.on) return null;
+  const { rule, schedule } = ctx.starts(line);
+  if (rule?.paused) {
+    const person = !rule.paused_why || rule.paused_why === "by a person";
+    return {
+      by: person ? "person" : "sensei",
+      since: rule.updated_at ?? null,
+      sentence: person
+        ? "This line is paused. Resume it when you are ready."
+        : rule.paused_why === "its source lapsed"
+          ? `Sensei paused this line because it lost access to ${rule.source?.where ?? "the repository"}. Connect it again on Sensei, then resume the line.`
+          : `Sensei paused this line: ${rule.paused_why}.`,
+    };
+  }
+  if (schedule && !schedule.enabled) {
+    return {
+      by: schedule.paused_reason ? "sensei" : "person",
+      since: null,
+      sentence: schedule.paused_reason ? `Sensei paused this line: ${schedule.paused_reason}.` : "This line is paused. Resume it when you are ready.",
+    };
+  }
+  return null;
+}
+
+function stationsOf(line: KnownLine, live: Item[], stoppedAt: string | null): FloorStation[] {
+  return line.stations.map((station) => {
+    const here = live.filter((item) => item.station === station.id).sort((a, b) => (a.since ?? "").localeCompare(b.since ?? ""));
+    const lamp: Lamp =
+      stoppedAt === station.id
+        ? "stopped"
+        : here.some((item) => item.state === "needs_person")
+          ? "asks"
+          : here.some((item) => item.state === "working")
+            ? "working"
+            : "idle";
+    return { id: station.id, name: station.name, kind: station.kind, lamp, on: here.length, items: here.slice(0, BOXES).map(brief) };
+  });
+}
+
+export function floorLine(ctx: Context, line: KnownLine): FloorLine {
+  const store = ctx.store;
+  const now = ctx.now();
+  const pushed = line.record.pushed;
+  const live = store.live(line.id).flatMap((id) => store.get(id) ?? []);
+  const paused = pushed ? pausedOf(ctx, line) : null;
+  const lastFailed = paused?.by === "itself" ? store.recent(line.id).find((item) => item.state === "failed") : undefined;
+  const stations = stationsOf(line, live, lastFailed?.station ?? null);
+  const source = sourceOf(ctx, line);
+  const limits = limitsOf(ctx, line);
+  const waiting = live.filter((item) => item.state === "needs_person").sort((a, b) => (a.since ?? "").localeCompare(b.since ?? ""));
+  const first = waiting[0];
+  const firstStation = first ? (line.stations.find((station) => station.id === first.station)?.name ?? "a station") : null;
+  const days = lastDays(now, 7);
+
+  let state: LineState;
+  let sentence: string;
+  if (!pushed) {
+    state = "not_pushed";
+    sentence =
+      line.problems.length > 0
+        ? `The file has ${count(line.problems.length, "problem")}, so this line cannot be turned on.`
+        : "This line is not on Sensei yet. Try it on a few items, then turn it on.";
+  } else if (!line.record.on) {
+    state = "off";
+    sentence = "This line is off. Nothing starts it.";
+  } else if (paused) {
+    state = "stopped";
+    sentence = paused.sentence;
+  } else if (first) {
+    state = "needs_person";
+    const more = waiting.length === 2 ? ", and 1 more waits" : waiting.length > 2 ? `, and ${waiting.length - 1} more wait` : "";
+    sentence = `${brief(first).ref} waits for you at ${firstStation}${more}.`;
+  } else if (live.length > 0) {
+    state = "flowing";
+    sentence = `${count(live.length, "item")} on the line.`;
+  } else {
+    state = "quiet";
+    sentence = limits.a_day.reached
+      ? `The line has spent its ${money(limits.a_day.value ?? 0)} for today. It starts again tomorrow.`
+      : limits.a_month.reached
+        ? `The line has spent its ${money(limits.a_month.value ?? 0)} for this month.`
+        : source.kind === "github"
+          ? `Nothing is on the line. It starts when an issue gets the label ${source.label}.`
+          : source.kind === "schedule"
+            ? `Nothing is on the line. It starts ${source.text.charAt(0).toLowerCase()}${source.text.slice(1)}.`
+            : "Nothing is on the line. Send it an item to start.";
+  }
+  if (line.file === null && pushed) {
+    sentence = line.record.on ? "This line's file is gone from lines/. It still runs on Sensei. Turn it off to stop it." : "This line's file is gone from lines/. It is off.";
+  }
+
+  return {
+    id: line.id,
+    name: line.name,
+    repo: line.line?.repo ?? (pushed?.start.kind === "rule" ? pushed.start.repo : null),
+    file: line.file,
+    state,
+    sentence,
+    source,
+    stations,
+    on_the_line: live.length,
+    out_today: store.bucket(line.id, days[6])?.out ?? 0,
+    week: days.map((day) => store.bucket(line.id, day)?.out ?? 0),
+    limits,
+    sync: drift(pushed, line.compiled?.digest ?? null, ctx.lists, line.record.on, line.parent),
+    may: line.line?.may ?? pushed?.may ?? null,
+    paused,
+    needs: first
+      ? { item: brief(first), station: first.station, since: first.since, sentence: `${brief(first).ref} waits for you at ${firstStation}.` }
+      : paused && paused.by !== "person"
+        ? { item: null, station: lastFailed?.station ?? null, since: paused.since, sentence: paused.sentence }
+        : null,
+    problems: line.problems,
+  };
+}
+
+/** One dot a station: a small picture of a line. */
+export function dotsOf(stations: FloorStation[]): Dot[] {
+  return stations.map((station) => (station.lamp === "asks" ? "asks" : station.lamp === "working" ? "working" : station.lamp === "stopped" ? "stopped" : "idle"));
+}
+
+/** How many things wait for someone: items that ask, and lines that stopped without a person stopping them. */
+export function needsCount(ctx: Context, lines: FloorLine[]): number {
+  const items = ctx.store.allLive().filter((item) => item.state === "needs_person" && !item.try).length;
+  return items + lines.filter((line) => line.needs !== null && line.needs.item === null).length;
+}
+
+export interface FloorQuery {
+  state?: string;
+  q?: string;
+  limit: number;
+  cursor: number;
+}
+
+/** Lines that need someone come first, then by name. */
+const ORDER: LineState[] = ["needs_person", "stopped", "flowing", "quiet", "not_pushed", "off"];
+
+export function floor(ctx: Context, query: FloorQuery): FloorResponse {
+  const all = ctx.lines().map((line) => floorLine(ctx, line));
+  const counts: FloorCounts = { all: all.length, flowing: 0, needs_person: 0, stopped: 0, quiet: 0, off: 0, not_pushed: 0 };
+  for (const line of all) counts[line.state] += 1;
+  const q = query.q?.trim().toLowerCase();
+  const found = all
+    .filter((line) => (!query.state || line.state === query.state) && (!q || line.name.toLowerCase().includes(q) || line.id.includes(q) || (line.repo ?? "").toLowerCase().includes(q)))
+    .sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || a.name.localeCompare(b.name));
+  const items = found.slice(query.cursor, query.cursor + query.limit);
+  return {
+    items,
+    next: query.cursor + query.limit < found.length ? String(query.cursor + query.limit) : null,
+    total: found.length,
+    demo: ctx.demo,
+    counts,
+    needs_you: needsCount(ctx, all),
+    read_at: ctx.read_at,
+    stale: ctx.stale,
+  };
+}

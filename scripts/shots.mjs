@@ -1,0 +1,218 @@
+/* global document */
+// Saves a picture of every page and important state, at the two window sizes
+// Genba must look right in. Run it with `npm run shots` (it builds first).
+//
+//   /tmp/genba/shots/1280x800/<name>.png
+//   /tmp/genba/shots/1024x640/<name>.png
+//
+// With --full it also saves each page whole (not only what the window shows)
+// under <size>/full/. It says so when a page scrolls sideways, and ends with
+// an error then.
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { openBrowser, openPage, removeHome, startDemo } from "./stage.mjs";
+
+const OUT = process.env.GENBA_SHOTS ?? "/tmp/genba/shots";
+const FULL = process.argv.includes("--full");
+const ONLY = process.argv.filter((one) => !one.startsWith("--")).slice(2);
+const SIZES = [
+  { width: 1280, height: 800 },
+  { width: 1024, height: 640 },
+];
+
+const saved = [];
+const sideways = [];
+
+/** Waits until the page has read what it shows. */
+async function settled(page) {
+  await page.waitForSelector("main");
+  // What a page says after an action goes away by itself: the picture is of the page.
+  await page.waitForFunction(() => !document.querySelector(".loading") && !document.querySelector(".toast") && document.fonts.status === "loaded");
+  // The drawings measure their own width after the first paint.
+  await page.waitForTimeout(350);
+}
+
+async function shot(page, size, name) {
+  if (ONLY.length > 0 && !ONLY.includes(name)) return;
+  await settled(page);
+  const dir = join(OUT, `${size.width}x${size.height}`);
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, `${name}.png`);
+  await page.screenshot({ path });
+  saved.push(path);
+  if (FULL) {
+    mkdirSync(join(dir, "full"), { recursive: true });
+    await page.screenshot({ path: join(dir, "full", `${name}.png`), fullPage: true });
+  }
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  if (wide > 0) sideways.push(`${size.width}x${size.height} ${name}: ${wide}px too wide`);
+}
+
+const api = async (address, path) => (await fetch(address + path)).json();
+
+/** The demo with three lines: most pages. */
+async function floorPages(browser, size) {
+  const stage = await startDemo("floor", 4811, { readAll: true });
+  const { address } = stage;
+  try {
+    const page = await openPage(browser, size);
+    await page.goto(address + "/");
+    await page.waitForSelector(".lane[data-line]");
+    await shot(page, size, "floor-few");
+
+    // The station with the most on it shows the most.
+    const lines = (await api(address, "/api/floor")).items;
+    const busy = lines
+      .flatMap((line) => line.stations.map((station) => ({ line: line.id, station })))
+      .filter((one) => one.station.kind !== "person")
+      .sort((a, b) => Number(b.station.lamp === "working") - Number(a.station.lamp === "working") || b.station.on - a.station.on)[0];
+    await page.goto(`${address}/lines/${busy.line}/stations/${busy.station.id}`);
+    await page.waitForSelector(".machine svg");
+    await shot(page, size, "station");
+
+    await page.goto(address + "/lines/issues-to-prs");
+    await page.waitForSelector(".code textarea");
+    await shot(page, size, "station-rules");
+
+    const out = (await api(address, "/api/lines/issues-to-prs/items?state=out&limit=5")).items[0];
+    await page.goto(`${address}/items/${out.id}`);
+    await page.waitForSelector(".route svg");
+    await shot(page, size, "item");
+
+    const needs = (await api(address, "/api/needs-you")).items;
+    const waiting = needs.find((need) => need.kind === "item");
+    await page.goto(`${address}/items/${waiting.item.id}`);
+    await page.waitForSelector("[data-answer]");
+    await shot(page, size, "item-waiting");
+
+    await page.goto(`${address}/items/${out.id}?tab=change`);
+    await page.waitForSelector(".patch, .why");
+    await shot(page, size, "item-change");
+
+    await page.goto(address + "/needs-you");
+    await page.waitForSelector(".nqd .journey svg");
+    await shot(page, size, "needs-you");
+
+    await page.goto(address + "/numbers");
+    await page.waitForSelector("[data-chart=out] svg");
+    await shot(page, size, "numbers");
+
+    await page.goto(address + "/sources");
+    await page.waitForSelector("[data-list=issues] .rows li");
+    await shot(page, size, "sources");
+
+    await page.goto(address + "/settings");
+    await page.waitForSelector("[data-sign-in]");
+    await shot(page, size, "settings-genba");
+
+    await page.goto(address + "/settings/limits");
+    await page.waitForSelector("[data-list=limits]");
+    await shot(page, size, "settings-limits");
+
+    await page.goto(address + "/settings/lines");
+    await page.waitForSelector("[data-list=lines] .rows li");
+    await shot(page, size, "settings-lines");
+
+    await page.goto(address + "/settings/usage");
+    await page.waitForSelector("[data-list=events] .rows li");
+    await shot(page, size, "settings-usage");
+
+    await page.goto(address + "/");
+    await page.waitForSelector(".lane[data-line]");
+    await page.keyboard.press("Control+k");
+    await page.waitForSelector("[data-dialog=palette]");
+    await shot(page, size, "palette");
+    await page.keyboard.press("Escape");
+
+    await page.getByRole("button", { name: "Stop all lines" }).click();
+    await page.waitForSelector("[data-dialog=stop-all]");
+    await shot(page, size, "stop-all");
+    await page.keyboard.press("Escape");
+    // Closing the dialog gives the button its focus back. The next picture is of the page at rest.
+    await page.evaluate(() => document.activeElement?.blur());
+
+    // Sensei goes away: the pages keep what they had and say so.
+    stage.demo.fake.down = true;
+    await page.waitForSelector("[data-banner]", { timeout: 60_000 });
+    await shot(page, size, "sensei-unreachable");
+    await page.context().close();
+  } finally {
+    await stage.stop();
+  }
+}
+
+/** The demo with seventeen lines. */
+async function manyPages(browser, size) {
+  const stage = await startDemo("many");
+  try {
+    const page = await openPage(browser, size);
+    await page.goto(stage.address + "/");
+    await page.waitForSelector("[data-section]");
+    await shot(page, size, "floor-many");
+    await page.goto(stage.address + "/numbers?days=30");
+    await page.waitForSelector("[data-chart=out] svg");
+    await shot(page, size, "numbers-many");
+    await page.context().close();
+  } finally {
+    await stage.stop();
+  }
+}
+
+/** The first run: no sign-in, then Start, a try, and the plan. */
+async function firstPages(browser, size) {
+  const stage = await startDemo("first");
+  try {
+    const page = await openPage(browser, size);
+    await page.goto(stage.address + "/");
+    await page.waitForSelector("[data-page=sign-in]");
+    await shot(page, size, "sign-in");
+
+    await page.fill("input[type=password]", "amfs_made_up_key_for_the_demo_0001");
+    await page.click("[data-do=save-key]");
+    await page.waitForSelector(".steps");
+    await page.waitForSelector(".issues li");
+    await shot(page, size, "start-1-found");
+
+    await page.click("[data-shape=reproduce-first]");
+    await shot(page, size, "start-2-shape");
+
+    for (const number of [471, 472, 473]) await page.check(`[data-issue="${number}"]`);
+    await page.waitForFunction(() => document.querySelector(".trybar .tl span")?.textContent?.includes("$"));
+    await shot(page, size, "start-3-pick");
+
+    await page.click("[data-do=try]");
+    await page.waitForSelector("[data-try=running]");
+    await page.waitForSelector(".tryp svg");
+    await shot(page, size, "try-running");
+
+    await page.waitForSelector("[data-try=done]", { timeout: 120_000 });
+    await shot(page, size, "try-done");
+
+    await page.click("[data-do=turn-on]");
+    await page.waitForSelector("[data-dialog=plan] .plan-steps");
+    await shot(page, size, "plan");
+    await page.context().close();
+  } finally {
+    await stage.stop();
+  }
+}
+
+const browser = await openBrowser();
+try {
+  for (const size of SIZES) {
+    await floorPages(browser, size);
+    await manyPages(browser, size);
+    await firstPages(browser, size);
+  }
+} finally {
+  await browser.close();
+  removeHome();
+}
+
+console.log(`Saved ${saved.length} pictures in ${OUT}.`);
+for (const path of saved) console.log(`  ${path}`);
+if (sideways.length > 0) {
+  console.error("These pages scroll sideways:");
+  for (const one of sideways) console.error(`  ${one}`);
+  process.exitCode = 1;
+}

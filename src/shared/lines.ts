@@ -1,0 +1,74 @@
+/**
+ * What a line is, once its file under `lines/` has been read. The server
+ * builds these from the YAML; the pages only read them.
+ */
+
+/** How much a line may do by itself. `merge` is reserved and refused for now. */
+export type May = "propose_only" | "open_pull_requests";
+
+export type StartsWhen =
+  | { kind: "issue_labeled"; label: string }
+  | { kind: "schedule"; when: string; timezone: string | null }
+  | { kind: "by_hand" };
+
+/** A field of an input or an output: `text`, `number`, `boolean`, `list`, `object`, `any`, or a choice `a | b`. */
+export type FieldType = string;
+
+/** A station Sensei works: one step of the line's agent. */
+export interface AgentStation {
+  kind: "agent";
+  id: string;
+  name: string;
+  instructions: string;
+  /** In words. Null means the station always passes. */
+  passes_when: string | null;
+  changes_repo: boolean;
+  /** As written in the file. Null means Genba hands on the item and what the station before made. */
+  input: Record<string, string> | null;
+  /** Extra fields the station hands on. Only on a station that does not change the repository. */
+  output: Record<string, FieldType> | null;
+  /** The command that tests a change. Only on a station that changes the repository. */
+  check: string | null;
+  /** Whether the pull request opens as a draft. Only on a station that changes the repository. */
+  draft: boolean;
+  /** A fixed branch. Only on a line that starts on a schedule. */
+  branch: string | null;
+}
+
+/** A person approves the change of the station before it, before anything is pushed. */
+export interface PersonStation {
+  kind: "person";
+  id: string;
+  name: string;
+}
+
+export type Station = AgentStation | PersonStation;
+
+export interface Limits {
+  at_once: number;
+  /** Dollars. Null means no limit of its own. */
+  a_day: number | null;
+  a_month: number | null;
+  an_item: number | null;
+}
+
+export interface Line {
+  /** The file's name without its ending: stable, and what Sensei's names are made from. */
+  id: string;
+  /** Where the file is, from the folder Genba runs in: `lines/issues-to-prs.yaml`. */
+  file: string;
+  name: string;
+  /** `owner/name` on GitHub. */
+  repo: string;
+  starts_when: StartsWhen;
+  stations: Station[];
+  limits: Limits;
+  may: May;
+}
+
+/** Something wrong in a file a person can open, with the line to look at. */
+export interface Problem {
+  /** The line in the file, counted from 1. Null when it is about the whole file. */
+  line: number | null;
+  sentence: string;
+}

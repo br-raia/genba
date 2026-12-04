@@ -1,0 +1,396 @@
+/**
+ * Settings: this Genba (where it runs, its folder, the sign-in with no
+ * secret), the limits of every line, each line's text with its state, and
+ * the usage events with their switch.
+ */
+import { useMemo, useState, type ReactNode } from "react";
+import type { LimitView, SettingsResponse, SignedIn, TelemetryResponse, TelemetryState } from "../../shared/api.js";
+import { withQuery } from "../api.js";
+import { Link, useAct, useApp, useLacks, useRead } from "../ctx.js";
+import { count, eventData, eventWords, moment, money } from "../lib/format.js";
+import { to, type Route } from "../lib/route.js";
+import { Help, Lacks, Loading, PageProblem, Pager, ProblemLine, Seg, Switch } from "../ui.js";
+import { Head } from "./parts.js";
+
+type SettingsRoute = Extract<Route, { page: "settings" }>;
+
+const WINDOW = 30;
+
+/** A long list of lines, a part at a time, with a search. */
+function useWindow<T>(all: readonly T[], words: (one: T) => string): { shown: T[]; tools: ReactNode; more: ReactNode } {
+  const [typed, setTyped] = useState("");
+  const [most, setMost] = useState(WINDOW);
+  const fit = useMemo(() => {
+    const q = typed.trim().toLowerCase();
+    return q ? all.filter((one) => words(one).toLowerCase().includes(q)) : [...all];
+    // `words` is the same question on every draw.
+  }, [all, typed]);
+  return {
+    shown: fit.slice(0, most),
+    tools:
+      all.length > 8 ? <input className="find" type="search" value={typed} placeholder="Find a line" aria-label="Find a line" onChange={(event) => (setTyped(event.target.value), setMost(WINDOW))} /> : null,
+    more:
+      fit.length > most ? (
+        <div className="pager">
+          <span className="mute">
+            {most} of {fit.length} lines
+          </span>
+          <button type="button" className="btn small" onClick={() => setMost(most + WINDOW)}>
+            Show more
+          </button>
+        </div>
+      ) : fit.length === 0 ? (
+        <p className="nothing" style={{ padding: 18 }}>
+          No line fits that.
+        </p>
+      ) : null,
+  };
+}
+
+// ------------------------------------------------------------------ this Genba
+
+function ThisGenba({ settings }: { settings: SettingsResponse }) {
+  const { session, say } = useApp();
+  const noWho = useLacks("whoami");
+  const look = useAct();
+  const save = useAct();
+  const [key, setKey] = useState("");
+  const signIn = settings.sign_in;
+  const tone = signIn.state === "ok" || signIn.state === "demo" ? "done" : signIn.state === "unreachable" ? "ask" : "bad";
+  const word = { ok: "signed in", demo: "a demo", no_key: "no key", refused: "key refused", unreachable: "cannot be reached" }[signIn.state];
+  const from = signIn.key_from === "environment" ? "The key comes from SENSEI_API_KEY." : signIn.key_from === "sensei_command" ? "The key is the one the sensei command saved." : null;
+  return (
+    <div className="sets">
+      <div className="card">
+        <h3>This Genba</h3>
+        <dl className="facts">
+          <dt>Where it runs</dt>
+          <dd>{settings.where.sentence}</dd>
+          <dt>Its address</dt>
+          <dd className="mono">{settings.where.address}</dd>
+          <dt>Its folder</dt>
+          <dd className="mono">{session.dir}</dd>
+          <dt>Its own notes</dt>
+          <dd>
+            <span className="mono">{settings.data.folder}</span>
+            <Help label="What Genba keeps there">{settings.data.sentence}</Help>
+          </dd>
+          <dt>Version</dt>
+          <dd>{session.version}</dd>
+        </dl>
+      </div>
+      <div className="card" data-sign-in={signIn.state}>
+        <h3>
+          Sign-in to Sensei <span className={`pill ${tone}`}>{word}</span>
+        </h3>
+        <p className="say">{signIn.sentence}</p>
+        <dl className="facts">
+          {session.person?.name && (
+            <>
+              <dt>Signed in as</dt>
+              <dd>{session.person.name}</dd>
+            </>
+          )}
+          {session.project?.name && (
+            <>
+              <dt>Project</dt>
+              <dd>{session.project.name}</dd>
+            </>
+          )}
+          {signIn.sensei_url && (
+            <>
+              <dt>Sensei</dt>
+              <dd className="mono">{signIn.sensei_url}</dd>
+            </>
+          )}
+          {from && (
+            <>
+              <dt>The key</dt>
+              <dd>{from} It is never shown here.</dd>
+            </>
+          )}
+        </dl>
+        <Lacks sentence={noWho} />
+        {signIn.state !== "demo" && (
+          <form
+            className="keyform"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              const done = await save.run<SignedIn>("POST", "/api/session/key", { key: key.trim() });
+              if (!done) return;
+              setKey("");
+              say(done.sentence);
+            }}
+          >
+            <label className="field">
+              <span>Use another key</span>
+              <input className="input" type="password" autoComplete="off" value={key} placeholder="amfs_..." onChange={(event) => setKey(event.target.value)} />
+            </label>
+            <div className="row-btns" style={{ justifyContent: "flex-start" }}>
+              <button type="submit" className="btn" disabled={save.busy || key.trim() === ""}>
+                Save the key
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={look.busy}
+                onClick={async () => {
+                  const done = await look.run<SignedIn>("POST", "/api/session/look");
+                  if (done) say(done.sentence);
+                }}
+              >
+                Look for the sign-in again
+              </button>
+            </div>
+            <ProblemLine problem={save.problem ?? look.problem} />
+          </form>
+        )}
+      </div>
+      <div className="card">
+        <h3>Later</h3>
+        <p className="mute">{settings.team.sentence}</p>
+        <p className="mute">{settings.server.sentence}</p>
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ limits
+
+function Limit({ limit, moneyOf = true }: { limit: LimitView & { spent_usd?: number | null; reached?: boolean }; moneyOf?: boolean }) {
+  const spent = limit.spent_usd ?? null;
+  const share = limit.value && spent !== null ? Math.min(1, spent / limit.value) : null;
+  return (
+    <span title={limit.sentence}>
+      <span className="v">{limit.value === null ? "none" : moneyOf ? money(limit.value) : limit.value}</span>
+      {spent !== null && <small>{money(spent)} spent</small>}
+      {share !== null && (
+        <span className={`meter${limit.reached ? " full" : ""}`} role="img" aria-label={`${Math.round(share * 100)}% of the limit is spent`}>
+          <i style={{ width: `${Math.round(share * 100)}%` }} />
+        </span>
+      )}
+      {limit.value !== null && limit.kept_by === "genba" && <small>kept by Genba</small>}
+    </span>
+  );
+}
+
+function Limits({ settings }: { settings: SettingsResponse }) {
+  const lacks = useLacks("step_policy");
+  const list = useWindow(settings.limits, (one) => one.name);
+  return (
+    <>
+      <div className="list" data-list="limits">
+        <div className="list-tools">
+          <b>The limits of each line</b>
+          <Help label="Who keeps a limit">
+            Sensei keeps most limits, so they hold while Genba is closed. A limit kept by Genba holds only while Genba runs. Change a limit from the line itself.
+          </Help>
+          <span className="grow" />
+          {list.tools}
+        </div>
+        <div className="limits-row hd">
+          <span>Line</span>
+          <span>At once</span>
+          <span>An item</span>
+          <span>A day</span>
+          <span>A month</span>
+        </div>
+        {list.shown.map((one) => (
+          <div className="limits-row" key={one.line} data-line={one.line}>
+            <Link className="lnk" to={to.line(one.line, "now")}>
+              {one.name}
+            </Link>
+            <Limit limit={one.limits.at_once} moneyOf={false} />
+            <Limit limit={one.limits.an_item} />
+            <Limit limit={one.limits.a_day} />
+            <Limit limit={one.limits.a_month} />
+          </div>
+        ))}
+        {settings.limits.length === 0 && (
+          <p className="nothing" style={{ padding: 18 }}>
+            There is no line yet.
+          </p>
+        )}
+        {list.more}
+      </div>
+      <Lacks sentence={lacks} />
+    </>
+  );
+}
+
+// ------------------------------------------------------------------ lines
+
+const SYNC_TONE: Record<string, { tone: string; word: string }> = {
+  in_sync: { tone: "done", word: "on Sensei as written" },
+  not_pushed: { tone: "idle", word: "not on Sensei yet" },
+  file_changed: { tone: "ask", word: "changed here" },
+  sensei_changed: { tone: "ask", word: "changed on Sensei" },
+  both_changed: { tone: "ask", word: "changed in both" },
+  missing_on_sensei: { tone: "bad", word: "missing on Sensei" },
+  not_known: { tone: "idle", word: "not known" },
+};
+
+function Lines({ settings }: { settings: SettingsResponse }) {
+  const list = useWindow(settings.line_files, (one) => `${one.name ?? ""} ${one.file}`);
+  return (
+    <div className="list" data-list="lines">
+      <div className="list-tools">
+        <b>Each line and its text</b>
+        <Help label="Where lines are kept">A line is a text in the folder lines, beside where Genba runs. Open a line to read or change its text.</Help>
+        <span className="grow" />
+        {list.tools}
+      </div>
+      <ul className="rows">
+        {list.shown.map((one) => {
+          const look = one.problems.length > 0 ? { tone: "bad", word: count(one.problems.length, "problem") } : (SYNC_TONE[one.sync.state] ?? SYNC_TONE.not_known);
+          return (
+            <li key={one.id} style={{ gridTemplateColumns: "minmax(0, 1fr) 270px minmax(0, 1.1fr) auto" }} data-line={one.id}>
+              <Link className="ref ttl" to={to.line(one.id)}>
+                {one.name ?? one.id}
+              </Link>
+              <span className="mono" style={{ overflowWrap: "anywhere" }}>
+                {one.file}
+              </span>
+              <span className="state-said">
+                <span className={`pill ${look.tone}`}>{look.word}</span>
+                {(one.problems.length > 0 || one.sync.state !== "in_sync") && <span className="mute">{one.problems[0]?.sentence ?? one.sync.sentence}</span>}
+              </span>
+              <Link className="btn small" to={to.line(one.id)}>
+                Open its text
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+      {settings.line_files.length === 0 && (
+        <p className="nothing" style={{ padding: 18 }}>
+          There is no line yet.
+        </p>
+      )}
+      {list.more}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ usage events
+
+const PAGE = 25;
+const SENT_WORD: Record<string, string> = { sent: "sent", waiting: "waits to be sent", dropped: "not sent", kept_here: "kept here" };
+
+function Usage() {
+  const { say, now } = useApp();
+  const lacks = useLacks("usage_events");
+  const [cursors, setCursors] = useState<string[]>([]);
+  const events = useRead<TelemetryResponse>(withQuery("/api/telemetry", { limit: PAGE, cursor: cursors[cursors.length - 1] }), ["telemetry"]);
+  const act = useAct();
+  const state = events.data?.state;
+  if (!events.data || !state) return events.problem ? <PageProblem problem={events.problem} retry={events.reload} /> : <Loading what="Reading the usage events" />;
+  const offBy = state.off_by === "GENBA_TELEMETRY" ? "GENBA_TELEMETRY turned them off when Genba started." : state.off_by === "DO_NOT_TRACK" ? "DO_NOT_TRACK turned them off when Genba started." : null;
+  return (
+    <div className="sets">
+      <div className="card" data-usage={state.on ? "on" : "off"}>
+        <div className="usage-top">
+          <div>
+            <h3>
+              Usage events <span className={`pill ${state.on ? "done" : "idle"}`}>{state.on ? "on" : "off"}</span>
+            </h3>
+            <p className="say">{state.sentence}</p>
+          </div>
+          <Switch
+            on={state.on}
+            label="Record usage events"
+            disabled={!state.can_switch || act.busy}
+            change={async (on) => {
+              const done = await act.run<TelemetryState>("PUT", "/api/telemetry", { on });
+              if (done) say(done.sentence);
+            }}
+          />
+        </div>
+        {offBy && <p className="mute">{offBy} The switch cannot turn them on while it is set.</p>}
+        <ul className="collect">
+          <li>An event says what was done: a line was turned on, an item was answered, a page was opened.</li>
+          <li>It never holds the text of an issue, code, what you typed, a name, an email address or the Sensei key.</li>
+          <li>It holds the id of the line and of the station. If a line's name should stay private, turn them off.</li>
+        </ul>
+        <p style={{ marginTop: 10 }}>
+          <a className="lnk" href="/docs/telemetry.md" target="_blank" rel="noreferrer">
+            Read exactly what is in them (docs/telemetry.md)
+          </a>
+        </p>
+        <Lacks sentence={lacks} />
+        <ProblemLine problem={act.problem} />
+      </div>
+      <div className="list" data-list="events">
+        <div className="list-tools">
+          <b>What was recorded</b>
+          <span className="mute">
+            {state.recorded} recorded, {state.sent} sent{state.waiting > 0 ? `, ${state.waiting} wait` : ""}
+            {state.dropped > 0 ? `, ${state.dropped} not sent` : ""}
+          </span>
+          <span className="grow" />
+          {state.last_sent_at && <span className="mute">last sent {moment(state.last_sent_at, now)}</span>}
+        </div>
+        {events.data.items.length === 0 && (
+          <p className="nothing" style={{ padding: 18 }}>
+            {state.on ? "Nothing was recorded yet." : "Nothing is recorded while they are off."}
+          </p>
+        )}
+        <ul className="rows">
+          {events.data.items.map((event) => (
+            <li key={event.id} style={{ gridTemplateColumns: "96px 150px minmax(0, 1fr) 124px" }} data-event={event.kind}>
+              <span className="mute">{moment(event.at, now)}</span>
+              <b className="ttl">{eventWords(event.kind)}</b>
+              <span className="ttl mute" title={[event.line ? `line ${event.line}` : "", eventData(event.data)].filter(Boolean).join(", ")}>
+                {[event.line ? `line ${event.line}` : "", event.station ? `station ${event.station}` : "", eventData(event.data)].filter(Boolean).join(", ")}
+              </span>
+              <span className={`sent ${event.sent}`}>{SENT_WORD[event.sent] ?? event.sent}</span>
+            </li>
+          ))}
+        </ul>
+        <Pager
+          from={cursors.length * PAGE}
+          shown={events.data.items.length}
+          total={events.data.total}
+          unit="events"
+          back={cursors.length > 0 ? () => setCursors(cursors.slice(0, -1)) : null}
+          next={events.data.next ? () => setCursors([...cursors, events.data?.next as string]) : null}
+        />
+      </div>
+    </div>
+  );
+}
+
+export function SettingsPage({ route }: { route: SettingsRoute }) {
+  const settings = useRead<SettingsResponse>("/api/settings", ["settings", "session"]);
+  return (
+    <>
+      <Head title="Settings">
+        <Seg
+          label="Which settings to show"
+          on={route.tab}
+          tabs={[
+            { id: "genba", name: "This Genba", to: to.settings("genba") },
+            { id: "limits", name: "Limits", to: to.settings("limits") },
+            { id: "lines", name: "Lines", to: to.settings("lines") },
+            { id: "usage", name: "Usage events", to: to.settings("usage") },
+          ]}
+        />
+      </Head>
+      {route.tab === "usage" ? (
+        <Usage />
+      ) : !settings.data ? (
+        settings.problem ? (
+          <PageProblem problem={settings.problem} retry={settings.reload} />
+        ) : (
+          <Loading what="Reading the settings" />
+        )
+      ) : route.tab === "genba" ? (
+        <ThisGenba settings={settings.data} />
+      ) : route.tab === "limits" ? (
+        <Limits settings={settings.data} />
+      ) : (
+        <Lines settings={settings.data} />
+      )}
+    </>
+  );
+}

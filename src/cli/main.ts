@@ -1,0 +1,168 @@
+#!/usr/bin/env node
+/**
+ * The `genba` command. With nothing after it, it starts Genba in this
+ * folder and opens it in the browser. The few commands after it talk to
+ * Sensei directly and print one or two lines.
+ */
+import { spawn } from "node:child_process";
+import { existsSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { sendItem } from "../actions/items.js";
+import { pauseLine, resumeLine, stopAll } from "../actions/lines.js";
+import { startDemo } from "../demo/demo.js";
+import { Engine } from "../engine/engine.js";
+import { floor } from "../floor/lines.js";
+import { explain, Refusal } from "../refusal.js";
+import { GenbaServer } from "../server/server.js";
+import type { LineState } from "../shared/api.js";
+import { HELP, parseArgs, type Args, type Command } from "./args.js";
+
+/** The port Genba asks for first. */
+const USUAL_PORT = 4747;
+
+/** The package's own folder, whether this runs from `dist/` or from `src/`. */
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const VERSION = (createRequire(import.meta.url)(join(ROOT, "package.json")) as { version: string }).version;
+
+const STATE_WORDS: Record<LineState, string> = {
+  flowing: "flowing",
+  needs_person: "needs a person",
+  stopped: "stopped",
+  quiet: "quiet",
+  off: "off",
+  not_pushed: "not on Sensei",
+};
+
+function folderOf(args: Args): string {
+  const dir = resolve(args.dir ?? process.cwd());
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new Refusal("no_folder", `There is no folder ${dir}.`);
+  return dir;
+}
+
+function engineFor(dir: string): Engine {
+  return new Engine({ dir, dataDir: join(dir, ".genba"), demo: false, version: VERSION, env: process.env, home: homedir() });
+}
+
+/** Opens the address in the person's browser. The address is Genba's own, never text from elsewhere. */
+function openBrowser(address: string): void {
+  const [command, args] =
+    process.platform === "darwin" ? ["open", [address]] : process.platform === "win32" ? ["cmd", ["/c", "start", "", address]] : ["xdg-open", [address]];
+  try {
+    const child = spawn(command, args, { stdio: "ignore", detached: true });
+    child.on("error", () => undefined);
+    child.unref();
+  } catch {
+    // No browser to open: the address is printed, and that is enough.
+  }
+}
+
+async function serve(args: Args): Promise<void> {
+  const demo = args.demo ? await startDemo({ scene: args.demo, version: VERSION, env: process.env }) : null;
+  const engine = demo?.engine ?? engineFor(folderOf(args));
+  if (!demo) await engine.connect();
+  const server = new GenbaServer(engine, {
+    webDir: join(ROOT, "dist", "web"),
+    docsDir: join(ROOT, "docs"),
+    onProblem: (where, kind) => console.error(`Genba had a problem of its own at ${where} (${kind}).`),
+  });
+  let address: string;
+  try {
+    address = await server.listen(args.port ?? USUAL_PORT, args.port !== null);
+  } catch (thrown) {
+    demo?.stop();
+    throw thrown;
+  }
+  engine.start();
+
+  const { ctx } = engine;
+  const telemetry = ctx.telemetry.state();
+  console.log(`Genba is at ${address}`);
+  if (demo) console.log("This is a demo. Everything shown is made up, and nothing reaches Sensei.");
+  else if (ctx.signIn.state !== "ok") console.log(ctx.signIn.sentence);
+  if (!telemetry.on) console.log(telemetry.sentence);
+  else if (demo) console.log("Usage events are kept here so you can see them, and are never sent.");
+  else console.log(`${telemetry.sentence} Turn them off with GENBA_TELEMETRY=off.`);
+  if (args.open) openBrowser(address);
+
+  const stop = (): void => {
+    void server.close().then(() => {
+      if (demo) demo.stop();
+      else engine.close();
+      process.exit(0);
+    });
+  };
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+}
+
+/** The line a person named, by its id or by its name. */
+function lineNamed(engine: Engine, text: string): string {
+  const lines = engine.ctx.lines();
+  const found = lines.find((line) => line.id === text) ?? lines.find((line) => line.name.toLowerCase() === text.toLowerCase());
+  if (!found) throw new Refusal("not_found", `There is no line ${text} here. genba status lists the lines.`, 404);
+  return found.id;
+}
+
+async function act(args: Args, command: Exclude<Command, { name: "serve" | "help" | "version" }>): Promise<void> {
+  const engine = engineFor(folderOf(args));
+  try {
+    await engine.connect();
+    const { ctx } = engine;
+    if (ctx.signIn.state !== "ok") throw new Refusal("not_signed_in", ctx.signIn.sentence, 409);
+    // One look at Sensei, so what is said and what is refused go by how things are now.
+    await engine.watcher.round();
+    if (ctx.stale) throw new Refusal("sensei_unreachable", ctx.stale, 503);
+    switch (command.name) {
+      case "status": {
+        const lines = floor(ctx, { limit: 200, cursor: 0 }).items;
+        if (lines.length === 0) console.log("There are no lines in lines/ yet. Start genba to make one.");
+        const wide = Math.max(0, ...lines.map((line) => line.id.length));
+        for (const line of lines) console.log(`${line.id.padEnd(wide)}  ${STATE_WORDS[line.state].padEnd(14)}  ${line.sentence}`);
+        break;
+      }
+      case "send":
+        console.log((await sendItem(engine, lineNamed(engine, command.line), command.issue ?? undefined)).sentence);
+        break;
+      case "pause":
+        console.log((await pauseLine(engine, lineNamed(engine, command.line))).sentence);
+        break;
+      case "resume":
+        console.log((await resumeLine(engine, lineNamed(engine, command.line))).sentence);
+        break;
+      case "stop-all": {
+        const result = await stopAll(engine);
+        console.log(result.sentence);
+        for (const one of result.could_not) console.log(`${one.name}: ${one.sentence}`);
+        if (result.could_not.length > 0) process.exitCode = 1;
+        break;
+      }
+    }
+  } finally {
+    engine.close();
+  }
+}
+
+async function main(): Promise<void> {
+  const args = parseArgs(process.argv.slice(2));
+  if ("problem" in args) {
+    console.error(args.problem);
+    process.exitCode = 2;
+    return;
+  }
+  const { command } = args;
+  try {
+    if (command.name === "help") console.log(HELP);
+    else if (command.name === "version") console.log(VERSION);
+    else if (command.name === "serve") await serve(args);
+    else await act(args, command);
+  } catch (thrown) {
+    // A person reads this: one sentence, never a stack trace.
+    console.error(explain(thrown).sentence);
+    process.exitCode = 1;
+  }
+}
+
+void main();

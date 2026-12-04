@@ -1,0 +1,127 @@
+/**
+ * Trying a line on real items before it is on. Each tried item is a dry
+ * run on Sensei: the stations do their work, and nothing is pushed, opened
+ * or written on the issue. The estimate comes first, and is a ceiling.
+ */
+import { randomUUID } from "node:crypto";
+import type { TryEstimate, TryRequest, TryStarted, TryView } from "../shared/api.js";
+import type { KnownLine } from "../engine/context.js";
+import type { Engine } from "../engine/engine.js";
+import { count, money } from "../floor/lines.js";
+import { tryView } from "../floor/pages.js";
+import { look, push } from "../lines/plan.js";
+import { SHAPES } from "../lines/shapes.js";
+import { notFound, Refusal } from "../refusal.js";
+import { toProblem } from "../sensei/errors.js";
+import { issueInput } from "./items.js";
+import { mustLine } from "./lines.js";
+
+/** Sensei's own limit for an item when a line sets none. */
+const SENSEI_ITEM_USD = 5;
+
+/** What trying `items` items costs at most, when Sensei stops each at `each` dollars. */
+function ceiling(items: number, each: number, about: number | null): TryEstimate {
+  const atMost = Math.round(items * each * 100) / 100;
+  return {
+    items,
+    at_most_usd: atMost,
+    about_usd: about,
+    sentence:
+      `At most ${money(atMost)} for ${count(items, "item")}: Sensei stops each at ${money(each)}.` +
+      (about !== null ? ` Going by this line's last items, about ${money(about)}.` : ""),
+  };
+}
+
+function estimate(engine: Engine, line: KnownLine, items: number): TryEstimate {
+  const before = engine.ctx.store.recent(line.id).filter((item) => item.cost_usd > 0);
+  // With fewer than three finished items there is nothing honest to go by.
+  const about = before.length >= 3 ? Math.round((before.reduce((sum, item) => sum + item.cost_usd, 0) / before.length) * items * 100) / 100 : null;
+  return ceiling(items, line.line?.limits.an_item ?? SENSEI_ITEM_USD, about);
+}
+
+/** What a try would cost at most on a line made from a starting shape, before the line is made. */
+export function shapeEstimate(shape: string, items: unknown): TryEstimate {
+  const found = SHAPES.find((one) => one.id === shape);
+  if (!found) throw notFound("a starting shape of that name");
+  if (typeof items !== "number" || !Number.isInteger(items) || items < 1 || items > 5) {
+    throw new Refusal("bad_items", "Pick 1 to 5 issues to try the line on.");
+  }
+  return ceiling(items, found.limits.an_item ?? SENSEI_ITEM_USD, null);
+}
+
+export async function tryLine(engine: Engine, id: string, request: TryRequest): Promise<TryStarted> {
+  const { ctx } = engine;
+  const client = ctx.must();
+  const line = mustLine(engine, id);
+  if (!line.compiled || !line.line) throw new Refusal("line_has_problems", "The line's file has problems. Fix them, then try it.", 422, line.problems);
+  if (!line.compiled.takes_issue) {
+    throw new Refusal("nothing_to_try_on", "This line starts on a schedule and takes no issue, so there are no items to try it on.", 409);
+  }
+  const items = Array.isArray(request?.items) ? [...new Set(request.items)] : [];
+  if (items.length < 1 || items.length > 5 || !items.every((one) => Number.isInteger(one) && one > 0)) {
+    throw new Refusal("bad_items", "Pick 1 to 5 issues to try the line on.");
+  }
+  const cost = estimate(engine, line, items.length);
+  if (request.estimate_only === true) return { estimate: cost, try_id: null, sentence: cost.sentence };
+
+  // A try saves the stations on Sensei. On a line that is on, that would change what the line does.
+  if (line.record.on && line.record.pushed?.digest !== line.compiled.digest) {
+    throw new Refusal("line_changed", "The file changed since the line was turned on. Turn it on again or turn it off, then try it.", 409);
+  }
+  if (ctx.have.step_policy === null) await engine.abilities();
+  const compiled = mustLine(engine, id).compiled ?? line.compiled;
+  const now = ctx.now().toISOString();
+  const sensei = await look(client, compiled, ctx.have);
+  const saved = await push(client, compiled, sensei, ctx.have, now, false);
+  if (!line.record.on) ctx.data.setLine(id, { pushed: saved, on: false });
+  // The stations are on Sensei now. Read the lists again, or the line would look as if part of it were gone.
+  await engine.watcher.refreshLists();
+
+  const runs: Record<string, string> = {};
+  let stoppedBy: string | null = null;
+  for (const number of items) {
+    try {
+      const { input } = await issueInput(engine, line, number);
+      const budget = line.line.limits.an_item !== null ? { usd: line.line.limits.an_item } : undefined;
+      const run = await client.start({ agent: compiled.parent, input, budget, policy: { dry_run: true } });
+      runs[String(number)] = run.id;
+      engine.watcher.take(run);
+    } catch (thrown) {
+      stoppedBy = thrown instanceof Refusal ? thrown.message : toProblem(thrown, "").message;
+      break;
+    }
+  }
+  const started = Object.keys(runs).length;
+  if (started === 0) throw new Refusal("try_not_started", stoppedBy ?? "Sensei did not start the try.", 409);
+  const record = { id: randomUUID(), line: id, at: now, runs, estimate: cost, told: false };
+  ctx.data.saveTry(record);
+  ctx.telemetry.record("line.tried", { line: id }, { phase: "started", items: started });
+  ctx.hub.changed("floor", `line:${id}`, `try:${record.id}`);
+  engine.watcher.soon();
+  return {
+    estimate: cost,
+    try_id: record.id,
+    sentence:
+      started === items.length
+        ? `The line is trying ${count(started, "item")}. Nothing will be opened.`
+        : `The line is trying ${started} of ${items.length} items. The rest did not start: ${stoppedBy}`,
+  };
+}
+
+/** A try as its page shows it. The first time it is seen finished, that is recorded once. */
+export function tryState(engine: Engine, id: string): TryView {
+  const { ctx } = engine;
+  const record = ctx.data.try(id);
+  const view = record ? tryView(ctx, record) : null;
+  if (!record || !view) throw notFound("a try of that id");
+  if (view.done && !record.told) {
+    const tally = (result: string): number => view.items.filter((item) => item.result === result).length;
+    ctx.data.saveTry({ ...record, told: true });
+    ctx.telemetry.record(
+      "line.tried",
+      { line: record.line },
+      { phase: "finished", items: view.items.length, would_open: tally("would_open"), stopped: tally("stopped"), failed: tally("failed"), usd: view.cost_usd, seconds: view.seconds },
+    );
+  }
+  return view;
+}
