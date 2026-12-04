@@ -99,6 +99,6 @@ Sending never holds anything up.
 
 ## Seeing them
 
-Every event that is kept is at `GET /api/telemetry` while Genba runs, with whether it was sent, and how many were recorded, sent, dropped and still wait. The Settings page will show the same when it is built.
+Every event that is kept is at `GET /api/telemetry` while Genba runs, with whether it was sent, and how many were recorded, sent, dropped and still wait. The Settings page shows the same, under Usage events.
 
 They are also in the two files named above. What you see there is exactly what is sent: there is no second list.
