@@ -10,7 +10,8 @@ import { detect, EVERYTHING } from "../sensei/abilities.js";
 import { SenseiClient } from "../sensei/client.js";
 import type { Limiter } from "../sensei/limiter.js";
 import { checkKey, findSignIn, looksLikeKey, looksLikeUrl, saveKey } from "../signin/config.js";
-import { pauseLine } from "../actions/lines.js";
+import { considerOffer } from "../actions/levels.js";
+import { judgeLine } from "../actions/stops.js";
 import { Context, type ContextOptions } from "./context.js";
 
 export interface EngineOptions extends ContextOptions {
@@ -51,8 +52,9 @@ export class Engine {
     this.#signedOut = options.demo && options.demoSignedOut === true;
     this.ctx = new Context(options);
     this.watcher = new Watcher(this.ctx, {
+      judge: (line) => judgeLine(this, line),
+      offer: (line) => considerOffer(this, line),
       ...options.watch,
-      onSameFailure: (line, why) => pauseLine(this, line.id, "itself", why).then(() => undefined),
     });
   }
 
