@@ -19,6 +19,7 @@ import type { Context, KnownLine } from "../engine/context.js";
 import { questionOf } from "./items.js";
 import { levelView, stopView } from "./levels.js";
 import { count, dotsOf, floorLine, lastDays, limitsOf, money, pausedOf, sourceOf } from "./lines.js";
+import { waitsView, whoWord } from "./people.js";
 import { brief, dayOf, isLive, type Bucket, type Item } from "./store.js";
 
 // ---------------------------------------------------------------- needs you
@@ -38,16 +39,19 @@ export function needsYou(ctx: Context, limit: number, cursor: number): NeedsYouR
     const line = question && !item.try ? lineOf(item.line) : undefined;
     if (!question || !line) continue;
     const station = line.stations.find((one) => one.id === item.station)?.name ?? "a station";
+    const waits = waitsView(ctx, item);
     needs.push({
       kind: "item",
       id: item.id,
       line: line.id,
       line_name: line.name,
       since: item.since,
-      sentence: `${brief(item).ref} waits for you at ${station}.`,
+      sentence: `${brief(item).ref} waits for ${whoWord(waits)} at ${station}.`,
       dots: line.stations.map((one) => (one.id === item.station ? "asks" : line.stations.indexOf(one) < line.stations.findIndex((s) => s.id === item.station) ? "done" : "idle")),
       item: brief(item),
       question,
+      waits_for: waits,
+      can_ask: ctx.have.ask_someone === true,
     });
   }
   for (const known of ctx.lines()) {
@@ -63,12 +67,17 @@ export function needsYou(ctx: Context, limit: number, cursor: number): NeedsYouR
     needs.push({ kind: "offer", id: offer.id, line: line.id, line_name: line.name, since: offer.at, sentence: offer.sentence, dots: dotsOf(line.stations), offer });
   }
   // The one that has waited longest comes first. An offer holds nothing up, so offers come after what does.
-  needs.sort((a, b) => Number(a.kind === "offer") - Number(b.kind === "offer") || (a.since ?? "").localeCompare(b.since ?? ""));
+  // What waits for someone else comes last: it is here to be seen, and can still be answered, but it is not yours to do.
+  const rank = (need: Need): number => (need.kind === "item" && !need.waits_for.you ? 2 : need.kind === "offer" ? 1 : 0);
+  needs.sort((a, b) => rank(a) - rank(b) || (a.since ?? "").localeCompare(b.since ?? ""));
+  const forOthers = needs.filter((need) => rank(need) === 2).length;
   return {
     items: needs.slice(cursor, cursor + limit),
     next: cursor + limit < needs.length ? String(cursor + limit) : null,
     total: needs.length,
     demo: ctx.demo,
+    for_you: needs.length - forOthers,
+    for_others: forOthers,
   };
 }
 
@@ -265,7 +274,7 @@ export function stationDetail(ctx: Context, line: KnownLine, stationId: string):
           : (instructions?.split(/(?<=[.!?])\s/)[0]?.trim() ?? null),
       passes_when: fileStation?.kind === "agent" ? fileStation.passes_when : null,
     },
-    waiting: here.filter((item) => item.state !== "working").map(brief),
+    waiting: here.filter((item) => item.state !== "working").map((item) => ({ ...brief(item), waits_for: item.state === "needs_person" ? waitsView(ctx, item) : null })),
     on_the_bench: here
       .filter((item) => item.state === "working")
       .map((item) => {

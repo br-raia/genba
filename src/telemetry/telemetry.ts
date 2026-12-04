@@ -35,6 +35,7 @@ const ALLOWED: Record<EventKind, readonly string[]> = {
   "line.tried": ["phase", "items", "would_open", "stopped", "failed", "usd", "seconds"],
   "item.sent": ["by"],
   "item.answered": ["decision", "waited_s"],
+  "item.asked": ["waited_s", "with_note", "handed", "people"],
   "item.said": [],
   "item.cancelled": [],
   "item.outcome": ["turned_out"],

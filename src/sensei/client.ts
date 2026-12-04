@@ -11,10 +11,12 @@ import { toProblem, type SenseiProblem } from "./errors.js";
 import { Limiter } from "./limiter.js";
 import type {
   Agent,
+  Asked,
   ClientEventsBody,
   ClientEventsKept,
   Definition,
   Me,
+  People,
   Repo,
   Rule,
   RuleSpec,
@@ -148,6 +150,11 @@ export class SenseiClient {
     return (await this.#read(() => this.#sdk.request<{ rules: Rule[] }>("GET", "/v1/rules"))).rules;
   }
 
+  /** The account's people, 200 at most. No address is in it. */
+  people(): Promise<People> {
+    return this.#read(() => this.#sdk.request<People>("GET", "/v1/people"));
+  }
+
   /** What Sensei kept of the usage events, so a person can see what was sent. */
   sentEvents(limit: number): Promise<unknown> {
     return this.#read(() => this.#sdk.request("GET", "/v1/client-events", { params: { client: "genba", limit } }));
@@ -171,6 +178,15 @@ export class SenseiClient {
   approve(id: string, guidance?: string): Promise<Run> {
     const body = guidance ? { guidance } : {};
     return this.#write(() => this.#sdk.request<Run>("POST", `/v1/runs/${seg(id)}/approve`, { body }));
+  }
+
+  /**
+   * Hands a waiting item's question to a person of the account. The id may
+   * be the item's: Sensei finds the step that waits. Sent once.
+   */
+  ask(id: string, person: string, note?: string): Promise<Asked> {
+    const body = note ? { person, note } : { person };
+    return this.#write(() => this.#sdk.request<Asked>("POST", `/v1/runs/${seg(id)}/ask`, { body }));
   }
 
   say(id: string, text: string): Promise<unknown> {

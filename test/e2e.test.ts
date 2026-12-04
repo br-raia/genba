@@ -11,8 +11,8 @@
 import { request } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FAKE_KEY } from "../src/fake/sensei.js";
-import type { Parts } from "../src/fake/world.js";
-import type { FloorLine, FloorResponse, ItemDetail, Need } from "../src/shared/api.js";
+import { USER_ID, type Parts } from "../src/fake/world.js";
+import type { AskOptions, FloorLine, FloorResponse, ItemDetail, Need, NeedsYouResponse } from "../src/shared/api.js";
 import { configFile } from "../src/signin/config.js";
 import { fakeWith, filesUnder, startGenba, tempDir, type Genba } from "./help.js";
 
@@ -28,6 +28,8 @@ const PRIVATE = {
   instructions: "Fix the issue.",
   file: "src/billing.ts",
   person: "Ana Lima",
+  teammate: "Dara Okafor",
+  note: "You wrote the ledger, says the PANGOLIN. Is half up right here?",
 };
 
 let open: Genba | undefined;
@@ -50,7 +52,7 @@ function listen(address: string): { text: () => string; stop: () => void } {
 
 describe.each<[string, Partial<Parts>]>([
   ["a Sensei with every part", {}],
-  ["Sensei as built today, with parts A and B", { me: false, pull_request: false, client_events: false }],
+  ["Sensei as built today, with parts A and B", { me: false, pull_request: false, client_events: false, people: false }],
 ])("Genba from end to end on %s", (_name, parts) => {
   it("makes a line, turns it on, sends items, answers one, pauses, and stops all lines", async () => {
     const printed: string[] = [];
@@ -61,6 +63,7 @@ describe.each<[string, Partial<Parts>]>([
     for (const number of [481, 482, 483, 484]) {
       fake.issue("acme/app", { number, title: `${PRIVATE.title} ${number}`, body: PRIVATE.body, author: "leo", comments: [{ author: "ana", body: PRIVATE.comment }] });
     }
+    const dara = fake.person({ name: PRIVATE.teammate }).id;
     const home = tempDir("genba-test-home-");
     const genba = await startGenba(fake, { home });
     open = genba;
@@ -89,7 +92,7 @@ describe.each<[string, Partial<Parts>]>([
     const stream = listen(genba.address);
 
     const abilities = (await ok("GET", "/api/abilities")).abilities as { id: string; have: boolean | null; sentence: string }[];
-    expect(abilities.filter((one) => one.have === false).map((one) => one.id)).toEqual(full ? [] : ["whoami", "usage_events"]);
+    expect(abilities.filter((one) => one.have === false).map((one) => one.id)).toEqual(full ? [] : ["whoami", "usage_events", "ask_someone"]);
 
     // ---- a line from a starting shape
     const shapes = await ok("GET", "/api/shapes");
@@ -169,6 +172,32 @@ describe.each<[string, Partial<Parts>]>([
     expect(first.change).toMatchObject({ files: [{ path: PRIVATE.file, added: 4, removed: 1 }] });
     expect(fake.world.pulls.size).toBe(0);
 
+    // ---- the other's question is handed to someone else, where Sensei can do that
+    const askPath = `/api/items/${idOf("#483")}/ask`;
+    if (full) {
+      expect(first.can.ask).toBe(true);
+      const options = (await ok("GET", askPath)) as AskOptions;
+      expect(options.people.map((person) => [person.label, person.you, person.asked_now])).toEqual([["Ana Lima", true, true], [PRIVATE.teammate, false, false]]);
+      const asked = await ok("POST", askPath, { person: dara, note: PRIVATE.note });
+      expect(asked).toMatchObject({ sentence: "Dara Okafor was asked.", waits_for: { you: false, name: PRIVATE.teammate } });
+      expect(fake.world.events.get(Object.values(fake.world.runs.get(idOf("#483"))!.children).at(-1)!)!.at(-1)).toMatchObject({ kind: "asked", data: { user_id: dara, by: "genba", note: PRIVATE.note } });
+      // It stays in Needs you, after what waits for you, and is not counted.
+      const handed = (await ok("GET", "/api/needs-you")) as NeedsYouResponse;
+      expect(handed).toMatchObject({ total: 2, for_you: 1, for_others: 1 });
+      expect(handed.items.map((need) => need.sentence)).toEqual(["#481 waits for you at Review.", "#483 waits for Dara Okafor at Review."]);
+      expect((await ok("GET", "/api/session")).needs_you).toBe(1);
+      expect((await item(idOf("#483"))).waits_for).toMatchObject({ you: false, sentence: "Dara Okafor was asked" });
+    } else {
+      // A Sensei without the routes: the action is not offered, and asking for it is one sentence.
+      expect(first.can.ask).toBe(false);
+      expect(needs.items.every((need) => need.kind === "item" && !need.can_ask && need.waits_for.you)).toBe(true);
+      const no = { code: "no_ask", sentence: "This Sensei cannot hand a waiting item's question to someone else yet." };
+      expect((await api("GET", askPath)).json.error).toEqual(no);
+      const refused = await api("POST", askPath, { person: dara });
+      expect(refused.status).toBe(409);
+      expect(refused.json.error).toEqual(no);
+    }
+
     // ---- one is approved: its pull request opens
     const approved = await ok("POST", `/api/items/${idOf("#481")}/answer`, { decision: "approve" });
     expect(approved.sentence).toBe("Sensei is pushing the change.");
@@ -177,10 +206,11 @@ describe.each<[string, Partial<Parts>]>([
     expect(out.state).toBe("out");
     expect(out.pull_request).toMatchObject(full ? { state: "open", number: 485 } : { state: "not_known" });
     expect([...fake.world.pulls.values()]).toMatchObject([{ where: "acme/app", draft: true, closes: 481 }]);
-    expect(await line()).toMatchObject({ state: "needs_person", on_the_line: 1, out_today: 1, sentence: "#483 waits for you at Review." });
+    expect(await line()).toMatchObject({ state: "needs_person", on_the_line: 1, out_today: 1, sentence: full ? "#483 waits for Dara Okafor at Review." : "#483 waits for you at Review." });
+    expect((await ok("GET", "/api/session")).needs_you).toBe(full ? 0 : 1);
     expect((await line()).week.at(-1)).toBe(1);
 
-    // ---- the other is told what to change, and goes round again
+    // ---- the other is told what to change, and goes round again (a person can still answer what they handed on)
     const corrected = await ok("POST", `/api/items/${idOf("#483")}/answer`, { decision: "correct", text: PRIVATE.guidance });
     expect(corrected.sentence).toBe("The station works on it again with what you said.");
     await pass(5);
@@ -247,9 +277,9 @@ describe.each<[string, Partial<Parts>]>([
     fake.advance(31);
     await engine.ctx.telemetry.flush(engine.ctx.client);
     engine.ctx.telemetry.save();
-    const shown = (await ok("GET", "/api/telemetry?limit=200")) as { items: { kind: string; sent: string }[]; state: { sent: number; waiting: number } };
+    const shown = (await ok("GET", "/api/telemetry?limit=200")) as { items: { kind: string; sent: string; data?: Record<string, unknown> }[]; state: { sent: number; waiting: number } };
     expect([...new Set(shown.items.map((event) => event.kind))].sort()).toEqual(
-      ["item.answered", "item.said", "item.sent", "limit.changed", "line.created", "line.paused", "line.resumed", "line.tried", "line.turned_off", "line.turned_on", "page.viewed", "shape.picked", "stop_all", ...(full ? [] : ["item.outcome"])].sort(),
+      ["item.answered", "item.said", "item.sent", "limit.changed", "line.created", "line.paused", "line.resumed", "line.tried", "line.turned_off", "line.turned_on", "page.viewed", "shape.picked", "stop_all", ...(full ? ["item.asked"] : ["item.outcome"])].sort(),
     );
     if (full) {
       expect(shown.state.waiting).toBe(0);
@@ -263,6 +293,10 @@ describe.each<[string, Partial<Parts>]>([
       for (const word of text.split(/\s+/).filter((one) => one.length > 5)) expect(events, `${what}: ${word}`).not.toContain(word);
     }
     expect(events).not.toMatch(/acme|@|https?:/);
+    // Who was asked is in no event: no name, no id of a person.
+    expect(events).not.toContain(dara);
+    expect(events).not.toContain(USER_ID);
+    if (full) expect(shown.items.filter((event) => event.kind === "item.asked")).toMatchObject([{ data: { with_note: true, handed: 1, people: 2 } }]);
 
     // ---- the key: in the sensei command's own file, and nowhere else
     const everywhere: [string, string][] = [

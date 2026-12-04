@@ -27,7 +27,7 @@ describe("what this Sensei can do", () => {
   it("finds every ability on a Sensei that has them all", async () => {
     const fake = fakeWith();
     const have = await detect(clientFor(fake));
-    expect(have).toEqual({ step_policy: true, sources: true, rules: true, whoami: true, pull_request_fate: null, usage_events: true });
+    expect(have).toEqual({ step_policy: true, sources: true, rules: true, whoami: true, pull_request_fate: null, usage_events: true, ask_someone: true });
   });
 
   it.each([
@@ -36,6 +36,7 @@ describe("what this Sensei can do", () => {
     ["rules", { rules: false }, "This Sensei cannot start a line from a label yet, so lines start by hand or on a schedule."],
     ["whoami", { me: false }, "This Sensei cannot say who you are or how much credit is left yet."],
     ["usage_events", { client_events: false }, "This Sensei does not take usage events yet, so Genba keeps them here and tries again later."],
+    ["ask_someone", { people: false }, "This Sensei cannot hand a waiting item's question to someone else yet."],
   ] as const)("says in one sentence what is missing without %s", async (id, parts, sentence) => {
     const fake = fakeWith({ parts });
     const engine = engineFor(fake);
@@ -63,7 +64,7 @@ describe("what this Sensei can do", () => {
     const fake = fakeWith();
     fake.down = true;
     const have = await detect(clientFor(fake));
-    expect(describeAbilities(have).map((ability) => ability.have)).toEqual([null, null, null, null, null, null]);
+    expect(describeAbilities(have).map((ability) => ability.have)).toEqual([null, null, null, null, null, null, null]);
     expect(describeAbilities(have)[1].sentence).toBe("Genba could not check whether this Sensei shows what waits in a repository.");
   });
 });

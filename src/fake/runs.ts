@@ -6,10 +6,17 @@
  */
 import type { LineStep, Run, RunItem, StepPolicy } from "../sensei/types.js";
 import { isFinished } from "../sensei/types.js";
+import { ASK_CAP, cleanNote, isPersonId, NOTE_MAX } from "../shared/ask.js";
 import { missingInput, policyProblem } from "./definitions.js";
 import { evaluate, resolve } from "./expr.js";
 import type { Kept, Pull, ScriptFile, StepScript, World } from "./world.js";
 import { PROJECT_ID, USER_ID } from "./world.js";
+
+/** A person's name as Sensei answers it: none when there is none, or when it is an email address. */
+export function publicName(name: string | null): string | null {
+  const text = name?.trim() ?? "";
+  return text && !/^\S+@\S+$/.test(text) ? text : null;
+}
 
 /** An answer that is not 2xx, in Sensei's error shape. */
 export class Refused extends Error {
@@ -81,7 +88,8 @@ export class Runs {
       step: options.step ?? null,
       step_item: null,
       schedule_id: options.schedule_id ?? null,
-      started_by: USER_ID,
+      // A step is started by whoever started the run it is a step of.
+      started_by: options.parent ? (options.parent.run.started_by ?? null) : world.keyMaker,
       outcome: null,
       outcome_note: null,
       outcome_at: null,
@@ -372,7 +380,8 @@ export class Runs {
     kept.run.status = "waiting";
     kept.run.waiting_for = what;
     kept.run.usage = { ...kept.run.usage, asked: ((kept.run.usage.asked as number | undefined) ?? 0) + 1 };
-    this.world.emit(kept.run.id, "waiting", data);
+    if (this.world.waitShowsAfter_s > 0) this.#later(kept, this.world.waitShowsAfter_s * 1000, () => this.world.emit(kept.run.id, "waiting", data));
+    else this.world.emit(kept.run.id, "waiting", data);
     this.#moved(kept);
   }
 
@@ -518,6 +527,69 @@ export class Runs {
     const answer: Run & { answered_step_of?: string; kept?: boolean } = { ...world.public(named), kept };
     if (leaf !== named) answer.answered_step_of = named.run.id;
     return answer;
+  }
+
+  /**
+   * Hands a waiting run's question to a person, as Sensei does: the checks
+   * in Sensei's order, an `asked` event on the timeline of the run that
+   * waits, at most five for one wait, and nothing written when that person
+   * is the one the run waits for already.
+   */
+  ask(id: string, person: unknown, note: unknown): { asked: { id: string; name: string | null }; run_id: string } {
+    const { world } = this;
+    if (!isPersonId(person)) throw new Refused(400, "missing_person", "Say who to ask, by their id.");
+    if (note !== undefined && note !== null && typeof note !== "string") throw new Refused(400, "invalid_note", "The note is text.");
+    const words = typeof note === "string" ? cleanNote(note) : "";
+    if ([...words].length > NOTE_MAX) throw new Refused(400, "invalid_note", `The note is at most ${NOTE_MAX} characters.`);
+    const named = this.get(id);
+    const waits = named.run.status === "waiting" || (named.run.status === "queued" && named.run.waiting_for === "step");
+    const leaf = waits ? this.#waitingLeaf(named) : named;
+    if (leaf.run.status !== "waiting" || (leaf.run.waiting_for !== "ask" && leaf.run.waiting_for !== "approval")) {
+      throw new Refused(409, "run_not_waiting", "The run is not waiting for an answer.");
+    }
+    const found = world.people.find((one) => one.id.toLowerCase() === person.toLowerCase() && !one.removed);
+    if (!found) throw new Refused(404, "person_not_found", "No such person in this account.");
+    if (found.role !== "admin" && found.role !== "developer") throw new Refused(409, "person_cannot_answer", "This person cannot answer a run.");
+    const events = world.events.get(leaf.run.id) ?? [];
+    const wait = events.findLastIndex((event) => event.kind === "waiting");
+    const told = events.filter((event) => event.kind === "waiting").length;
+    if (wait < 0 || told < ((leaf.run.usage.asked as number | undefined) ?? 0)) {
+      throw new Refused(409, "run_not_waiting", "The wait is not on the timeline yet. Ask again in a moment.");
+    }
+    const since = events.slice(wait + 1).filter((event) => event.kind === "asked");
+    const now = (since.at(-1)?.data.user_id as string | undefined) ?? leaf.run.started_by ?? null;
+    const answer = { asked: { id: found.id, name: publicName(found.name) }, run_id: leaf.run.id };
+    if (now === found.id) return answer;
+    if (since.length >= ASK_CAP) throw new Refused(429, "asked_too_often", "This wait was handed on five times.");
+    world.emit(leaf.run.id, "asked", { user_id: found.id, by_user_id: world.keyMaker, by: "genba", ...(words ? { note: words } : {}) });
+    return answer;
+  }
+
+  /**
+   * The account's people as `GET /v1/people` answers them: those not
+   * removed, by name with the case folded and then by id, the ones with no
+   * name last, 200 at most.
+   */
+  people(): { object: "list"; data: Record<string, unknown>[]; truncated: boolean } {
+    const { world } = this;
+    const maker = world.people.find((one) => one.id === world.keyMaker && !one.removed)?.id ?? null;
+    const all = world.people
+      .filter((one) => !one.removed)
+      .map((one) => ({ id: one.id, name: publicName(one.name), role: one.role }))
+      .sort((a, b) => {
+        if ((a.name === null) !== (b.name === null)) return a.name === null ? 1 : -1;
+        const [left, right] = [(a.name ?? "").toLowerCase(), (b.name ?? "").toLowerCase()];
+        return left < right ? -1 : left > right ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+      });
+    return {
+      object: "list",
+      data: all.slice(0, 200).map((one) => ({
+        ...one,
+        can: { change: one.role === "admin" || one.role === "developer", admin: one.role === "admin" },
+        you: one.id === maker,
+      })),
+      truncated: all.length > 200,
+    };
   }
 
   say(id: string, text: unknown): Record<string, unknown> {

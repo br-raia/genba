@@ -166,6 +166,35 @@ export interface Detail {
   waiting_since: string | null;
   /** Seconds it has waited for a person so far, from the events. Null when the events were not read. */
   waited_s: number | null;
+  /** Who the item waits for, from the events of the station run that waits. Null: it does not wait, or its events were not read. */
+  waits_for: WaitsFor | null;
+  /** The person who started the run that waits, when Sensei says. An item nobody handed on waits for them. */
+  started_by: string | null;
+}
+
+/** Who a waiting station run waits for, as Sensei defines it. */
+export interface WaitsFor {
+  /** The station run that waits. Its events say who was asked. */
+  run: string;
+  /** The person of the newest `asked` event after the newest `waiting` event, else the person who started the run. Null: Sensei named nobody. */
+  person: string | null;
+  /** When that person was asked. Null: nobody handed the question on in this wait. */
+  asked_at: string | null;
+  /** How often this wait was handed on. A new wait starts at none. */
+  handed: number;
+}
+
+/**
+ * Who a run waits for, from its events: the person of the newest `asked`
+ * after the newest `waiting`, else whoever started the run. An `asked`
+ * from before the newest `waiting` belongs to an older wait and counts for nothing.
+ */
+export function askedOf(events: RunEvent[], startedBy: string | null): Omit<WaitsFor, "run"> {
+  const wait = events.findLastIndex((event) => event.kind === "waiting");
+  const since = wait < 0 ? [] : events.slice(wait + 1).filter((event) => event.kind === "asked" && typeof event.data?.user_id === "string");
+  const newest = since.at(-1);
+  if (!newest) return { person: startedBy, asked_at: null, handed: 0 };
+  return { person: (newest.data.user_id as string).slice(0, 64), asked_at: newest.at ?? null, handed: since.length };
 }
 
 /** The item's own errors that end its steps without anyone saying no: Sensei stopped it at a limit. */
@@ -295,6 +324,8 @@ export function detail(run: Run, stations: StationRef[], now: Date, events: Map<
   const lines = stepLines(run);
   let waitedS: number | null = 0;
   let waitingSince: string | null = null;
+  let waitsFor: WaitsFor | null = null;
+  let startedBy: string | null = null;
   for (const child of children) {
     const asked = ((child.usage?.asked as number | undefined) ?? 0) > 0 || child.status === "waiting";
     if (!asked) continue;
@@ -302,6 +333,10 @@ export function detail(run: Run, stations: StationRef[], now: Date, events: Map<
     if (!read) {
       waitedS = null;
       continue;
+    }
+    if (child.status === "waiting") {
+      startedBy = cut(child.started_by ?? run.started_by, 64);
+      waitsFor = { run: child.id, ...askedOf(read, startedBy) };
     }
     const waited = waits(read, now.getTime());
     if (waitedS !== null) waitedS += waited.seconds;
@@ -414,6 +449,8 @@ export function detail(run: Run, stations: StationRef[], now: Date, events: Map<
     corrected,
     waiting_since: waitingSince,
     waited_s: waitedS,
+    waits_for: waitsFor,
+    started_by: startedBy,
   };
 }
 
