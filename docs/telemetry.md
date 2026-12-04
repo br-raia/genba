@@ -51,7 +51,14 @@ A batch of events also carries Genba's version and an install id. The install id
 | `line.turned_on` | A line was sent to Sensei and turned on. | `stations`, `starts`, `created`, `changed`, `removed` (how many things on Sensei) |
 | `line.turned_off` | A line was turned off. | nothing |
 | `line.paused` | A line was paused. | `by` (a person, or the line itself), `kept_on` (Sensei or Genba) |
-| `line.resumed` | A line was resumed. | `kept_on` |
+| `line.resumed` | A line was resumed. | `kept_on`, `after` (who had paused it: a person, the line itself, or Sensei), `stopped_s` (how long it stood) |
+| `line.stopped_itself` | A line stopped itself. | `kind` (the kind of failure, as Sensei codes it), `code` (the reason's code, when it has one), `reason` (code, text or none: what the reason was compared by, never the reason), `count` (how many in a row), `late` (the failures happened while Genba was closed), `kept_on` |
+| `level.offered` | Genba offered to let a line do more. Once for each offer, however often it is looked at. | `from`, `to` (the levels), `in_a_row`, `out`, `corrected`, `merged`, `closed`, `open` (how many) |
+| `level.accepted` | A person accepted an offer. | `from`, `to`, `waited_s`, `in_a_row` |
+| `level.declined` | A person declined an offer. | `from`, `to`, `waited_s` |
+| `level.lowered` | A person lowered what a line may do. | `from`, `to` |
+| `level.raised` | A person stepped a line up from only proposing. | `from`, `to` |
+| `command.used` | A command was run in a terminal. | `command` (its name from Genba's own list, such as push or may.accept, never what was typed after it), `ok` (whether it went through) |
 | `line.tried` | A try started or finished. | `phase`, `items`, `would_open`, `stopped`, `failed` (how many), `usd`, `seconds` |
 | `item.sent` | An item was sent by hand. | `by` |
 | `item.answered` | An item that waited for a person was answered. | `decision` (approve, correct or reject), `waited_s` |
@@ -59,7 +66,7 @@ A batch of events also carries Genba's version and an install id. The install id
 | `item.cancelled` | An item was cancelled. | nothing |
 | `item.outcome` | A person said how a pull request turned out. | `turned_out` (merged or closed) |
 | `stop_all` | Stop all lines was pressed. | `paused`, `could_not`, `still_working` (how many) |
-| `limit.changed` | A limit of a line was changed. | `limit` (which one), `value` (the new number) |
+| `limit.changed` | A limit of a line was changed, or the number of a rule in Settings. | `limit` (which one), `value` (the new number) |
 | `shape.picked` | A starting shape was picked. | `shape` |
 | `page.viewed` | A page was opened. | `page` (its name) |
 | `error.shown` | A page showed an error. | `code` (the error's code, never its sentence) |
