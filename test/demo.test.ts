@@ -1,0 +1,137 @@
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { answerItem } from "../src/actions/items.js";
+import { resumeLine } from "../src/actions/lines.js";
+import { startDemo, type Demo } from "../src/demo/demo.js";
+import { sceneOf } from "../src/demo/scenes.js";
+import { floor } from "../src/floor/lines.js";
+import { needsYou, numbers } from "../src/floor/pages.js";
+import { GenbaServer } from "../src/server/server.js";
+import { session, settings } from "../src/server/views.js";
+import { tempDir } from "./help.js";
+
+let demos: Demo[] = [];
+beforeEach(() => {
+  // The demo lays its past out around the time of day it starts at, so the tests start it at three in the afternoon.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 11, 4, 15, 0, 0));
+});
+afterEach(() => {
+  for (const demo of demos) demo.stop();
+  demos = [];
+  vi.useRealTimers();
+});
+
+async function demo(scene: "floor" | "many", env: Record<string, string> = {}): Promise<Demo> {
+  const started = await startDemo({ scene, version: "0.1.0", env, feed: false });
+  demos.push(started);
+  // What the command does on start: look at Sensei until every line's items are read.
+  let calm = 0;
+  for (let round = 0; calm < 3 && round < 80; round++) {
+    const before = started.fake.seen.length;
+    await started.engine.watcher.round();
+    calm = started.fake.seen.length - before <= 2 ? calm + 1 : 0;
+  }
+  return started;
+}
+
+describe("the demo", () => {
+  it("shows the three lines of the floor: one needs a person, one flows, one stopped itself", async () => {
+    const { engine } = await demo("floor");
+    const shown = floor(engine.ctx, { limit: 50, cursor: 0 });
+    expect(shown.demo).toBe(true);
+    expect(shown.counts).toMatchObject({ all: 3, needs_person: 1, flowing: 1, stopped: 1 });
+    const [issues, checks, bugs] = shown.items;
+
+    expect(issues).toMatchObject({ id: "issues-to-prs", name: "Issues to pull requests", repo: "acme/app", state: "needs_person", source: { kind: "github", label: "genba" }, week: [2, 3, 3, 5, 4, 6, 7] });
+    expect(issues.sentence).toBe("#482 waits for you at Review, and 1 more waits.");
+    expect(issues.needs).toMatchObject({ station: "review", item: { ref: "#482", title: "Discount rounds wrong" } });
+    expect(issues.stations.map((station) => station.name)).toEqual(["Triage", "Build", "Review"]);
+
+    expect(bugs).toMatchObject({ id: "bugs-reproduced-first", state: "flowing", out_today: 5, week: [1, 2, 4, 3, 4, 5, 5], source: { label: "bug" } });
+    expect(checks).toMatchObject({ id: "fix-failing-checks", state: "stopped", paused: { by: "itself" }, week: [3, 4, 2, 3, 1, 0, 0] });
+    expect(checks.sentence).toBe("This line stopped itself: Fix failed the same way three times. Look at the last item, then resume the line.");
+    expect(checks.stations.map((station) => station.name)).toEqual(["Read it", "Fix", "Review"]);
+  });
+
+  it("has what the other pages show: what needs someone, the numbers, an answer that works", async () => {
+    const { engine, fake } = await demo("floor");
+    const needs = needsYou(engine.ctx, 50, 0);
+    expect(needs.demo).toBe(true);
+    expect(needs.items.map((need) => need.kind).sort()).toEqual(["item", "item", "line"]);
+    const asked = needs.items.find((need) => need.kind === "item" && need.item.ref === "#485");
+    expect(asked).toMatchObject({ question: { station: "triage" } });
+
+    const week = numbers(engine.ctx, 7, null);
+    expect(week.out_each_day.map((day) => day.out)).toEqual([6, 9, 9, 11, 9, 11, 12]);
+    expect(week.where_items_go.came_out).toBe(67);
+
+    const waits = needs.items.find((need) => need.kind === "item" && need.item.ref === "#482");
+    await answerItem(engine, waits!.id, { decision: "approve" });
+    // The push takes the fake a few seconds of its own clock.
+    fake.advance(60);
+    for (let round = 0; round < 3; round++) await engine.watcher.round();
+    expect(engine.ctx.store.get(waits!.id)?.state).toBe("out");
+    expect((await resumeLine(engine, "fix-failing-checks")).ok).toBe(true);
+    expect(floor(engine.ctx, { limit: 50, cursor: 0 }).counts.stopped).toBe(0);
+  });
+
+  it("shows seventeen lines in the larger one, paged and searchable", async () => {
+    const { engine } = await demo("many");
+    const all = floor(engine.ctx, { limit: 200, cursor: 0 });
+    expect(all.total).toBe(17);
+    expect(all.counts).toEqual({ all: 17, needs_person: 2, stopped: 1, flowing: 12, quiet: 2, off: 0, not_pushed: 0 });
+    // Seven days of each line are there, though the account's newest 200 runs hold only the last few.
+    for (const line of all.items) expect(line.week, line.id).toEqual(sceneOf("many").lines.find((one) => one.id === line.id)?.week);
+    expect(numbers(engine.ctx, 7, null).out_each_day.map((day) => day.out)).toEqual([33, 35, 38, 43, 46, 47, 59]);
+    expect(new Set(all.items.map((line) => line.repo))).toEqual(new Set(["acme/app", "acme/web", "acme/billing", "acme/docs"]));
+    expect(sceneOf("many").lines).toHaveLength(17);
+
+    const first = floor(engine.ctx, { limit: 5, cursor: 0 });
+    expect(first).toMatchObject({ total: 17, next: "5" });
+    expect(first.items.map((line) => line.state)).toEqual(["needs_person", "needs_person", "stopped", "flowing", "flowing"]);
+    expect(first.items).toHaveLength(5);
+    const last = floor(engine.ctx, { limit: 5, cursor: 15 });
+    expect(last.items).toHaveLength(2);
+    expect(last.next).toBeNull();
+    expect(floor(engine.ctx, { limit: 50, cursor: 0, state: "quiet" }).total).toBe(2);
+    expect(floor(engine.ctx, { limit: 50, cursor: 0, q: "billing" }).items.map((line) => line.repo)).toEqual(["acme/billing", "acme/billing", "acme/billing", "acme/billing"]);
+  });
+
+  it("is marked as a demo everywhere, takes no key, and looks for none", async () => {
+    // A key in the environment is not looked at: the demo talks to the fake in this process.
+    const { engine, fake, dir } = await demo("floor", { SENSEI_API_KEY: "amfs_a_real_looking_key_that_must_not_be_used_0000", SENSEI_RUNS_URL: "https://runs.example.invalid" });
+    const server = new GenbaServer(engine, { webDir: tempDir() });
+    const address = await server.listen(0);
+    try {
+      const shown = session(engine.ctx, address, server.token);
+      expect(shown).toMatchObject({ demo: true, credits_usd: 212.4, person: { name: "Ana Lima" }, sign_in: { state: "demo", sentence: "This is a demo. Everything shown is made up, and nothing reaches Sensei.", key_from: null } });
+      expect(settings(engine.ctx, address)).toMatchObject({ sign_in: { state: "demo" }, telemetry: { never_sent: true } });
+      for (const path of ["/api/session", "/api/floor", "/api/needs-you", "/api/numbers", "/api/settings", "/api/items", "/api/telemetry"]) {
+        const answer = await fetch(`${address}${path}`);
+        expect(answer.status, path).toBe(200);
+        expect(answer.headers.get("x-genba-demo"), path).toBe("1");
+        expect(await answer.text()).not.toContain("amfs_a_real_looking_key");
+      }
+      const refused = await fetch(`${address}/api/session/key`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-genba-token": server.token },
+        body: JSON.stringify({ key: "amfs_a_real_looking_key_that_must_not_be_used_0000" }),
+      });
+      expect(refused.status).toBe(409);
+      expect(((await refused.json()) as { error: { sentence: string } }).error.sentence).toBe("This is a demo, so it takes no key. Start Genba without --demo to sign in.");
+    } finally {
+      await server.close();
+    }
+    // Everything it asked went to the fake, with the fake's own made-up key.
+    expect(engine.ctx.client?.url).toBe("https://sensei.demo.invalid");
+    expect(fake.seen.length).toBeGreaterThan(50);
+    expect(fake.key).not.toContain("real_looking");
+    // Its lines and data are in a folder of its own, away from the person's, and it is removed at the end.
+    expect(dir.startsWith(homedir())).toBe(false);
+    expect(existsSync(dir)).toBe(true);
+    demos.pop()?.stop();
+    expect(existsSync(dir)).toBe(false);
+  });
+});
