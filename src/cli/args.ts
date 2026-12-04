@@ -1,9 +1,10 @@
 /**
- * Reads what was typed after `genba`. Small on purpose: a handful of flags
- * and five commands, and a plain sentence for anything else.
+ * Reads what was typed after `genba`. Small on purpose: a handful of flags,
+ * the commands, and a plain sentence for anything else.
  */
 import { SCENE_NAMES, type SceneName } from "../demo/scenes.js";
 import { bindProblem } from "../server/safety.js";
+import { isLevel, LEVELS, type Level } from "../shared/rules.js";
 
 export type Command =
   | { name: "serve" }
@@ -12,6 +13,16 @@ export type Command =
   | { name: "pause"; line: string }
   | { name: "resume"; line: string }
   | { name: "stop-all" }
+  | { name: "needs" }
+  | { name: "answer"; item: string; decision: "approve" | "correct" | "reject"; text: string }
+  | { name: "people" }
+  | { name: "ask"; item: string; person: string; note: string }
+  | { name: "plan"; line: string }
+  | { name: "push"; line: string; yes: boolean }
+  | { name: "try"; line: string; issues: number[]; yes: boolean }
+  | { name: "numbers"; line: string }
+  | { name: "may"; line: string; act: "show" | "accept" | "decline" | "raise"; yes: boolean }
+  | { name: "may"; line: string; act: "lower"; to: Level | null; yes: boolean }
   | { name: "help" }
   | { name: "version" };
 
@@ -27,11 +38,29 @@ export interface Args {
 
 export const HELP = `genba                      start Genba here and open it in the browser
 genba status               say how each line is doing
+genba needs                list what waits for you
+genba answer <item> approve|correct|reject [words]
+                           answer an item that waits
+genba people               list who can be asked about an item that waits
+genba ask <item> <person> [note words]
+                           hand an item's question to someone else
 genba send <line> <issue>  send one issue to a line
 genba pause <line>         pause a line
-genba resume <line>        resume a line
+genba resume <line>        start a line again, also one that stopped itself
 genba stop-all             pause every line
+genba plan <line>          check a line's file against Sensei
+genba push <line>          show the plan, ask, then send the line to Sensei
+genba try <line> <issue>...
+                           try a line on 1 to 5 issues, opening nothing
+genba numbers <line>       say a line's numbers
+genba may <line>           say what a line may do, and the offer if it has one
+genba may <line> accept    say yes to the offer
+genba may <line> decline   say no to the offer
+genba may <line> lower [level]
+                           let the line do less
+genba may <line> raise     step up from only proposing
 
+  --yes            do not ask before a change
   --dir <folder>   the folder with lines/ in it (default: this folder)
   --port <number>  the port to listen on (default: 4747, or the next free one)
   --demo           show a made-up floor, with no Sensei key
@@ -40,12 +69,21 @@ genba stop-all             pause every line
   --no-open        do not open the browser
   --version        say which Genba this is`;
 
-const COMMANDS = ["status", "send", "pause", "resume", "stop-all"];
+const COMMANDS = ["status", "send", "pause", "resume", "stop-all", "needs", "answer", "people", "ask", "plan", "push", "try", "numbers", "may"];
+/** The commands that ask before they change something, so `--yes` goes with them. */
+const ASKING = ["push", "try", "may"];
+const DECISIONS = ["approve", "correct", "reject"] as const;
+
+function issueOf(text: string): number | null {
+  const number = Number(text.replace(/^#/, ""));
+  return Number.isInteger(number) && number >= 1 ? number : null;
+}
 
 /** What was asked for, or a sentence that says why it cannot be read. */
 export function parseArgs(argv: string[]): Args | { problem: string } {
   const args: Args = { command: { name: "serve" }, dir: null, port: null, demo: null, open: true };
   const words: string[] = [];
+  let yes = false;
   for (let at = 0; at < argv.length; at++) {
     const [flag, joined] = argv[at].startsWith("--") ? splitFlag(argv[at]) : [argv[at], undefined];
     const value = (): string | undefined => joined ?? argv[++at];
@@ -58,6 +96,10 @@ export function parseArgs(argv: string[]): Args | { problem: string } {
         return { ...args, command: { name: "version" } };
       case "--no-open":
         args.open = false;
+        break;
+      case "--yes":
+      case "-y":
+        yes = true;
         break;
       case "--demo": {
         const scene = joined ?? "floor";
@@ -88,16 +130,47 @@ export function parseArgs(argv: string[]): Args | { problem: string } {
         words.push(flag);
     }
   }
+  const [name, line, issue, ...more] = words;
+  if (yes && !ASKING.includes(name ?? "")) return { problem: "--yes goes with genba push, genba try and genba may." };
   if (words.length === 0) return args;
 
-  const [name, line, issue, ...more] = words;
   if (!COMMANDS.includes(name)) return { problem: `Genba does not know the command ${name}. Try genba --help.` };
   if (args.demo) return { problem: "A demo has nothing on Sensei to act on. Leave out --demo." };
-  if (name === "status" || name === "stop-all") {
+  if (name === "ask") {
+    if (!line || !issue) return { problem: "Say which item and who to ask: genba ask <item> <person> [note words]. Put a name of two words in quotes." };
+    return { ...args, command: { name, item: line, person: issue, note: more.join(" ").trim() } };
+  }
+  if (name === "status" || name === "stop-all" || name === "needs" || name === "people") {
     if (line !== undefined) return { problem: `genba ${name} takes nothing after it.` };
     return { ...args, command: { name } };
   }
-  if (!line) return { problem: `Say which line: genba ${name} <line>${name === "send" ? " <issue>" : ""}` };
+  if (name === "answer") {
+    const decision = DECISIONS.find((one) => one === issue);
+    if (!line || !decision) return { problem: "Say which item and what to answer: genba answer <item> approve|correct|reject [words]" };
+    const text = more.join(" ").trim();
+    if (decision === "correct" && !text) return { problem: "Say what to change after correct." };
+    return { ...args, command: { name, item: line, decision, text } };
+  }
+  if (!line) return { problem: `Say which line: genba ${name} <line>${name === "send" ? " <issue>" : name === "try" ? " <issue>..." : ""}` };
+  if (name === "try") {
+    const issues = [issue, ...more].flatMap((one) => (one === undefined ? [] : [issueOf(one)]));
+    if (issues.length < 1 || issues.length > 5 || issues.some((one) => one === null)) return { problem: "Give 1 to 5 issue numbers after the line, such as 482 483." };
+    return { ...args, command: { name, line, issues: issues as number[], yes } };
+  }
+  if (name === "may") {
+    if (issue === undefined) {
+      if (yes) return { problem: "genba may <line> only looks. --yes goes with accept, lower and raise." };
+      return { ...args, command: { name, line, act: "show", yes } };
+    }
+    if (issue === "lower") {
+      if (more.length > 1 || (more[0] !== undefined && !isLevel(more[0]))) return { problem: `Say which level to lower it to: ${LEVELS.join(", ")}.` };
+      return { ...args, command: { name, line, act: "lower", to: (more[0] as Level | undefined) ?? null, yes } };
+    }
+    if ((issue !== "accept" && issue !== "decline" && issue !== "raise") || more.length > 0) {
+      return { problem: "After the line say accept, decline, lower or raise." };
+    }
+    return { ...args, command: { name, line, act: issue, yes } };
+  }
   if (name === "send") {
     if (more.length > 0) return { problem: "genba send takes a line and one issue number." };
     if (issue === undefined) return { ...args, command: { name, line, issue: null } };
@@ -106,7 +179,8 @@ export function parseArgs(argv: string[]): Args | { problem: string } {
     return { ...args, command: { name, line, issue: number } };
   }
   if (issue !== undefined) return { problem: `genba ${name} takes one line.` };
-  return { ...args, command: { name: name as "pause" | "resume", line } };
+  if (name === "push") return { ...args, command: { name, line, yes } };
+  return { ...args, command: { name: name as "pause" | "resume" | "plan" | "numbers", line } };
 }
 
 function splitFlag(text: string): [string, string | undefined] {

@@ -7,6 +7,7 @@ import type { Schedule } from "@senselab-ai/sensei";
 import type { SignIn } from "../shared/api.js";
 import type { Line, Problem } from "../shared/lines.js";
 import { DataFolder, type LineRecord } from "../data/state.js";
+import type { KeptPeople } from "../floor/people.js";
 import { FloorStore } from "../floor/store.js";
 import { compile, type Compiled, type StationRef } from "../lines/compile.js";
 import { LinesFolder } from "../lines/folder.js";
@@ -73,10 +74,19 @@ export class Context {
     schedules: null,
     sources: null,
   };
+  /** The account's people, as last read. Null: not read, or Sensei has no such list. */
+  people: KeptPeople | null = null;
+  /** Names Sensei gave for people its list does not hold: the few asked from here beyond the 200 listed. Bounded. */
+  named = new Map<string, string | null>();
   /** When Genba last heard from Sensei. */
   read_at: string | null = null;
   /** Set while Sensei cannot be reached: what is shown may be old. */
   stale: string | null = null;
+  /** Lines Genba is trying to stop, where Sensei has not taken the pause yet: the line, and what Sensei said. */
+  readonly stopping = new Map<string, string>();
+
+  /** For each line: what is being done to it now, so the next thing waits its turn. */
+  #turns = new Map<string, Promise<unknown>>();
 
   #compiled = new Map<string, { text: string; policy: boolean; compiled: Compiled }>();
 
@@ -99,6 +109,25 @@ export class Context {
     });
     this.signIn = { state: "no_key", sentence: "Genba has no Sensei key yet. Save a key in Settings.", key_from: null, sensei_url: "" };
     this.folder.refresh();
+  }
+
+  /**
+   * Does one thing to a line at a time. Stopping a line, resuming it and
+   * changing what it may do each wait for the one before, so the second
+   * sees what the first did.
+   */
+  turn<T>(line: string, work: () => Promise<T>): Promise<T> {
+    const before = this.#turns.get(line) ?? Promise.resolve();
+    const mine = before.then(work, work);
+    const settled = mine.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.#turns.set(line, settled);
+    void settled.then(() => {
+      if (this.#turns.get(line) === settled) this.#turns.delete(line);
+    });
+    return mine;
   }
 
   /** The client, or a refusal a person can read when there is no sign-in. */

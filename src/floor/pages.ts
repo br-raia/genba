@@ -17,7 +17,9 @@ import type {
 import type { TryRecord } from "../data/state.js";
 import type { Context, KnownLine } from "../engine/context.js";
 import { questionOf } from "./items.js";
+import { levelView, stopView } from "./levels.js";
 import { count, dotsOf, floorLine, lastDays, limitsOf, money, pausedOf, sourceOf } from "./lines.js";
+import { waitsView, whoWord } from "./people.js";
 import { brief, dayOf, isLive, type Bucket, type Item } from "./store.js";
 
 // ---------------------------------------------------------------- needs you
@@ -37,30 +39,45 @@ export function needsYou(ctx: Context, limit: number, cursor: number): NeedsYouR
     const line = question && !item.try ? lineOf(item.line) : undefined;
     if (!question || !line) continue;
     const station = line.stations.find((one) => one.id === item.station)?.name ?? "a station";
+    const waits = waitsView(ctx, item);
     needs.push({
       kind: "item",
       id: item.id,
       line: line.id,
       line_name: line.name,
       since: item.since,
-      sentence: `${brief(item).ref} waits for you at ${station}.`,
+      sentence: `${brief(item).ref} waits for ${whoWord(waits)} at ${station}.`,
       dots: line.stations.map((one) => (one.id === item.station ? "asks" : line.stations.indexOf(one) < line.stations.findIndex((s) => s.id === item.station) ? "done" : "idle")),
       item: brief(item),
       question,
+      waits_for: waits,
+      can_ask: ctx.have.ask_someone === true,
     });
   }
   for (const known of ctx.lines()) {
     const line = lineOf(known.id);
     if (!line?.needs || line.needs.item !== null) continue;
-    needs.push({ kind: "line", id: line.id, line: line.id, line_name: line.name, since: line.needs.since, sentence: line.needs.sentence, dots: dotsOf(line.stations) });
+    needs.push({ kind: "line", id: line.id, line: line.id, line_name: line.name, since: line.needs.since, sentence: line.needs.sentence, dots: dotsOf(line.stations), stopped: line.stopped });
   }
-  // The one that has waited longest comes first.
-  needs.sort((a, b) => (a.since ?? "").localeCompare(b.since ?? ""));
+  for (const known of ctx.lines()) {
+    // An offer waits for a yes or a no. Nothing is raised until a person says so.
+    const offer = known.record.offer ? lineOf(known.id)?.offer : null;
+    const line = lineOf(known.id);
+    if (!offer || !line) continue;
+    needs.push({ kind: "offer", id: offer.id, line: line.id, line_name: line.name, since: offer.at, sentence: offer.sentence, dots: dotsOf(line.stations), offer });
+  }
+  // The one that has waited longest comes first. An offer holds nothing up, so offers come after what does.
+  // What waits for someone else comes last: it is here to be seen, and can still be answered, but it is not yours to do.
+  const rank = (need: Need): number => (need.kind === "item" && !need.waits_for.you ? 2 : need.kind === "offer" ? 1 : 0);
+  needs.sort((a, b) => rank(a) - rank(b) || (a.since ?? "").localeCompare(b.since ?? ""));
+  const forOthers = needs.filter((need) => rank(need) === 2).length;
   return {
     items: needs.slice(cursor, cursor + limit),
     next: cursor + limit < needs.length ? String(cursor + limit) : null,
     total: needs.length,
     demo: ctx.demo,
+    for_you: needs.length - forOthers,
+    for_others: forOthers,
   };
 }
 
@@ -75,13 +92,19 @@ function median(values: number[]): number | null {
   return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
+/** How many lines the fates of pull requests are listed for. */
+const FATE_LINES = 4;
+
 export function numbers(ctx: Context, days: number, lineId: string | null): NumbersResponse {
   const known = ctx.lines().filter((line) => line.record.pushed);
   const chosen = lineId ? known.filter((line) => line.id === lineId) : known;
   const names = lastDays(ctx.now(), days);
   const fate = ctx.have.pull_request_fate === true;
   const each = (day: string): Bucket[] => chosen.flatMap((line) => ctx.store.bucket(line.id, day) ?? []);
-  const sum = (buckets: Bucket[], key: "items" | "out" | "sent_back" | "stopped" | "usd" | "prs" | "merged" | "pr_usd" | "worked_s" | "waited_person_s" | "waited_other_s"): number =>
+  const sum = (
+    buckets: Bucket[],
+    key: "items" | "out" | "sent_back" | "stopped" | "usd" | "prs" | "merged" | "closed" | "open" | "checks_failing" | "pr_unknown" | "pr_usd" | "worked_s" | "waited_person_s" | "waited_other_s",
+  ): number =>
     buckets.reduce((total, bucket) => total + bucket[key], 0);
 
   const outEachDay: DayOut[] = [];
@@ -111,6 +134,28 @@ export function numbers(ctx: Context, days: number, lineId: string | null): Numb
       stations.set(station.name, into);
     }
   }
+
+  // What became of the pull requests, line by line. The few lines that opened the most are named, the rest counted.
+  const fates = chosen
+    .map((line) => {
+      const buckets = names.flatMap((day) => ctx.store.bucket(line.id, day) ?? []);
+      return {
+        id: line.id,
+        name: line.name,
+        opened: sum(buckets, "prs"),
+        merged: sum(buckets, "merged"),
+        closed: sum(buckets, "closed"),
+        open: sum(buckets, "open"),
+        checks_failing: sum(buckets, "checks_failing"),
+        not_known: sum(buckets, "pr_unknown"),
+      };
+    })
+    .filter((line) => line.opened > 0)
+    .sort((a, b) => b.opened - a.opened || a.name.localeCompare(b.name));
+  const opened = sum(all, "prs");
+  const merged = sum(all, "merged");
+  const closed = sum(all, "closed");
+  const open = sum(all, "open");
 
   const items = sum(all, "items");
   const working = sum(all, "worked_s");
@@ -147,6 +192,22 @@ export function numbers(ctx: Context, days: number, lineId: string | null): Numb
           ? `${share(working)} of an item's time is work, ${share(person)} is waiting for a person.`
           : "No item has finished in these days yet.",
     },
+    pull_requests: {
+      known: fate,
+      opened,
+      merged,
+      closed,
+      open,
+      checks_failing: sum(all, "checks_failing"),
+      not_known: sum(all, "pr_unknown"),
+      lines: fates.slice(0, FATE_LINES),
+      more_lines: Math.max(0, fates.length - FATE_LINES),
+      sentence: !fate
+        ? "This Sensei cannot say what became of a pull request yet."
+        : opened === 0
+          ? "No pull request was opened in these days."
+          : `Of ${count(opened, "pull request")}, ${merged} ${merged === 1 ? "was" : "were"} merged, ${closed} closed without merging, and ${open} ${open === 1 ? "is" : "are"} still open.`,
+    },
     built_from: {
       items,
       sentence: `Built from ${count(items, "item")} that finished in the last ${days} days. Sensei lists the newest 200 items of a line, so older ones are not counted.`,
@@ -160,6 +221,8 @@ export function lineDetail(ctx: Context, line: KnownLine): LineDetail {
   return {
     ...floorLine(ctx, line),
     definition: line.line,
+    level: levelView(ctx, line),
+    stops: [...(line.record.stops ?? [])].reverse().map(stopView),
     history: ctx.data.history(line.id).map(({ at, what, sentence }) => ({ at, what, sentence })),
   };
 }
@@ -211,7 +274,7 @@ export function stationDetail(ctx: Context, line: KnownLine, stationId: string):
           : (instructions?.split(/(?<=[.!?])\s/)[0]?.trim() ?? null),
       passes_when: fileStation?.kind === "agent" ? fileStation.passes_when : null,
     },
-    waiting: here.filter((item) => item.state !== "working").map(brief),
+    waiting: here.filter((item) => item.state !== "working").map((item) => ({ ...brief(item), waits_for: item.state === "needs_person" ? waitsView(ctx, item) : null })),
     on_the_bench: here
       .filter((item) => item.state === "working")
       .map((item) => {

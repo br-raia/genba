@@ -14,6 +14,7 @@ import { count, cut, itemTone, itemWord, lampTone, lineTone, moment, money, perc
 import { lettersIn } from "../lib/layout.js";
 import { to, type Route, type StationTab } from "../lib/route.js";
 import { Chips, Dialog, Help, Lacks, Loading, PageProblem, Pager, ProblemLine, Seg, Switch } from "../ui.js";
+import { MayTab } from "./May.js";
 import { PlanDialog } from "./parts.js";
 
 type StationRoute = Extract<Route, { page: "station" }>;
@@ -94,7 +95,9 @@ function Machine({ detail }: { detail: StationDetail }) {
   const room = Math.max(120, width - left - right - 56);
   const shown = detail.on_the_bench.slice(0, room >= 660 ? 3 : room >= 420 ? 2 : 1);
   // An item that asked a person a question waits beside the station until it is answered.
-  const asking = detail.waiting.find((item) => item.state === "needs_person");
+  // The one that waits for you comes before one that waits for someone else.
+  const asking = detail.waiting.find((item) => item.state === "needs_person" && !item.waits_for?.name) ?? detail.waiting.find((item) => item.state === "needs_person");
+  const askingWho = asking?.waits_for?.name ?? null;
   const many = Math.max(1, shown.length);
   const w = Math.min(222, Math.floor((room - (many - 1) * 12) / many));
   const start = left + 30 + Math.max(0, (room - (many * w + (many - 1) * 12)) / 2);
@@ -118,7 +121,8 @@ function Machine({ detail }: { detail: StationDetail }) {
             WAITING
           </text>
           {detail.waiting.slice(0, 5).map((item, at) => (
-            <a key={item.id} href={to.item(item.id)} onClick={open(to.item(item.id))} aria-label={`Open ${item.ref}`}>
+            <a key={item.id} href={to.item(item.id)} onClick={open(to.item(item.id))} aria-label={item.waits_for?.name ? `Open ${item.ref}, which waits for ${item.waits_for.name}` : `Open ${item.ref}`}>
+              {item.waits_for?.name && <title>{`${item.ref} waits for ${item.waits_for.name}`}</title>}
               <Crate x={24} y={64 + at * 30} c={item.state === "needs_person" ? C.ask : C.idle} s={20} />
               <text x="52" y={79 + at * 30} className="t12m">
                 {item.ref}
@@ -152,11 +156,11 @@ function Machine({ detail }: { detail: StationDetail }) {
               <rect x={start} y="64" width={w} height="200" rx="16" fill="#fffaf0" stroke={C.ask} strokeWidth="1.5" />
               <QuestionMark x={start + w / 2} y={128} />
               <text x={start + w / 2} y="176" className="t13b" textAnchor="middle">
-                {asking.ref} waits for an answer.
+                {askingWho ? cut(`${asking.ref} waits for ${askingWho}.`, lettersIn(w - 16, 7.4)) : `${asking.ref} waits for an answer.`}
               </text>
               <a href={to.needsYou(asking.id)} onClick={open(to.needsYou(asking.id))}>
-                <text x={start + w / 2} y="200" className="t12p" textAnchor="middle">
-                  Answer it
+                <text x={start + w / 2} y="200" className="t12p" textAnchor="middle" data-waits-for={askingWho ?? "you"}>
+                  {askingWho ? "Open it" : "Answer it"}
                 </text>
               </a>
             </>
@@ -729,7 +733,7 @@ export function StationPage({ route }: { route: StationRoute }) {
   const found = line.data;
   const here = found.stations.find((one) => one.id === station) ?? null;
   const tabTo = (tab: StationTab): string => (station ? to.station(route.line, station, tab) : tab === "now" && first ? to.station(route.line, first) : to.line(route.line, tab));
-  const miniW = Math.max(0, Math.min(560, width - 520));
+  const miniW = Math.max(0, Math.min(560, width - 590));
   const lineDrawn = miniW >= 260;
 
   return (
@@ -770,11 +774,12 @@ export function StationPage({ route }: { route: StationRoute }) {
           tabs={[
             { id: "now", name: "Now", to: tabTo("now") },
             { id: "history", name: "History", to: tabTo("history") },
+            { id: "may", name: "May do", to: tabTo("may") },
             { id: "rules", name: "Rules", to: tabTo("rules") },
           ]}
         />
       </div>
-      {found.stations.length > 1 && route.tab !== "rules" && (!lineDrawn || route.tab === "history") && (
+      {found.stations.length > 1 && route.tab !== "rules" && route.tab !== "may" && (!lineDrawn || route.tab === "history") && (
         <nav className="pick" aria-label="The stations of this line" style={{ marginBottom: 12 }}>
           {/* With room for it the line itself is drawn above, and its stations are the way to the others. */}
           {(lineDrawn ? [] : found.stations).map((one) => (
@@ -805,6 +810,7 @@ export function StationPage({ route }: { route: StationRoute }) {
           <Loading what="Reading the station" />
         ))}
       {route.tab === "history" && <History line={found} station={station} />}
+      {route.tab === "may" && <MayTab line={found} />}
       {route.tab === "rules" && <Editor line={found} />}
     </>
   );

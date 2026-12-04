@@ -5,6 +5,7 @@
 import type { ItemBrief, ItemDetail, ItemStation, Page, Question, StationRunState } from "../shared/api.js";
 import type { Context, KnownLine } from "../engine/context.js";
 import { sourceOf } from "./lines.js";
+import { waitsView, whoWord } from "./people.js";
 import { pullRequestView } from "./read.js";
 import { brief, isLive, type Item } from "./store.js";
 
@@ -76,7 +77,7 @@ export function questionOf(item: Item): Question | null {
   return item.detail?.question ?? plainQuestion(item);
 }
 
-function sentenceOf(item: Item, station: string | null): string {
+function sentenceOf(item: Item, station: string | null, who: string): string {
   const at = station ?? "a station";
   switch (item.state) {
     case "waiting_to_start":
@@ -84,7 +85,7 @@ function sentenceOf(item: Item, station: string | null): string {
     case "working":
       return `${at} is working on it.`;
     case "needs_person":
-      return `It waits for you at ${at}.`;
+      return `It waits for ${who} at ${at}.`;
     case "out":
       if (item.try) return item.detail?.change ? "A try: it would open a pull request. Nothing was opened." : "A try: it got through every station. Nothing was opened.";
       return item.pr_url ? "It came out as a pull request." : "It came out of the line.";
@@ -104,6 +105,7 @@ export function itemDetail(ctx: Context, item: Item): ItemDetail {
   const source = line ? sourceOf(ctx, line) : null;
   const pull = pullRequestView(item.pr_url, ctx.have.pull_request_fate === true ? (item.pull ?? undefined) : undefined, item.outcome);
   const finished = !isLive(item);
+  const waits = waitsView(ctx, item);
   const lasted = finished && item.finished_at ? (Date.parse(item.finished_at) - Date.parse(item.started_at)) / 1000 : null;
   // The wait was measured when the stations were read. An item that still waits has waited on since.
   const since = item.state === "needs_person" && item.detail?.waiting_since ? Math.max(0, Math.round((ctx.now().getTime() - Date.parse(item.detail.read_at)) / 1000)) : 0;
@@ -111,7 +113,7 @@ export function itemDetail(ctx: Context, item: Item): ItemDetail {
   return {
     ...brief(item),
     line_name: line?.name ?? item.line,
-    sentence: sentenceOf(item, stationName),
+    sentence: sentenceOf(item, stationName, whoWord(waits)),
     source: {
       kind: item.number !== null ? "github" : (source?.kind ?? "hand"),
       text: item.number !== null ? `Issue #${item.number}` : (source?.text ?? "By hand"),
@@ -126,8 +128,11 @@ export function itemDetail(ctx: Context, item: Item): ItemDetail {
     worked_s: item.worked_s,
     waited_s: measured ?? (lasted !== null && item.asked > 0 ? Math.max(0, Math.round(lasted - item.worked_s)) : null),
     read_at: item.detail && item.detail_print === item.fingerprint ? item.detail.read_at : null,
+    waits_for: item.state === "needs_person" ? waits : null,
     can: {
       answer: item.state === "needs_person",
+      // A person can still answer an item they handed to someone else.
+      ask: item.state === "needs_person" && !item.try && ctx.have.ask_someone === true,
       say: item.state === "working",
       cancel: isLive(item),
       // Only when Sensei does not know what became of the pull request, and nobody has said yet.

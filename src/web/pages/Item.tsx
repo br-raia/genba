@@ -8,11 +8,12 @@ import type { ChangeText, Done, ItemDetail, ItemDone, ItemStation } from "../../
 import { typingIn } from "../frame.js";
 import { Link, useAct, useApp, useLacks, useRead } from "../ctx.js";
 import { C, Glyph } from "../draw.js";
-import { count, duration, itemTone, itemWord, moment, money, since, stopTone } from "../lib/format.js";
+import { asksWord, count, duration, itemTone, itemWord, moment, money, since, stopTone, waitsTitle } from "../lib/format.js";
 import { needsYouKey } from "../lib/keys.js";
 import { to, type Route } from "../lib/route.js";
 import { Dialog, Loading, PageProblem, ProblemLine, Seg } from "../ui.js";
-import { AnswerButtons, ChangeCard, Checked, Journey, QuestionWords, type Pressed } from "./parts.js";
+import { AskButton, AskedLine } from "./Ask.js";
+import { AnswerButtons, ChangeCard, Checked, FateLine, Journey, QuestionWords, type Pressed } from "./parts.js";
 
 type ItemRoute = Extract<Route, { page: "item" }>;
 
@@ -85,10 +86,11 @@ function NowCard({ item, pressed, onCancel }: { item: ItemDetail; pressed: Press
       {asked && item.question ? (
         <>
           <h4>
-            Waits for you
+            {waitsTitle(item.waits_for)}
             {waited && waited !== "now" && <em>{waited}</em>}
           </h4>
           <QuestionWords question={item.question} />
+          <AskedLine waits={item.waits_for} />
           <div className="act-row">
             <AnswerButtons id={item.id} question={item.question} pressed={pressed} wide />
           </div>
@@ -110,11 +112,14 @@ function NowCard({ item, pressed, onCancel }: { item: ItemDetail; pressed: Press
           {item.can.say_outcome && <OutcomeBox item={item} />}
         </>
       )}
-      {item.can.cancel && (
-        <div className="row-btns" style={{ marginTop: 10 }}>
-          <button type="button" className="lnk danger" onClick={onCancel}>
-            Cancel this item
-          </button>
+      {(item.can.cancel || (asked && item.can.ask)) && (
+        <div className="row-btns under" style={{ marginTop: 10 }}>
+          {asked && item.can.ask && <AskButton id={item.id} name={item.ref} />}
+          {item.can.cancel && (
+            <button type="button" className="lnk danger" onClick={onCancel}>
+              Cancel this item
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -136,7 +141,7 @@ function Stops({ item }: { item: ItemDetail }) {
               <div className="st">
                 <i className="dot" style={{ background: C[look.tone] }} />
                 <b>{station.name}</b>
-                <span className={`pill ${look.tone}`}>{look.word ?? (station.state === "passed" ? "passed" : station.state)}</span>
+                <span className={`pill ${look.tone}`}>{station.state === "asks" ? asksWord(item.waits_for, 40) : (look.word ?? (station.state === "passed" ? "passed" : station.state))}</span>
                 <span className="grow" />
                 {station.tries > 1 && <span className="mute">{count(station.tries, "try", "tries")}</span>}
                 {station.seconds !== null && station.seconds > 0 && <span className="mute">{duration(station.seconds)}</span>}
@@ -248,7 +253,8 @@ function SenseiTab({ item }: { item: ItemDetail }) {
 
 export function ItemPage({ route }: { route: ItemRoute }) {
   const { say, now } = useApp();
-  const item = useRead<ItemDetail>(`/api/items/${enc(route.id)}`, [`item:${route.id}`]);
+  // What Sensei can do decides which actions an item has, so the item is read again when that changes.
+  const item = useRead<ItemDetail>(`/api/items/${enc(route.id)}`, [`item:${route.id}`, "abilities"]);
   const [pressed, setPressed] = useState<Pressed | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const cancel = useAct();
@@ -298,6 +304,7 @@ export function ItemPage({ route }: { route: ItemRoute }) {
         <>
           <div className="card route">
             <Journey item={found} />
+            {pull && <FateLine pull={pull} />}
             <div className="route-foot">
               <span>
                 <Glyph name="coin" s={14} c={C.mute} /> {money(found.cost_usd)}
@@ -309,11 +316,6 @@ export function ItemPage({ route }: { route: ItemRoute }) {
               {found.source.url && (
                 <a className="lnk" href={found.source.url} target="_blank" rel="noreferrer">
                   The issue
-                </a>
-              )}
-              {pull && (
-                <a className="lnk" href={pull.url} target="_blank" rel="noreferrer">
-                  The pull request{pull.number !== null ? ` #${pull.number}` : ""}
                 </a>
               )}
               {found.on_sensei && (

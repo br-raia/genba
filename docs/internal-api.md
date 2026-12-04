@@ -6,7 +6,7 @@ The API is for Genba's own pages. It is not a public API: it can change in any v
 
 The types of every request and answer are in `src/shared/api.ts`. The routes are one table in `src/server/routes.ts`. A test fails when a route is missing from this page.
 
-The examples are real answers. They were taken from Genba in front of its fake Sensei, with one line and four made-up issues. Long lists are cut to their first three entries and long text is cut with `...`.
+The examples are real answers. They were taken from Genba in front of its fake Sensei, with one line and four made-up issues. Long lists are cut to their first three entries and long text is cut with `...`. The examples of a line that stopped itself, of what a line may do and of what became of a pull request were taken from the demo, so their lines have the demo's names.
 
 ## What holds for every request
 
@@ -115,12 +115,17 @@ The status is 422.
 | `POST /api/lines/:line/send` | Puts one item on the line by hand. |
 | `POST /api/lines/:line/try` | Says what a try would cost, or tries the line on up to five items. |
 | `PATCH /api/lines/:line/limits` | Changes the line's limits. |
+| `GET /api/lines/:line/level/plan` | What changing what the line may do would change on Sensei. |
+| `POST /api/lines/:line/level` | Changes what the line may do: accepts its offer, lowers it, or steps up from only proposing. |
+| `POST /api/lines/:line/offer/decline` | Says no to the line's offer. |
 | `GET /api/tries/:id` | How a try is going, and what it found. |
 | `POST /api/stop-all` | Pauses every line. |
 | `GET /api/items` | The items of every line. |
 | `GET /api/items/:id` | One item: its stations, its question, its change, its pull request. |
 | `GET /api/items/:id/change` | The text of the item's change. |
 | `POST /api/items/:id/answer` | Answers an item that waits for a person. |
+| `GET /api/items/:id/ask` | Who can be asked about an item that waits, and who it waits for now. |
+| `POST /api/items/:id/ask` | Hands the item's question to someone else. |
 | `POST /api/items/:id/say` | Tells a working item something. |
 | `POST /api/items/:id/cancel` | Cancels an item. |
 | `POST /api/items/:id/outcome` | Says how a pull request turned out, when Sensei does not know. |
@@ -131,6 +136,7 @@ The status is 422.
 | `GET /api/sources/:id/items` | The open issues of a source. |
 | `GET /api/sources/:id/items/:number` | One issue with its body and comments. |
 | `GET /api/settings` | Where Genba runs, the sign-in, the limits, the files, the usage events. |
+| `PATCH /api/settings/rules` | Changes after how many items in a row a line is offered its next step. |
 | `GET /api/telemetry` | Every usage event recorded, and whether each was sent. |
 | `PUT /api/telemetry` | Turns usage events on or off. |
 | `POST /api/telemetry/seen` | Notes that a page was viewed or an error was shown. |
@@ -279,7 +285,8 @@ GET /api/abilities
       "have": null,
       "sentence": "Genba will know whether this Sensei says what became of a pull request once a line has an item."
     },
-    {"id": "usage_events", "have": true, "sentence": ""}
+    {"id": "usage_events", "have": true, "sentence": ""},
+    {"id": "ask_someone", "have": true, "sentence": ""}
   ]
 }
 ```
@@ -307,6 +314,11 @@ GET /api/abilities?again=1
       "id": "usage_events",
       "have": false,
       "sentence": "This Sensei does not take usage events yet, so Genba keeps them here and tries again later."
+    },
+    {
+      "id": "ask_someone",
+      "have": false,
+      "sentence": "This Sensei cannot hand a waiting item's question to someone else yet."
     }
   ]
 }
@@ -316,7 +328,7 @@ GET /api/abilities?again=1
 
 ### GET /api/floor
 
-Every line, lines that need someone first. Takes `limit` and `cursor`, `state` (`flowing`, `needs_person`, `stopped`, `quiet`, `off`, `not_pushed`) and `q` (found in the line's name, id or repository).
+Every line, lines that need someone first. A station that asks has `waits_for`: null when something on it waits for you, else who it waits for, as `Dara Okafor` or `Dara Okafor and 2 others`. `needs.for_you` is false when the first thing that waits on the line waits for someone else. `needs_you` counts what waits for you. Takes `limit` and `cursor`, `state` (`flowing`, `needs_person`, `stopped`, `quiet`, `off`, `not_pushed`) and `q` (found in the line's name, id or repository).
 
 `counts` counts every line, whatever was searched for. `week` is how many items came out on each of the last seven days, oldest first. `read_at` is when Genba last heard from Sensei, and `stale` is a sentence when it could not.
 
@@ -336,8 +348,8 @@ GET /api/floor
       "sentence": "#483 waits for you at Review, and 1 more waits.",
       "source": {"kind": "github", "text": "GitHub Issues", "label": "genba", "waiting": 0},
       "stations": [
-        {"id": "triage", "name": "Triage", "kind": "agent", "lamp": "idle", "on": 0, "items": []},
-        {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": []},
+        {"id": "triage", "name": "Triage", "kind": "agent", "lamp": "idle", "on": 0, "items": [], "waits_for": null},
+        {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": [], "waits_for": null},
         {
           "id": "review",
           "name": "Review",
@@ -371,7 +383,8 @@ GET /api/floor
               "started_at": "2026-12-04T10:04:00.000Z",
               "finished_at": null
             }
-          ]
+          ],
+          "waits_for": null
         }
       ],
       "on_the_line": 2,
@@ -422,7 +435,8 @@ GET /api/floor
         },
         "station": "review",
         "since": "2026-12-04T10:05:53.300Z",
-        "sentence": "#483 waits for you at Review."
+        "sentence": "#483 waits for you at Review.",
+        "for_you": true
       },
       "problems": []
     }
@@ -444,6 +458,72 @@ GET /api/floor?state=needs_person&q=issues&limit=1
 ```
 
 The answer has the same shape.
+
+A line that stopped itself has `paused.by` of `itself` and `stopped`: when, at which station, why in one sentence, how many failed in a row, the reason's code when it has one, whether the failures happened while Genba was closed (`late`), and the items. `stopping` is true while Genba is stopping the line and Sensei has not taken the pause yet. These are the fields of such a line that differ:
+
+```json
+{
+  "id": "fix-failing-checks",
+  "state": "stopped",
+  "sentence": "This line stopped itself: Fix failed the same way three times. Look at the last item, then resume the line.",
+  "paused": {
+    "by": "itself",
+    "since": "2026-12-04T18:18:34.594Z",
+    "sentence": "This line stopped itself: Fix failed the same way three times. Look at the last item, then resume the line."
+  },
+  "stopped": {
+    "at": "2026-12-04T18:18:34.594Z",
+    "station": "fix",
+    "sentence": "Fix failed the same way three times.",
+    "count": 3,
+    "code": null,
+    "late": false,
+    "items": [
+      {
+        "id": "00000000-0000-4000-8000-0000000000ed",
+        "ref": "#440"
+      },
+      {
+        "id": "00000000-0000-4000-8000-0000000000df",
+        "ref": "#431"
+      },
+      {
+        "id": "00000000-0000-4000-8000-0000000000d0",
+        "ref": "#424"
+      }
+    ]
+  },
+  "stopping": false
+}
+```
+
+`offer` is the open offer to let the line do more, with the line's numbers at the time it was made. `merged`, `closed` and `open` are `null` when this Sensei does not say what became of a pull request.
+
+```json
+{
+  "id": "bugs-reproduced-first",
+  "state": "flowing",
+  "offer": {
+    "id": "bugs-reproduced-first-o1",
+    "line": "bugs-reproduced-first",
+    "from": "asks",
+    "to": "draft",
+    "at": "2026-12-04T16:06:34.594Z",
+    "sentence": "The last 21 items came out without a correction. Let this line open a draft pull request without asking first?",
+    "rule": "Offered after 20 items in a row came out without a correction.",
+    "numbers": {
+      "in_a_row": 21,
+      "looked_at": 21,
+      "out": 21,
+      "corrected": 0,
+      "merged": 15,
+      "closed": 0,
+      "open": 6
+    }
+  }
+}
+```
+
 
 ## Lines
 
@@ -527,9 +607,9 @@ POST /api/lines
   "sentence": "This line is not on Sensei yet. Try it on a few items, then turn it on.",
   "source": {"kind": "github", "text": "GitHub Issues", "label": "genba", "waiting": null},
   "stations": [
-    {"id": "triage", "name": "Triage", "kind": "agent", "lamp": "idle", "on": 0, "items": []},
-    {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": []},
-    {"id": "review", "name": "Review", "kind": "person", "lamp": "idle", "on": 0, "items": []}
+    {"id": "triage", "name": "Triage", "kind": "agent", "lamp": "idle", "on": 0, "items": [], "waits_for": null},
+    {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": [], "waits_for": null},
+    {"id": "review", "name": "Review", "kind": "person", "lamp": "idle", "on": 0, "items": [], "waits_for": null}
   ],
   "on_the_line": 0,
   "out_today": 0,
@@ -621,8 +701,8 @@ GET /api/lines/issues-to-pull-requests
   "sentence": "#483 waits for you at Review, and 1 more waits.",
   "source": {"kind": "github", "text": "GitHub Issues", "label": "genba", "waiting": 0},
   "stations": [
-    {"id": "triage", "name": "Triage", "kind": "agent", "lamp": "idle", "on": 0, "items": []},
-    {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": []},
+    {"id": "triage", "name": "Triage", "kind": "agent", "lamp": "idle", "on": 0, "items": [], "waits_for": null},
+    {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": [], "waits_for": null},
     {
       "id": "review",
       "name": "Review",
@@ -656,7 +736,8 @@ GET /api/lines/issues-to-pull-requests
           "started_at": "2026-12-04T10:04:00.000Z",
           "finished_at": null
         }
-      ]
+      ],
+      "waits_for": null
     }
   ],
   "on_the_line": 2,
@@ -707,7 +788,8 @@ GET /api/lines/issues-to-pull-requests
     },
     "station": "review",
     "since": "2026-12-04T10:05:53.300Z",
-    "sentence": "#483 waits for you at Review."
+    "sentence": "#483 waits for you at Review.",
+    "for_you": true
   },
   "problems": [],
   "definition": {
@@ -752,6 +834,122 @@ GET /api/lines/issues-to-pull-requests
 }
 ```
 
+`level` is what the line may do: the four steps, the one the line is on, the offer, how far the line is from an offer (`toward`), its numbers, and what it was allowed before (`history`, newest first). `can` on a step says what a person can do with it now: `lower`, `accept`, `raise`, or `null`. `level` is `null` for a line that changes no repository. `stops` is when the line stopped itself before, newest first.
+
+```
+GET /api/lines/bugs-reproduced-first
+```
+
+```json
+{
+  "level": {
+    "now": "asks",
+    "steps": [
+      {
+        "id": "proposes",
+        "name": "Only proposes",
+        "sentence": "It makes the change and shows it. Nothing is pushed or opened.",
+        "at": "below",
+        "can": "lower"
+      },
+      {
+        "id": "asks",
+        "name": "Asks before it pushes",
+        "sentence": "A person looks at each change before anything is pushed.",
+        "at": "now",
+        "can": null
+      },
+      {
+        "id": "draft",
+        "name": "Opens a draft pull request",
+        "sentence": "It pushes the change and opens a draft pull request. A person takes it from there.",
+        "at": "above",
+        "can": "accept"
+      },
+      {
+        "id": "opens",
+        "name": "Opens a pull request",
+        "sentence": "It pushes the change and opens a pull request that is ready for review.",
+        "at": "above",
+        "can": null
+      }
+    ],
+    "offer": {
+      "id": "bugs-reproduced-first-o1",
+      "line": "bugs-reproduced-first",
+      "from": "asks",
+      "to": "draft",
+      "at": "2026-12-04T16:06:34.594Z",
+      "sentence": "The last 21 items came out without a correction. Let this line open a draft pull request without asking first?",
+      "rule": "Offered after 20 items in a row came out without a correction.",
+      "numbers": {
+        "in_a_row": 21,
+        "looked_at": 21,
+        "out": 21,
+        "corrected": 0,
+        "merged": 15,
+        "closed": 0,
+        "open": 6
+      }
+    },
+    "toward": null,
+    "sentence": "The last 21 items came out without a correction. Let this line open a draft pull request without asking first?",
+    "numbers": {
+      "in_a_row": 24,
+      "looked_at": 24,
+      "out": 24,
+      "corrected": 0,
+      "merged": 17,
+      "closed": 0,
+      "open": 7
+    },
+    "rule": "Offered after 20 items in a row came out without a correction.",
+    "locked": null,
+    "history": [
+      {
+        "at": "2026-11-26T19:16:34.594Z",
+        "from": null,
+        "to": "asks",
+        "by": "file",
+        "sentence": "The line was turned on. The line asks before it pushes.",
+        "numbers": null
+      }
+    ]
+  }
+}
+```
+
+And of the line that stopped itself:
+
+```json
+{
+  "stops": [
+    {
+      "at": "2026-12-04T18:18:34.594Z",
+      "station": "fix",
+      "sentence": "Fix failed the same way three times.",
+      "count": 3,
+      "code": null,
+      "late": false,
+      "items": [
+        {
+          "id": "00000000-0000-4000-8000-0000000000ed",
+          "ref": "#440"
+        },
+        {
+          "id": "00000000-0000-4000-8000-0000000000df",
+          "ref": "#431"
+        },
+        {
+          "id": "00000000-0000-4000-8000-0000000000d0",
+          "ref": "#424"
+        }
+      ]
+    }
+  ]
+}
+```
+
 ### DELETE /api/lines/:line
 
 Removes the file of a line that is off. Refused with 409 `line_is_on` while the line is on.
@@ -786,7 +984,7 @@ Send `{"text": "<the whole file>"}`. A text with problems is not saved: the answ
 
 ### GET /api/lines/:line/stations/:station
 
-One station of a line. `waiting` and `on_the_bench` are the items that wait for it and that it works on. `charts` are built from the items Genba has read, and `built_from` says how many.
+One station of a line. `waiting` and `on_the_bench` are the items that wait for it and that it works on. An item in `waiting` that waits for a person has `waits_for`, as on the item. `charts` are built from the items Genba has read, and `built_from` says how many.
 
 ```
 GET /api/lines/issues-to-pull-requests/stations/build
@@ -799,8 +997,8 @@ GET /api/lines/issues-to-pull-requests/stations/build
     "name": "Issues to pull requests",
     "state": "needs_person",
     "stations": [
-      {"id": "triage", "name": "Triage", "kind": "agent", "lamp": "idle", "on": 0, "items": []},
-      {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": []},
+      {"id": "triage", "name": "Triage", "kind": "agent", "lamp": "idle", "on": 0, "items": [], "waits_for": null},
+      {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": [], "waits_for": null},
       {
         "id": "review",
         "name": "Review",
@@ -834,7 +1032,8 @@ GET /api/lines/issues-to-pull-requests/stations/build
             "started_at": "2026-12-04T10:04:00.000Z",
             "finished_at": null
           }
-        ]
+        ],
+        "waits_for": null
       }
     ],
     "source": {"kind": "github", "text": "GitHub Issues", "label": "genba", "waiting": 0}
@@ -1115,7 +1314,7 @@ POST /api/lines/issues-to-pull-requests/pause
 
 ### POST /api/lines/:line/resume
 
-No body.
+No body. It also starts a line that stopped itself. Genba then notes the newest item Sensei has for the line, and only failures of items made after it count toward the next stop.
 
 ```
 POST /api/lines/issues-to-pull-requests/resume
@@ -1212,6 +1411,130 @@ PATCH /api/lines/issues-to-pull-requests/limits
 {"ok": true, "sentence": "The limit is saved in the line's file and on Sensei."}
 ```
 
+### GET /api/lines/:line/level/plan
+
+What changing what the line may do would change on Sensei. It changes nothing. Takes `to`: `proposes`, `asks`, `draft` or `opens`. The answer is a plan as `GET /api/lines/:line/plan` gives it, for the line's file as it would be at that level, with `from` and `to`.
+
+```
+GET /api/lines/bugs-reproduced-first/level/plan?to=draft
+```
+
+```json
+{
+  "line": "bugs-reproduced-first",
+  "digest": "2d215587c43d4177",
+  "summary": "Saying yes changes 1 thing on Sensei.",
+  "steps": [
+    {
+      "on": "agent",
+      "name": "genba-bugs-reproduced-first--reproduce",
+      "action": "keep",
+      "sentence": "Sensei already has the station Reproduce as the file says it.",
+      "changes": []
+    },
+    {
+      "on": "agent",
+      "name": "genba-bugs-reproduced-first--fix",
+      "action": "keep",
+      "sentence": "Sensei already has the station Fix as the file says it.",
+      "changes": []
+    },
+    {
+      "on": "agent",
+      "name": "genba-bugs-reproduced-first",
+      "action": "change",
+      "sentence": "Sensei will save a new version of the line.",
+      "changes": [
+        {
+          "what": "steps.fix.policy.approve_before_push",
+          "from": "true",
+          "to": null
+        }
+      ]
+    },
+    {
+      "on": "rule",
+      "name": "Bugs, reproduced first",
+      "action": "keep",
+      "sentence": "Sensei already starts this line as the file says.",
+      "changes": []
+    }
+  ],
+  "blockers": [],
+  "notes": [],
+  "can_turn_on": true,
+  "from": "asks",
+  "to": "draft"
+}
+```
+
+A level Genba does not have is refused with 400. Merging is not a level.
+
+```
+GET /api/lines/bugs-reproduced-first/level/plan?to=merges
+```
+
+```json
+{"error": {"code": "bad_level", "sentence": "Say which level: proposes, asks, draft or opens."}}
+```
+
+Other refusals, all 409: `same_level` (the line is there already), `level_locked` (the line is off, not on Sensei, or its file changed since it was sent), `no_levels` (the line changes no repository), `no_step_policy` (this Sensei cannot take the level).
+
+### POST /api/lines/:line/level
+
+Changes what the line may do. Send `to`, the `digest` of the plan that was shown, and `offer` (the offer's id) when this accepts an offer. Genba writes the level into the line's file and sends the line to Sensei as the plan said.
+
+A line goes up only by accepting its open offer, one step at a time. The one exception is from `proposes` to `asks`, which a person takes by hand, because every change still waits for a person there. A line goes down at any time, with no offer.
+
+```
+POST /api/lines/bugs-reproduced-first/level
+{"to": "draft", "digest": "2d215587c43d4177", "offer": "bugs-reproduced-first-o1"}
+```
+
+```json
+{"ok": true, "sentence": "This line now opens a draft pull request. It pushes the change and opens a draft pull request. A person takes it from there."}
+```
+
+Lowering it:
+
+```
+POST /api/lines/bugs-reproduced-first/level
+{"to": "asks", "digest": "<the digest of that plan>"}
+```
+
+```json
+{"ok": true, "sentence": "This line now asks before it pushes. A person looks at each change before anything is pushed."}
+```
+
+Going up without an offer is refused with 409:
+
+```json
+{"error": {"code": "no_offer", "sentence": "A line is raised only by accepting an offer, and this line has none now."}}
+```
+
+So is an offer that was answered already, in another tab or by someone else, or that Genba took back:
+
+```json
+{"error": {"code": "offer_answered", "sentence": "This offer was answered already, or taken back. Look at the line again."}}
+```
+
+And a digest that is not the plan's now (409 `plan_changed`): the line or Sensei changed since the plan was shown.
+
+### POST /api/lines/:line/offer/decline
+
+Says no to the line's open offer. Send `offer`, its id. Nothing changes on Sensei. Genba counts again from the newest item before it offers more.
+
+```
+POST /api/lines/bugs-reproduced-first/offer/decline
+{"offer": "bugs-reproduced-first-o1"}
+```
+
+```json
+{"ok": true, "sentence": "The line still asks before it pushes. Genba counts again from here before it offers more."}
+```
+
+An offer that was answered already is refused with 409 `offer_answered`.
+
 ### GET /api/tries/:id
 
 While the try works:
@@ -1252,10 +1575,11 @@ GET /api/tries/c9a54f81-fcb4-487c-84d4-8c03a7f454fa
           "started_at": "2026-12-04T10:00:00.000Z",
           "finished_at": null
         }
-      ]
+      ],
+      "waits_for": null
     },
-    {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": []},
-    {"id": "review", "name": "Review", "kind": "person", "lamp": "idle", "on": 0, "items": []}
+    {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": [], "waits_for": null},
+    {"id": "review", "name": "Review", "kind": "person", "lamp": "idle", "on": 0, "items": [], "waits_for": null}
   ],
   "items": [
     {
@@ -1293,9 +1617,9 @@ GET /api/tries/c9a54f81-fcb4-487c-84d4-8c03a7f454fa
   "seconds": 110,
   "source": {"kind": "github", "text": "GitHub Issues", "label": "genba", "waiting": null},
   "stations": [
-    {"id": "triage", "name": "Triage", "kind": "agent", "lamp": "idle", "on": 0, "items": []},
-    {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": []},
-    {"id": "review", "name": "Review", "kind": "person", "lamp": "idle", "on": 0, "items": []}
+    {"id": "triage", "name": "Triage", "kind": "agent", "lamp": "idle", "on": 0, "items": [], "waits_for": null},
+    {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": [], "waits_for": null},
+    {"id": "review", "name": "Review", "kind": "person", "lamp": "idle", "on": 0, "items": [], "waits_for": null}
   ],
   "items": [
     {
@@ -1377,6 +1701,8 @@ GET /api/items?state=needs_person&limit=1
 ### GET /api/items/:id
 
 One item. `stations` has one entry for each station of the line, in order. `question` is set while the item waits for a person. `can` says which actions the item takes now.
+
+`waits_for` says who a waiting item waits for: `you` is true when it is you, `name` is the word for whoever else it is, and `sentence` with `asked_at` say that its question was handed on and when. `can.ask` is true when the question can be handed to someone else, and false on a Sensei without that. An item handed to someone else can still be answered here.
 
 An item that waits for a person:
 
@@ -1488,11 +1814,12 @@ GET /api/items/00000000-0000-4000-8000-000000000006
   "worked_s": 110,
   "waited_s": 132,
   "read_at": "2026-12-04T10:08:05.000Z",
-  "can": {"answer": true, "say": false, "cancel": true, "say_outcome": false}
+  "waits_for": {"you": true, "name": null, "asked_at": null, "sentence": null},
+  "can": {"answer": true, "ask": true, "say": false, "cancel": true, "say_outcome": false}
 }
 ```
 
-An item that came out. `pull_request.state` is `open`, `merged`, `closed`, `missing` or `not_known`:
+An item that came out. `pull_request.state` is `open`, `merged`, `closed`, `missing` or `not_known`. `checks` is `none`, `pending`, `passed`, `failing`, `failed` or `not_known`. A word Genba does not know in either is given as `not_known`. `fate` is the two read together (`open`, `checks_failing`, `merged`, `closed`, `missing`, `not_known`), `word` says it beside its picture, and `read_at` is when Sensei last read the pull request from GitHub:
 
 ```
 GET /api/items/00000000-0000-4000-8000-000000000006
@@ -1589,8 +1916,11 @@ GET /api/items/00000000-0000-4000-8000-000000000006
     "number": 485,
     "state": "open",
     "checks": "passed",
+    "fate": "open",
+    "word": "Open",
     "merged_at": null,
     "closed_at": null,
+    "read_at": "2026-12-04T10:08:15.000Z",
     "sentence": "The pull request is open."
   },
   "outcome": null,
@@ -1598,7 +1928,8 @@ GET /api/items/00000000-0000-4000-8000-000000000006
   "worked_s": 110,
   "waited_s": 132,
   "read_at": "2026-12-04T10:08:15.000Z",
-  "can": {"answer": false, "say": false, "cancel": false, "say_outcome": false}
+  "waits_for": null,
+  "can": {"answer": false, "ask": false, "say": false, "cancel": false, "say_outcome": false}
 }
 ```
 
@@ -1691,7 +2022,55 @@ GET /api/items/00000000-0000-4000-8000-000000000006
   "worked_s": 0,
   "waited_s": 0,
   "read_at": "2026-12-04T10:04:05.000Z",
-  "can": {"answer": false, "say": true, "cancel": true, "say_outcome": false}
+  "waits_for": null,
+  "can": {"answer": false, "ask": false, "say": true, "cancel": true, "say_outcome": false}
+}
+```
+
+`pull_request` of an item whose pull request was merged, of one that was closed without merging, and of one whose checks fail (from the demo):
+
+```json
+{
+  "url": "https://github.com/acme/app/pull/417",
+  "number": 417,
+  "state": "merged",
+  "checks": "passed",
+  "fate": "merged",
+  "word": "Merged",
+  "merged_at": "2026-12-04T17:23:00.979Z",
+  "closed_at": null,
+  "read_at": "2026-12-04T18:18:34.594Z",
+  "sentence": "The pull request was merged."
+}
+```
+
+```json
+{
+  "url": "https://github.com/acme/app/pull/348",
+  "number": 348,
+  "state": "closed",
+  "checks": "passed",
+  "fate": "closed",
+  "word": "Closed without merging",
+  "merged_at": null,
+  "closed_at": "2026-12-02T04:04:45.218Z",
+  "read_at": "2026-12-04T16:06:34.594Z",
+  "sentence": "The pull request was closed without merging."
+}
+```
+
+```json
+{
+  "url": "https://github.com/acme/app/pull/378",
+  "number": 378,
+  "state": "open",
+  "checks": "failing",
+  "fate": "checks_failing",
+  "word": "Checks failing",
+  "merged_at": null,
+  "closed_at": null,
+  "read_at": "2026-12-04T16:06:34.594Z",
+  "sentence": "The pull request is open and its checks fail."
 }
 ```
 
@@ -1773,6 +2152,127 @@ POST /api/items/00000000-0000-4000-8000-000000000008/answer
   "sentence": "The station works on it again with what you said."
 }
 ```
+
+### GET /api/items/:id/ask
+
+Who can be asked about an item that waits for a person, and who it waits for now. Genba reads the people from Sensei when this is asked for, so the list is fresh when the dialog opens. People who cannot answer items are left out, and `cannot_answer` says how many. There is never an address in it: a person with no name on Sensei has a `name` of `null` and a `label` to show. `mark` is a short piece of the id, set only where two people would read the same. `truncated` is true when the account has more people than Sensei lists. `handed` is how often this wait was handed on, and `left` how often it still can be.
+
+```
+GET /api/items/00000000-0000-4000-8000-000000000008/ask
+```
+
+```json
+{
+  "item": {
+    "id": "00000000-0000-4000-8000-000000000008",
+    "line": "issues-to-pull-requests",
+    "ref": "#483",
+    "title": "Timezone on due dates",
+    "state": "needs_person",
+    "station": "review",
+    "since": "2026-12-04T10:05:53.300Z",
+    "cost_usd": 0.64,
+    "try": false,
+    "started_at": "2026-12-04T10:04:00.000Z",
+    "finished_at": null
+  },
+  "people": [
+    {
+      "id": "00000000-0000-4000-8000-00000000a11a",
+      "name": "Ana Lima",
+      "label": "Ana Lima",
+      "mark": null,
+      "you": true,
+      "asked_now": true
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "Dara Okafor",
+      "label": "Dara Okafor",
+      "mark": null,
+      "you": false,
+      "asked_now": false
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "name": "Sam Reed",
+      "label": "Sam Reed",
+      "mark": null,
+      "you": false,
+      "asked_now": false
+    }
+  ],
+  "truncated": false,
+  "cannot_answer": 1,
+  "waits_for": {"you": true, "name": null, "asked_at": null, "sentence": null},
+  "handed": 0,
+  "left": 5,
+  "sentence": "It waits for you now."
+}
+```
+
+On a Sensei that cannot do this:
+
+```json
+{
+  "error": {
+    "code": "no_ask",
+    "sentence": "This Sensei cannot hand a waiting item's question to someone else yet."
+  }
+}
+```
+
+The status is 409. The pages do not ask: `can.ask` and `can_ask` are false there.
+
+### POST /api/items/:id/ask
+
+Hands the item's question to someone else. Send `{"person": "<id>"}` with an id from the list above, and a `note` of at most 500 characters when there is one. The note goes to Sensei and is kept nowhere here. Sensei tells the person the way it tells anyone that an item waits, when it does: Genba says the person was asked, and nothing about how they are told.
+
+```
+POST /api/items/00000000-0000-4000-8000-000000000008/ask
+{"person": "00000000-0000-4000-8000-000000000002", "note": "You wrote the ledger. Is half up right here?"}
+```
+
+```json
+{
+  "ok": true,
+  "item": {
+    "id": "00000000-0000-4000-8000-000000000008",
+    "line": "issues-to-pull-requests",
+    "ref": "#483",
+    "title": "Timezone on due dates",
+    "state": "needs_person",
+    "station": "review",
+    "since": "2026-12-04T10:05:53.300Z",
+    "cost_usd": 0.64,
+    "try": false,
+    "started_at": "2026-12-04T10:04:00.000Z",
+    "finished_at": null
+  },
+  "sentence": "Dara Okafor was asked.",
+  "waits_for": {
+    "you": false,
+    "name": "Dara Okafor",
+    "asked_at": "2026-12-04T10:07:20.000Z",
+    "sentence": "Dara Okafor was asked"
+  }
+}
+```
+
+Each refusal has its own code and sentence. Those that begin with `sensei_` are what Sensei said, with status 502.
+
+| Code | Status | Sentence |
+| --- | --- | --- |
+| `no_ask` | 409 | This Sensei cannot hand a waiting item's question to someone else yet. |
+| `not_waiting` | 409 | This item is not waiting for an answer any more. Or, when Sensei is the one that said so: This item is not waiting for an answer now. If it only just began to wait, ask again in a moment. |
+| `missing_person` | 400 | Pick who to ask. |
+| `invalid_note` | 400 | The note is too long. Keep it to 500 characters. |
+| `sensei_run_not_found` | 502 | Sensei does not have this item. |
+| `sensei_person_not_found` | 502 | Sensei does not have this person any more. Pick someone else. |
+| `sensei_person_cannot_answer` | 502 | This person cannot answer items on Sensei. Pick someone who can. |
+| `sensei_asked_too_often` | 502 | This question was handed on five times. It must be answered now. |
+
+When Sensei cannot be reached or fails, the refusal is the one every write gives, nothing is written down here, and asking again is safe: Sensei writes nothing when that person is already the one asked.
 
 ### POST /api/items/:id/say
 
@@ -1861,7 +2361,9 @@ The status is 409.
 
 ### GET /api/needs-you
 
-Everything that waits for a person, oldest first: items with a question, and lines that stopped. Takes `limit` and `cursor`. `dots` is one mark for each station of the line.
+Everything that waits for a person: items with a question and lines that stopped, oldest first, then offers to let a line do more, then items whose question was handed to someone else. Takes `limit` and `cursor`. `dots` is one mark for each station of the line.
+
+An item says who it waits for in `waits_for`, and `can_ask` is true when its question can be handed to someone else. `for_you` and `for_others` split `total`: what waits for someone else stays in the list, since it can still be answered here, and is not counted in `needs_you` of the session and the floor. On a Sensei that does not say who you are, everything is for you.
 
 ```
 GET /api/needs-you
@@ -1903,7 +2405,9 @@ GET /api/needs-you
           {"decision": "correct", "label": "Say what to change", "key": "C", "needs_text": true},
           {"decision": "reject", "label": "Do not open it", "key": "R", "needs_text": false}
         ]
-      }
+      },
+      "waits_for": {"you": true, "name": null, "asked_at": null, "sentence": null},
+      "can_ask": true
     },
     {
       "kind": "item",
@@ -1938,13 +2442,107 @@ GET /api/needs-you
           {"decision": "correct", "label": "Say what to change", "key": "C", "needs_text": true},
           {"decision": "reject", "label": "Do not open it", "key": "R", "needs_text": false}
         ]
-      }
+      },
+      "waits_for": {"you": true, "name": null, "asked_at": null, "sentence": null},
+      "can_ask": true
     }
   ],
   "next": null,
   "total": 2,
-  "demo": false
+  "demo": false,
+  "for_you": 2,
+  "for_others": 0
 }
+```
+
+An item whose question was handed to someone else differs in these fields:
+
+```json
+{
+  "kind": "item",
+  "id": "00000000-0000-4000-8000-000000000008",
+  "sentence": "#483 waits for Dara Okafor at Review.",
+  "waits_for": {
+    "you": false,
+    "name": "Dara Okafor",
+    "asked_at": "2026-12-04T10:07:20.000Z",
+    "sentence": "Dara Okafor was asked"
+  },
+  "can_ask": true
+}
+```
+
+A line that stopped itself (`kind` of `line`, with `stopped`) and an offer (`kind` of `offer`), from the demo:
+
+```json
+[
+  {
+    "kind": "line",
+    "id": "fix-failing-checks",
+    "line": "fix-failing-checks",
+    "line_name": "Fix failing checks",
+    "since": "2026-12-04T18:18:34.594Z",
+    "sentence": "This line stopped itself: Fix failed the same way three times. Look at the last item, then resume the line.",
+    "dots": [
+      "idle",
+      "stopped",
+      "idle"
+    ],
+    "stopped": {
+      "at": "2026-12-04T18:18:34.594Z",
+      "station": "fix",
+      "sentence": "Fix failed the same way three times.",
+      "count": 3,
+      "code": null,
+      "late": false,
+      "items": [
+        {
+          "id": "00000000-0000-4000-8000-0000000000ed",
+          "ref": "#440"
+        },
+        {
+          "id": "00000000-0000-4000-8000-0000000000df",
+          "ref": "#431"
+        },
+        {
+          "id": "00000000-0000-4000-8000-0000000000d0",
+          "ref": "#424"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "offer",
+    "id": "bugs-reproduced-first-o1",
+    "line": "bugs-reproduced-first",
+    "line_name": "Bugs, reproduced first",
+    "since": "2026-12-04T16:06:34.594Z",
+    "sentence": "The last 21 items came out without a correction. Let this line open a draft pull request without asking first?",
+    "dots": [
+      "idle",
+      "working",
+      "idle"
+    ],
+    "offer": {
+      "id": "bugs-reproduced-first-o1",
+      "line": "bugs-reproduced-first",
+      "from": "asks",
+      "to": "draft",
+      "at": "2026-12-04T16:06:34.594Z",
+      "sentence": "The last 21 items came out without a correction. Let this line open a draft pull request without asking first?",
+      "rule": "Offered after 20 items in a row came out without a correction.",
+      "numbers": {
+        "in_a_row": 21,
+        "looked_at": 21,
+        "out": 21,
+        "corrected": 0,
+        "merged": 15,
+        "closed": 0,
+        "open": 6
+      }
+    }
+  }
+]
 ```
 
 ## Numbers
@@ -1993,6 +2591,60 @@ GET /api/numbers?days=7
   "built_from": {
     "items": 3,
     "sentence": "Built from 3 items that finished in the last 7 days. Sensei lists the newest 200 items of a line, so older ones are not counted."
+  }
+}
+```
+
+`pull_requests` says what became of the pull requests of the items that came out: merged, closed without merging, still open (`checks_failing` are among the open ones), and `not_known` for those Sensei has not read. `lines` has the same for each line, the four with the most first, and `more_lines` is how many lines are left out. `known` is false when this Sensei does not say what became of a pull request. From the demo:
+
+```
+GET /api/numbers?days=30
+```
+
+```json
+{
+  "pull_requests": {
+    "known": true,
+    "opened": 67,
+    "merged": 49,
+    "closed": 1,
+    "open": 17,
+    "checks_failing": 2,
+    "not_known": 0,
+    "lines": [
+      {
+        "id": "issues-to-prs",
+        "name": "Issues to pull requests",
+        "opened": 30,
+        "merged": 20,
+        "closed": 1,
+        "open": 9,
+        "checks_failing": 2,
+        "not_known": 0
+      },
+      {
+        "id": "bugs-reproduced-first",
+        "name": "Bugs, reproduced first",
+        "opened": 24,
+        "merged": 17,
+        "closed": 0,
+        "open": 7,
+        "checks_failing": 0,
+        "not_known": 0
+      },
+      {
+        "id": "fix-failing-checks",
+        "name": "Fix failing checks",
+        "opened": 13,
+        "merged": 12,
+        "closed": 0,
+        "open": 1,
+        "checks_failing": 0,
+        "not_known": 0
+      }
+    ],
+    "more_lines": 0,
+    "sentence": "Of 67 pull requests, 49 were merged, 1 closed without merging, and 17 are still open."
   }
 }
 ```
@@ -2198,6 +2850,49 @@ GET /api/settings
     "last_sent_at": "2026-12-04T10:08:30.000Z"
   }
 }
+```
+
+`rules` are the two rules Genba goes by, with their numbers, and `data.newer` is true when Genba's notes were written by a newer Genba:
+
+```json
+{
+  "rules": {
+    "stop": {
+      "after": 3,
+      "sentence": "A line stops itself when the same station fails for the same reason three items in a row. Genba applies this only while it is open. Sensei's own limits hold always."
+    },
+    "offer": {
+      "after": 20,
+      "least": 5,
+      "most": 50,
+      "sentence": "Offered after 20 items in a row came out without a correction."
+    }
+  },
+  "data": {
+    "folder": ".genba",
+    "sentence": "Genba keeps its own notes here: what it sent to Sensei, the usage events, and the history of each line. No key is kept here.",
+    "newer": false
+  }
+}
+```
+
+### PATCH /api/settings/rules
+
+Send `offer_after`: after how many items in a row that came out without a correction a line is offered its next step. A whole number from 5 to 50. Every line's offer is looked at again: one whose row is now too short is taken back.
+
+```
+PATCH /api/settings/rules
+{"offer_after": 25}
+```
+
+```json
+{"ok": true, "sentence": "Offered after 25 items in a row came out without a correction."}
+```
+
+Anything else is refused with 400:
+
+```json
+{"error": {"code": "bad_rule", "sentence": "Write a whole number from 5 to 50."}}
 ```
 
 ### GET /api/telemetry

@@ -15,10 +15,13 @@ import type {
   LineSource,
   LineState,
   LimitView,
+  StopView,
 } from "../shared/api.js";
 import type { Context, KnownLine } from "../engine/context.js";
 import type { CompiledStart } from "../lines/compile.js";
 import { drift } from "../lines/plan.js";
+import { openOffer, stopView } from "./levels.js";
+import { waitsFor, whoWord } from "./people.js";
 import { brief, dayOf, type Item } from "./store.js";
 
 const BOXES = 4;
@@ -152,7 +155,23 @@ export function pausedOf(ctx: Context, line: KnownLine): FloorLine["paused"] {
   return null;
 }
 
-function stationsOf(line: KnownLine, live: Item[], stoppedAt: string | null): FloorStation[] {
+/**
+ * Who a station waits for, when nothing on it waits for you: one name, or
+ * a name and how many others. Null when something waits for you, so the
+ * station reads as it always did.
+ */
+function whoOf(ctx: Context, asking: Item[]): string | null {
+  const names: string[] = [];
+  for (const item of asking) {
+    const who = waitsFor(ctx, item);
+    if (who.name === null) return null;
+    if (!names.includes(who.name)) names.push(who.name);
+  }
+  if (names.length === 0) return null;
+  return names.length === 1 ? names[0] : `${names[0]} and ${count(names.length - 1, "other")}`;
+}
+
+function stationsOf(ctx: Context, line: KnownLine, live: Item[], stoppedAt: string | null): FloorStation[] {
   return line.stations.map((station) => {
     const here = live.filter((item) => item.station === station.id).sort((a, b) => (a.since ?? "").localeCompare(b.since ?? ""));
     const lamp: Lamp =
@@ -163,8 +182,19 @@ function stationsOf(line: KnownLine, live: Item[], stoppedAt: string | null): Fl
           : here.some((item) => item.state === "working")
             ? "working"
             : "idle";
-    return { id: station.id, name: station.name, kind: station.kind, lamp, on: here.length, items: here.slice(0, BOXES).map(brief) };
+    const who = lamp === "asks" ? whoOf(ctx, here.filter((item) => item.state === "needs_person")) : null;
+    return { id: station.id, name: station.name, kind: station.kind, lamp, on: here.length, items: here.slice(0, BOXES).map(brief), waits_for: who };
   });
+}
+
+/** The stop a line is in now, when it stopped itself. */
+function stoppedOf(line: KnownLine, paused: FloorLine["paused"], lastFailed: Item | undefined): StopView | null {
+  const kept = line.record.paused;
+  if (!kept || kept.by !== "itself" || paused?.by !== "itself") return null;
+  const stop = line.record.stops?.at(-1);
+  if (stop && stop.at === kept.at) return stopView(stop);
+  // A stop written down before Genba kept each one: what is known of it is the sentence and the item that failed last.
+  return { at: kept.at, station: lastFailed?.station ?? null, sentence: kept.why, count: 3, code: null, late: false, items: lastFailed ? [{ id: lastFailed.id, ref: brief(lastFailed).ref }] : [] };
 }
 
 export function floorLine(ctx: Context, line: KnownLine): FloorLine {
@@ -174,11 +204,17 @@ export function floorLine(ctx: Context, line: KnownLine): FloorLine {
   const live = store.live(line.id).flatMap((id) => store.get(id) ?? []);
   const paused = pushed ? pausedOf(ctx, line) : null;
   const lastFailed = paused?.by === "itself" ? store.recent(line.id).find((item) => item.state === "failed") : undefined;
-  const stations = stationsOf(line, live, lastFailed?.station ?? null);
+  const stopped = stoppedOf(line, paused, lastFailed);
+  const stoppedAt = stopped?.station ?? lastFailed?.station ?? null;
+  const stations = stationsOf(ctx, line, live, stoppedAt);
+  const stopping = pushed && line.record.on && !paused ? ctx.stopping.get(line.id) : undefined;
   const source = sourceOf(ctx, line);
   const limits = limitsOf(ctx, line);
-  const waiting = live.filter((item) => item.state === "needs_person").sort((a, b) => (a.since ?? "").localeCompare(b.since ?? ""));
+  // What waits for you comes before what waits for someone else, then the one that waited longest.
+  const whos = new Map(live.filter((item) => item.state === "needs_person").map((item) => [item, waitsFor(ctx, item)]));
+  const waiting = [...whos.keys()].sort((a, b) => Number(!whos.get(a)?.you) - Number(!whos.get(b)?.you) || (a.since ?? "").localeCompare(b.since ?? ""));
   const first = waiting[0];
+  const firstWho = first ? (whos.get(first) ?? null) : null;
   const firstStation = first ? (line.stations.find((station) => station.id === first.station)?.name ?? "a station") : null;
   const days = lastDays(now, 7);
 
@@ -199,7 +235,7 @@ export function floorLine(ctx: Context, line: KnownLine): FloorLine {
   } else if (first) {
     state = "needs_person";
     const more = waiting.length === 2 ? ", and 1 more waits" : waiting.length > 2 ? `, and ${waiting.length - 1} more wait` : "";
-    sentence = `${brief(first).ref} waits for you at ${firstStation}${more}.`;
+    sentence = `${brief(first).ref} waits for ${whoWord(firstWho ?? { name: null })} at ${firstStation}${more}.`;
   } else if (live.length > 0) {
     state = "flowing";
     sentence = `${count(live.length, "item")} on the line.`;
@@ -215,6 +251,8 @@ export function floorLine(ctx: Context, line: KnownLine): FloorLine {
             ? `Nothing is on the line. It starts ${source.text.charAt(0).toLowerCase()}${source.text.slice(1)}.`
             : "Nothing is on the line. Send it an item to start.";
   }
+  // Genba decided to stop the line and Sensei has not taken the pause: say so, it is asked again each round.
+  if (stopping !== undefined) sentence = "Genba is stopping this line, but Sensei has not taken the pause yet. Genba asks again shortly.";
   if (line.file === null && pushed) {
     sentence = line.record.on ? "This line's file is gone from lines/. It still runs on Sensei. Turn it off to stop it." : "This line's file is gone from lines/. It is off.";
   }
@@ -235,10 +273,19 @@ export function floorLine(ctx: Context, line: KnownLine): FloorLine {
     sync: drift(pushed, line.compiled?.digest ?? null, ctx.lists, line.record.on, line.parent),
     may: line.line?.may ?? pushed?.may ?? null,
     paused,
+    stopped,
+    stopping: stopping !== undefined,
+    offer: openOffer(ctx, line),
     needs: first
-      ? { item: brief(first), station: first.station, since: first.since, sentence: `${brief(first).ref} waits for you at ${firstStation}.` }
+      ? {
+          item: brief(first),
+          station: first.station,
+          since: first.since,
+          sentence: `${brief(first).ref} waits for ${whoWord(firstWho ?? { name: null })} at ${firstStation}.`,
+          for_you: firstWho?.you !== false,
+        }
       : paused && paused.by !== "person"
-        ? { item: null, station: lastFailed?.station ?? null, since: paused.since, sentence: paused.sentence }
+        ? { item: null, station: stoppedAt, since: paused.since, sentence: paused.sentence, for_you: true }
         : null,
     problems: line.problems,
   };
@@ -249,10 +296,14 @@ export function dotsOf(stations: FloorStation[]): Dot[] {
   return stations.map((station) => (station.lamp === "asks" ? "asks" : station.lamp === "working" ? "working" : station.lamp === "stopped" ? "stopped" : "idle"));
 }
 
-/** How many things wait for someone: items that ask, and lines that stopped without a person stopping them. */
+/**
+ * How many things wait for you: items that ask, lines that stopped without
+ * a person stopping them, and offers. An item that waits for someone else
+ * is not counted. When Sensei does not say who you are, every item counts.
+ */
 export function needsCount(ctx: Context, lines: FloorLine[]): number {
-  const items = ctx.store.allLive().filter((item) => item.state === "needs_person" && !item.try).length;
-  return items + lines.filter((line) => line.needs !== null && line.needs.item === null).length;
+  const items = ctx.store.allLive().filter((item) => item.state === "needs_person" && !item.try && waitsFor(ctx, item).you).length;
+  return items + lines.filter((line) => line.needs !== null && line.needs.item === null).length + lines.filter((line) => line.offer !== null).length;
 }
 
 export interface FloorQuery {

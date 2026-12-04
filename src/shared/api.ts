@@ -9,6 +9,7 @@
  * - what Sensei cannot tell is `null` or "not_known", never a guess.
  */
 import type { Limits, Line, May, Problem } from "./lines.js";
+import type { Level } from "./rules.js";
 import type { PageName, TelemetryEvent } from "./telemetry.js";
 
 // ---------------------------------------------------------------- common
@@ -84,7 +85,7 @@ export interface SignedIn extends Done {
 
 // ---------------------------------------------------------------- abilities
 
-export type AbilityId = "step_policy" | "sources" | "rules" | "whoami" | "pull_request_fate" | "usage_events";
+export type AbilityId = "step_policy" | "sources" | "rules" | "whoami" | "pull_request_fate" | "usage_events" | "ask_someone";
 
 export interface Ability {
   id: AbilityId;
@@ -146,6 +147,21 @@ export interface Question {
   choices: Choice[];
 }
 
+/**
+ * Who a waiting item waits for. Sensei says it: the person its question
+ * was last handed to, else the person who started it.
+ */
+export interface WaitsFor {
+  /** True when it waits for you. Also true when Sensei does not say who you are, or names nobody. */
+  you: boolean;
+  /** The word to show when it is not you: a name, "a person with no name", or "someone else". Other people's text. */
+  name: string | null;
+  /** When the question was handed on. Null: nobody handed it on. */
+  asked_at: string | null;
+  /** `Dara Okafor was asked`, with no full stop: the page puts the time after it. Null: nobody handed it on. */
+  sentence: string | null;
+}
+
 export type StationRunState =
   | "passed"
   | "working"
@@ -204,13 +220,21 @@ export interface Change {
 
 export type FateState = "open" | "merged" | "closed" | "missing" | "not_known";
 
+/** What became of a pull request, in one word to draw: an open one whose checks fail is its own. */
+export type Fate = "open" | "checks_failing" | "merged" | "closed" | "missing" | "not_known";
+
 export interface PullRequestView {
   url: string;
   number: number | null;
   state: FateState;
   checks: "none" | "pending" | "passed" | "failing" | "failed" | "not_known";
+  fate: Fate;
+  /** The fate in a word or three, to put beside its picture. */
+  word: string;
   merged_at: string | null;
   closed_at: string | null;
+  /** When Sensei last read it from GitHub. Null when it does not say. */
+  read_at: string | null;
   sentence: string;
 }
 
@@ -231,7 +255,67 @@ export interface ItemDetail extends ItemBrief {
   waited_s: number | null;
   /** When Genba last read the stations from Sensei. Null: only the outline is known. */
   read_at: string | null;
-  can: { answer: boolean; say: boolean; cancel: boolean; say_outcome: boolean };
+  /** Who it waits for. Null when it does not wait. */
+  waits_for: WaitsFor | null;
+  /** `ask`: its question can be handed to someone else. False on a Sensei without that. */
+  can: { answer: boolean; ask: boolean; say: boolean; cancel: boolean; say_outcome: boolean };
+}
+
+/** One person who can be asked. There is never an address in it. */
+export interface AskPerson {
+  id: string;
+  /** Other people's text. Null: the person has no name on Sensei. */
+  name: string | null;
+  /** What to show: the name, or `A person with no name`. */
+  label: string;
+  /** A short piece of the id, shown only where two people would otherwise read the same. */
+  mark: string | null;
+  you: boolean;
+  /** True for the person the item waits for now. */
+  asked_now: boolean;
+}
+
+/** `GET /api/items/:id/ask` */
+export interface AskOptions {
+  item: ItemBrief;
+  /** The people who can answer, by name. People who cannot answer are not listed. */
+  people: AskPerson[];
+  /** True when the account has more people than Sensei lists: the list is not whole. */
+  truncated: boolean;
+  /** How many listed people cannot answer, so were left out. */
+  cannot_answer: number;
+  waits_for: WaitsFor;
+  /** How often this wait was handed on, and how often it still can be. */
+  handed: number;
+  left: number;
+  /** One sentence about where the question is now. */
+  sentence: string;
+}
+
+/** `POST /api/items/:id/ask` */
+export interface AskRequest {
+  /** The person's id, from `GET /api/items/:id/ask`. */
+  person: string;
+  /** At most 500 characters. It goes to Sensei and is kept nowhere here. */
+  note?: string;
+}
+
+export interface AskDone extends ItemDone {
+  waits_for: WaitsFor;
+}
+
+/** One line of `genba people`. */
+export interface PersonRow {
+  id: string;
+  label: string;
+  can_answer: boolean;
+  you: boolean;
+}
+
+export interface PeopleList {
+  people: PersonRow[];
+  truncated: boolean;
+  sentence: string;
 }
 
 /** `GET /api/items/:id/change` */
@@ -294,6 +378,8 @@ export interface FloorStation {
   on: number;
   /** The first few of them, to draw as boxes. */
   items: ItemBrief[];
+  /** For a station that asks, when nothing on it waits for you: who it waits for, as `Dara Okafor`. Null otherwise. */
+  waits_for: string | null;
 }
 
 export type SyncStateName =
@@ -329,6 +415,108 @@ export interface LineLimits {
 
 export type PausedBy = "person" | "itself" | "sensei";
 
+/** A line that stopped itself: where, why, and the items to look at. */
+export interface StopView {
+  at: string;
+  /** The id of the station that failed. Null when the line has no such station any more. */
+  station: string | null;
+  /** Why, in one sentence, to put at the station. */
+  sentence: string;
+  /** How many items in a row failed the same way. */
+  count: number;
+  /** The reason's code, when Sensei gave one. */
+  code: string | null;
+  /** True when the failures happened while Genba was closed, and the line was stopped when it opened. */
+  late: boolean;
+  /** The items that failed, newest first. */
+  items: { id: string; ref: string }[];
+}
+
+/** The line's own numbers, as an offer shows them. */
+export interface LevelNumbers {
+  /** How many of the newest items in a row came out without a correction. */
+  in_a_row: number;
+  /** Of the items looked at: how many came out, and how many of those needed a correction. */
+  looked_at: number;
+  out: number;
+  corrected: number;
+  /** Pull requests of those items. Null when Sensei does not say what became of them. */
+  merged: number | null;
+  closed: number | null;
+  open: number | null;
+}
+
+/** An offer to let a line do more. Nothing changes until a person accepts it. */
+export interface OfferView {
+  id: string;
+  line: string;
+  from: Level;
+  to: Level;
+  /** When it was first made. */
+  at: string;
+  sentence: string;
+  /** The rule it was made by, in words. */
+  rule: string;
+  numbers: LevelNumbers;
+}
+
+export interface LevelStep {
+  id: Level;
+  name: string;
+  sentence: string;
+  at: "below" | "now" | "above";
+  /** What a person can do with this step now. */
+  can: "lower" | "accept" | "raise" | null;
+}
+
+export interface LevelChangeView {
+  at: string;
+  from: Level | null;
+  to: Level;
+  /** Who changed it: an offer a person accepted, a person, or a change to the file. */
+  by: "offer" | "person" | "file";
+  sentence: string;
+  numbers: LevelNumbers | null;
+}
+
+/** What a line may do by itself: the steps, the one it is on, and the offer if there is one. */
+export interface LevelView {
+  now: Level;
+  steps: LevelStep[];
+  offer: OfferView | null;
+  /** How far the line is from an offer of the next step. Null at the top, and where Genba cannot count. */
+  toward: { next: Level; in_a_row: number; needed: number } | null;
+  /** One sentence under the picture: where the line stands. */
+  sentence: string;
+  numbers: LevelNumbers;
+  /** The rule of an offer, in words. */
+  rule: string;
+  /** Why it cannot be changed now. Null when it can. */
+  locked: string | null;
+  /** What the line was allowed and why, newest first. */
+  history: LevelChangeView[];
+}
+
+/** `GET /api/lines/:line/level/plan?to=` */
+export interface LevelPlan extends Plan {
+  from: Level;
+  to: Level;
+}
+
+/** `POST /api/lines/:line/level` */
+export interface LevelRequest {
+  to: Level;
+  /** The digest of the plan that was shown. */
+  digest: string;
+  /** The offer this accepts. Left out when a person lowers the line. */
+  offer?: string;
+}
+
+/** `POST /api/lines/:line/offer/decline` */
+export interface DeclineRequest {
+  offer: string;
+}
+
 export interface FloorLine {
   id: string;
   name: string;
@@ -347,8 +535,14 @@ export interface FloorLine {
   sync: SyncState;
   may: May | null;
   paused: { by: PausedBy; since: string | null; sentence: string } | null;
-  /** The first thing on this line that waits for someone. */
-  needs: { item: ItemBrief | null; station: string | null; since: string | null; sentence: string } | null;
+  /** Set when the line stopped itself. */
+  stopped: StopView | null;
+  /** True while Genba is stopping the line and Sensei has not taken the pause yet. The sentence says so. */
+  stopping: boolean;
+  /** The open offer to let the line do more. */
+  offer: OfferView | null;
+  /** The first thing on this line that waits for someone. `for_you` is false when it is an item that waits for someone else. */
+  needs: { item: ItemBrief | null; station: string | null; since: string | null; sentence: string; for_you: boolean } | null;
   /** What is wrong in the line's file. A line with problems cannot be turned on. */
   problems: Problem[];
 }
@@ -385,7 +579,8 @@ export interface StationDetail {
     does: string | null;
     passes_when: string | null;
   };
-  waiting: ItemBrief[];
+  /** What waits here. For an item that waits for a person, `waits_for` says who. */
+  waiting: (ItemBrief & { waits_for: WaitsFor | null })[];
   on_the_bench: (ItemBrief & { doing: string | null; progress: number | null; tries: number; minutes: number })[];
   passed: { today: number; recent: ItemBrief[] };
   sent_back: { today: number; recent: ItemBrief[] };
@@ -411,6 +606,10 @@ export interface LineDetail extends FloorLine {
   definition: Line | null;
   /** What happened to the line itself, newest first. Only Genba keeps this. */
   history: { at: string; what: string; sentence: string }[];
+  /** What the line may do. Null for a line that changes no repository. */
+  level: LevelView | null;
+  /** When the line stopped itself before, newest first. */
+  stops: StopView[];
 }
 
 /** `GET /api/lines/:line/file` and the body of `PUT /api/lines/:line/file` */
@@ -571,6 +770,9 @@ export type Need =
       dots: Dot[];
       item: ItemBrief;
       question: Question;
+      waits_for: WaitsFor;
+      /** True when its question can be handed to someone else. */
+      can_ask: boolean;
     }
   | {
       kind: "line";
@@ -581,11 +783,26 @@ export type Need =
       since: string | null;
       sentence: string;
       dots: Dot[];
+      stopped: StopView | null;
+    }
+  | {
+      kind: "offer";
+      /** The offer's id. */
+      id: string;
+      line: string;
+      line_name: string;
+      since: string | null;
+      sentence: string;
+      dots: Dot[];
+      offer: OfferView;
     };
 
 /** `GET /api/needs-you` */
 export interface NeedsYouResponse extends Page<Need> {
   demo: boolean;
+  /** Of `total`: how many wait for you, and how many wait for someone else. The second come last in the list. */
+  for_you: number;
+  for_others: number;
 }
 
 // ---------------------------------------------------------------- numbers
@@ -625,6 +842,25 @@ export interface NumbersResponse {
     working_s: number;
     waiting_for_a_person_s: number;
     waiting_to_start_s: number;
+    sentence: string;
+  };
+  /** What became of the pull requests, for each line that opened one. */
+  pull_requests: {
+    /** False when this Sensei does not say what became of a pull request. */
+    known: boolean;
+    opened: number;
+    merged: number;
+    /** Closed without merging. */
+    closed: number;
+    /** Still open. `checks_failing` are among them. */
+    open: number;
+    checks_failing: number;
+    /** Opened, and Sensei has not said what became of it. */
+    not_known: number;
+    /** The lines that opened the most, a few. */
+    lines: { id: string; name: string; opened: number; merged: number; closed: number; open: number; checks_failing: number; not_known: number }[];
+    /** How many more lines opened one and are not listed. */
+    more_lines: number;
     sentence: string;
   };
   /** What the numbers are built from, said plainly. */
@@ -742,8 +978,18 @@ export interface SettingsResponse {
     problems: Problem[];
     sync: SyncState;
   }[];
-  data: { folder: string; sentence: string };
+  data: { folder: string; sentence: string; /** True when the notes were written by a newer Genba. */ newer: boolean };
+  /** The rules Genba goes by, with their numbers. */
+  rules: {
+    stop: { after: number; sentence: string };
+    offer: { after: number; least: number; most: number; sentence: string };
+  };
   telemetry: TelemetryState;
+}
+
+/** `PATCH /api/settings/rules` */
+export interface RulesRequest {
+  offer_after: number;
 }
 
 // ---------------------------------------------------------------- the stream

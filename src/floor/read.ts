@@ -8,15 +8,46 @@
  *
  * Nothing here calls Sensei or keeps anything.
  */
-import type { Change, ChangedFile, Choice, ItemState, ItemStation, PullRequestView, Question, StationRunState } from "../shared/api.js";
+import type { Change, ChangedFile, Choice, Fate, ItemState, ItemStation, PullRequestView, Question, StationRunState } from "../shared/api.js";
 import type { StationRef } from "../lines/compile.js";
-import type { Run, RunEvent } from "../sensei/types.js";
+import type { PullRequest, Run, RunEvent } from "../sensei/types.js";
 import { isFinished } from "../sensei/types.js";
 
 /** Text from Sensei is cut before it is kept, so one long answer cannot fill the memory. */
 export function cut(text: unknown, most: number): string | null {
   if (typeof text !== "string" || text === "") return null;
   return text.length > most ? `${text.slice(0, most - 3)}...` : text;
+}
+
+/** A code at the start of an error, as Sensei writes one: `step_failed: build`, `budget_usd`. */
+const ERROR_CODE = /^([a-z][a-z0-9_]{1,39})(?=:|$)/;
+
+/** The code an error starts with, or null when it is plain words or nothing. */
+export function codeOf(error: unknown): string | null {
+  return typeof error === "string" ? (ERROR_CODE.exec(error)?.[1] ?? null) : null;
+}
+
+/**
+ * The pull request of a run as Sensei gives it: the run's own, else that of
+ * the last of its steps that has one. Anything that is not the shape Sensei
+ * says is read as far as it goes: a pull request with no address is none.
+ */
+export function pullOf(run: Pick<Run, "pull_request" | "steps">): PullRequest | null {
+  const given = [run.pull_request, ...[...(Array.isArray(run.steps) ? run.steps : [])].reverse().map((step) => step?.pull_request)].find(
+    (one) => typeof one === "object" && one !== null && typeof (one as { url?: unknown }).url === "string" && (one as { url: string }).url !== "",
+  ) as Partial<Record<keyof PullRequest, unknown>> | undefined;
+  if (!given) return null;
+  const word = (value: unknown): string => (typeof value === "string" && value !== "" ? value.slice(0, 40) : "unread");
+  const time = (value: unknown): string | null => (typeof value === "string" && !Number.isNaN(Date.parse(value)) ? value : null);
+  return {
+    url: cut(given.url, 300) ?? "",
+    number: typeof given.number === "number" && Number.isInteger(given.number) ? given.number : null,
+    state: word(given.state),
+    checks: word(given.checks),
+    merged_at: time(given.merged_at),
+    closed_at: time(given.closed_at),
+    read_at: time(given.read_at),
+  };
 }
 
 export interface Outline {
@@ -27,6 +58,8 @@ export interface Outline {
   steps: [id: string, status: string][];
   /** Why a station sent it back or failed, as far as the list says. */
   why: string | null;
+  /** For an item that failed: the step that failed, as Sensei names it. */
+  failed_step: string | null;
   pr_url: string | null;
 }
 
@@ -65,36 +98,36 @@ const sentBack = (line: StepLine): boolean =>
 export function outline(run: Run, stations: StationRef[]): Outline {
   const lines = stepLines(run);
   const steps = lines.map((line): [string, string] => [line.id, line.status ?? "pending"]);
-  const prUrl = cut((lines.map((line) => (line.output as { pr_url?: unknown } | undefined)?.pr_url).find(Boolean) as string | undefined) ?? run.pull_request?.url, 300);
+  const prUrl = cut((lines.map((line) => (line.output as { pr_url?: unknown } | undefined)?.pr_url).find(Boolean) as string | undefined) ?? pullOf(run)?.url, 300);
   const at = settled(run);
   const first = stations.find((station) => station.kind !== "person")?.id ?? null;
 
-  if (at === "queued") return { state: "waiting_to_start", station: first, steps, why: null, pr_url: prUrl };
+  if (at === "queued") return { state: "waiting_to_start", station: first, steps, why: null, failed_step: null, pr_url: prUrl };
   if (at === "waiting") {
     const waiting = lines.find((line) => line.status === "waiting") ?? lines.find((line) => line.status === "running");
-    return { state: "needs_person", station: stationOf(stations, waiting?.id, true), steps, why: null, pr_url: prUrl };
+    return { state: "needs_person", station: stationOf(stations, waiting?.id, true), steps, why: null, failed_step: null, pr_url: prUrl };
   }
   if (at === "working") {
     const working = lines.find((line) => line.status === "running" || line.status === "waiting") ?? lines.find((line) => line.status === "pending");
-    return { state: "working", station: stationOf(stations, working?.id, false) ?? first, steps, why: null, pr_url: prUrl };
+    return { state: "working", station: stationOf(stations, working?.id, false) ?? first, steps, why: null, failed_step: null, pr_url: prUrl };
   }
 
   const ran = lines.filter((line) => line.status !== "skipped" && line.status !== "pending");
   const last = ran.at(-1);
   const station = stationOf(stations, last?.id, false);
-  if (run.status === "cancelled") return { state: "cancelled", station, steps, why: null, pr_url: prUrl };
+  if (run.status === "cancelled") return { state: "cancelled", station, steps, why: null, failed_step: null, pr_url: prUrl };
   if (run.status === "failed") {
     // Sensei names the step that failed in the error, which is all there is when the steps were left out.
     const named = /^step_failed: ?([A-Za-z0-9_]+)/.exec(run.error ?? "")?.[1];
-    return { state: "failed", station: stationOf(stations, named, false) ?? station, steps, why: cut(run.error, 200), pr_url: prUrl };
+    return { state: "failed", station: stationOf(stations, named, false) ?? station, steps, why: cut(run.error, 200), failed_step: named ?? last?.id ?? null, pr_url: prUrl };
   }
   // It ended without a failure. A station that did not pass it, or steps left out after one, means it was sent back.
   const stopper = lines.find(sentBack);
   if (stopper || lines.some((line) => line.status === "skipped") || run.status === "unverified") {
     const why = stopper ? cut((stopper.output as { why?: unknown }).why, 200) : run.status === "unverified" ? "The change did not pass its check." : null;
-    return { state: "sent_back", station: stationOf(stations, (stopper ?? last)?.id, false), steps, why, pr_url: prUrl };
+    return { state: "sent_back", station: stationOf(stations, (stopper ?? last)?.id, false), steps, why, failed_step: null, pr_url: prUrl };
   }
-  return { state: "out", station: stations.at(-1)?.id ?? station, steps, why: null, pr_url: prUrl };
+  return { state: "out", station: stations.at(-1)?.id ?? station, steps, why: null, failed_step: null, pr_url: prUrl };
 }
 
 /** What changes when anything Genba shows of a run changes. Compared, so a run that did not move is not read again. */
@@ -102,8 +135,14 @@ export function fingerprint(run: Run): string {
   const steps = stepLines(run)
     .map((line) => line.status ?? "")
     .join(",");
-  const pull = run.pull_request;
-  return [run.status, run.waiting_for, run.finished_at, run.usage?.usd, run.outcome, pull?.state, pull?.checks, steps].join("|");
+  const pull = pullOf(run);
+  // What became of the pull request comes last, after a mark, so it can be told apart from the rest.
+  return `${[run.status, run.waiting_for, run.finished_at, run.usage?.usd, run.outcome, steps].join("|")}#${pull?.state ?? ""}|${pull?.checks ?? ""}`;
+}
+
+/** True when two fingerprints differ only in what became of the pull request: the stations say nothing new then. */
+export function onlyFateMoved(before: string, after: string): boolean {
+  return before !== after && before.slice(0, before.lastIndexOf("#")) === after.slice(0, after.lastIndexOf("#"));
 }
 
 // ---------------------------------------------------------------- the detail
@@ -120,10 +159,46 @@ export interface Detail {
   rejected: boolean;
   /** Why it failed or was sent back, from the station's own run. */
   why: string | null;
+  /** For an item that failed: the error of the step that failed, as Sensei gave it. Null: Sensei gave none. */
+  failed_with: string | null;
+  /** True when a station worked on it more than once: a person said what to change. */
+  corrected: boolean;
   waiting_since: string | null;
   /** Seconds it has waited for a person so far, from the events. Null when the events were not read. */
   waited_s: number | null;
+  /** Who the item waits for, from the events of the station run that waits. Null: it does not wait, or its events were not read. */
+  waits_for: WaitsFor | null;
+  /** The person who started the run that waits, when Sensei says. An item nobody handed on waits for them. */
+  started_by: string | null;
 }
+
+/** Who a waiting station run waits for, as Sensei defines it. */
+export interface WaitsFor {
+  /** The station run that waits. Its events say who was asked. */
+  run: string;
+  /** The person of the newest `asked` event after the newest `waiting` event, else the person who started the run. Null: Sensei named nobody. */
+  person: string | null;
+  /** When that person was asked. Null: nobody handed the question on in this wait. */
+  asked_at: string | null;
+  /** How often this wait was handed on. A new wait starts at none. */
+  handed: number;
+}
+
+/**
+ * Who a run waits for, from its events: the person of the newest `asked`
+ * after the newest `waiting`, else whoever started the run. An `asked`
+ * from before the newest `waiting` belongs to an older wait and counts for nothing.
+ */
+export function askedOf(events: RunEvent[], startedBy: string | null): Omit<WaitsFor, "run"> {
+  const wait = events.findLastIndex((event) => event.kind === "waiting");
+  const since = wait < 0 ? [] : events.slice(wait + 1).filter((event) => event.kind === "asked" && typeof event.data?.user_id === "string");
+  const newest = since.at(-1);
+  if (!newest) return { person: startedBy, asked_at: null, handed: 0 };
+  return { person: (newest.data.user_id as string).slice(0, 64), asked_at: newest.at ?? null, handed: since.length };
+}
+
+/** The item's own errors that end its steps without anyone saying no: Sensei stopped it at a limit. */
+const OVER = ["budget_usd", "budget_minutes", "out_of_credits"];
 
 const APPROVAL: Choice[] = [
   { decision: "approve", label: "Open it", key: "A", needs_text: false },
@@ -249,6 +324,8 @@ export function detail(run: Run, stations: StationRef[], now: Date, events: Map<
   const lines = stepLines(run);
   let waitedS: number | null = 0;
   let waitingSince: string | null = null;
+  let waitsFor: WaitsFor | null = null;
+  let startedBy: string | null = null;
   for (const child of children) {
     const asked = ((child.usage?.asked as number | undefined) ?? 0) > 0 || child.status === "waiting";
     if (!asked) continue;
@@ -256,6 +333,10 @@ export function detail(run: Run, stations: StationRef[], now: Date, events: Map<
     if (!read) {
       waitedS = null;
       continue;
+    }
+    if (child.status === "waiting") {
+      startedBy = cut(child.started_by ?? run.started_by, 64);
+      waitsFor = { run: child.id, ...askedOf(read, startedBy) };
     }
     const waited = waits(read, now.getTime());
     if (waitedS !== null) waitedS += waited.seconds;
@@ -267,6 +348,12 @@ export function detail(run: Run, stations: StationRef[], now: Date, events: Map<
   let prUrl: string | null = null;
   let rejected = false;
   let why: string | null = null;
+  // The reason is the error of the step that failed, whether or not the line has a station for that step.
+  const named = /^step_failed: ?([A-Za-z0-9_]+)/.exec(run.error ?? "")?.[1];
+  const broke = children.filter((one) => one.status === "failed");
+  const failedWith = run.status === "failed" ? cut((broke.find((one) => one.step === named) ?? broke.at(-1))?.error, 300) : null;
+  // A station that worked on the item more than once was told what to change.
+  const corrected = children.some((one) => (one.attempts ?? 1) > 1);
 
   const views = stations.map((station): ItemStation => {
     const child = children.find((one) => one.step === station.step);
@@ -300,7 +387,7 @@ export function detail(run: Run, stations: StationRef[], now: Date, events: Map<
         view.state = "asks";
         view.started_at = waitingSince;
         asked = question(child, station.id, waitingSince);
-      } else if (child.status === "cancelled" && run.status !== "cancelled") {
+      } else if (child.status === "cancelled" && run.status !== "cancelled" && !OVER.includes(codeOf(run.error) ?? "")) {
         view.state = "sent_back";
         view.why = "A person said no to the change.";
         view.finished_at = child.finished_at;
@@ -355,15 +442,38 @@ export function detail(run: Run, stations: StationRef[], now: Date, events: Map<
     question: asked,
     change,
     patch_run: patchRun,
-    pr_url: prUrl ?? cut(run.pull_request?.url, 300),
+    pr_url: prUrl ?? pullOf(run)?.url ?? null,
     rejected,
     why,
+    failed_with: failedWith,
+    corrected,
     waiting_since: waitingSince,
     waited_s: waitedS,
+    waits_for: waitsFor,
+    started_by: startedBy,
   };
 }
 
 // ---------------------------------------------------------------- a pull request
+
+const STATES = ["open", "merged", "closed", "missing"];
+const CHECKS = ["none", "pending", "passed", "failing", "failed"];
+
+/** What became of a pull request in one word, for a picture. A word Sensei uses that Genba does not know is `not_known`. */
+export function fateOf(pull: Pick<PullRequest, "state" | "checks"> | null | undefined): Fate {
+  if (!pull || !STATES.includes(pull.state)) return "not_known";
+  if (pull.state !== "open") return pull.state as Fate;
+  return pull.checks === "failing" || pull.checks === "failed" ? "checks_failing" : "open";
+}
+
+const FATE_WORDS: Record<Fate, string> = {
+  open: "Open",
+  checks_failing: "Checks failing",
+  merged: "Merged",
+  closed: "Closed without merging",
+  missing: "Gone from GitHub",
+  not_known: "Not known",
+};
 
 export function pullRequestView(
   url: string | null,
@@ -374,16 +484,17 @@ export function pullRequestView(
   if (!address) return null;
   const number = known?.number ?? (Number(/\/pull\/(\d+)/.exec(address)?.[1]) || null);
   if (known && known.state !== "unread") {
-    const checks = ["none", "pending", "passed", "failing", "failed"].includes(known.checks) ? (known.checks as PullRequestView["checks"]) : "not_known";
-    const state = ["open", "merged", "closed", "missing"].includes(known.state) ? (known.state as PullRequestView["state"]) : "not_known";
+    const checks = CHECKS.includes(known.checks) ? (known.checks as PullRequestView["checks"]) : "not_known";
+    const state = STATES.includes(known.state) ? (known.state as PullRequestView["state"]) : "not_known";
+    const fate = fateOf(known);
     const sentence = {
-      open: checks === "failing" || checks === "failed" ? "The pull request is open and its checks fail." : "The pull request is open.",
+      open: fate === "checks_failing" ? "The pull request is open and its checks fail." : "The pull request is open.",
       merged: "The pull request was merged.",
       closed: "The pull request was closed without merging.",
       missing: "The pull request is gone from GitHub.",
-      not_known: "Sensei has not read this pull request yet.",
+      not_known: "Sensei says something about this pull request that this Genba does not know.",
     }[state];
-    return { url: address, number, state, checks, merged_at: known.merged_at, closed_at: known.closed_at, sentence };
+    return { url: address, number, state, checks, fate, word: FATE_WORDS[fate], merged_at: known.merged_at, closed_at: known.closed_at, read_at: known.read_at ?? null, sentence };
   }
   const said = outcome === "success" ? "A person said it was merged." : outcome === "failure" ? "A person said it was closed." : null;
   return {
@@ -391,8 +502,11 @@ export function pullRequestView(
     number,
     state: "not_known",
     checks: "not_known",
+    fate: "not_known",
+    word: FATE_WORDS.not_known,
     merged_at: null,
     closed_at: null,
+    read_at: null,
     sentence: said ?? (known ? "Sensei has not read this pull request yet." : "Sensei cannot say what became of this pull request yet. Say how it turned out."),
   };
 }

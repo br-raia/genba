@@ -3,6 +3,7 @@
  * example of each answer: keep the two together.
  */
 import type { Engine } from "../engine/engine.js";
+import { askOptions, askSomeone } from "../actions/ask.js";
 import { answerItem, cancelItem, mustItem, sayOutcome, sayToItem, sendItem } from "../actions/items.js";
 import {
   changeLimits,
@@ -17,6 +18,7 @@ import {
   turnOff,
   turnOn,
 } from "../actions/lines.js";
+import { changeLevel, changeRules, declineOffer, planLevel } from "../actions/levels.js";
 import { shapeEstimate, tryLine, tryState } from "../actions/try.js";
 import { itemDetail, itemsPage } from "../floor/items.js";
 import { floor } from "../floor/lines.js";
@@ -165,6 +167,9 @@ export const ROUTES: Route[] = [
   route("POST", "/api/lines/:line/send", ({ engine, params, body }) => sendItem(engine, params[0], body.issue)),
   route("POST", "/api/lines/:line/try", ({ engine, params, body }) => tryLine(engine, params[0], body as never)),
   route("PATCH", "/api/lines/:line/limits", ({ engine, params, body }) => changeLimits(engine, params[0], body as never)),
+  route("GET", "/api/lines/:line/level/plan", ({ engine, params, query }) => planLevel(engine, params[0], text(query, "to"))),
+  route("POST", "/api/lines/:line/level", ({ engine, params, body }) => changeLevel(engine, params[0], body as never)),
+  route("POST", "/api/lines/:line/offer/decline", ({ engine, params, body }) => declineOffer(engine, params[0], body as never)),
   route("GET", "/api/tries/:id", ({ engine, params }) => tryState(engine, params[0])),
   route("POST", "/api/stop-all", ({ engine }) => stopAll(engine)),
 
@@ -186,6 +191,8 @@ export const ROUTES: Route[] = [
   }),
   route("GET", "/api/items/:id/change", ({ engine, params }) => changeOf(engine, params[0])),
   route("POST", "/api/items/:id/answer", ({ engine, params, body }) => answerItem(engine, params[0], body as never)),
+  route("GET", "/api/items/:id/ask", ({ engine, params }) => askOptions(engine, params[0])),
+  route("POST", "/api/items/:id/ask", ({ engine, params, body }) => askSomeone(engine, params[0], body as never)),
   route("POST", "/api/items/:id/say", ({ engine, params, body }) => sayToItem(engine, params[0], body.text)),
   route("POST", "/api/items/:id/cancel", ({ engine, params }) => cancelItem(engine, params[0])),
   route("POST", "/api/items/:id/outcome", ({ engine, params, body }) => sayOutcome(engine, params[0], body as never)),
@@ -217,6 +224,7 @@ export const ROUTES: Route[] = [
   route("GET", "/api/sources/:id/items/:number", ({ engine, params }) => sourceItem(engine.ctx, params[0], issueNumber(params[1]))),
 
   route("GET", "/api/settings", ({ engine, address }) => settings(engine.ctx, address)),
+  route("PATCH", "/api/settings/rules", ({ engine, body }) => changeRules(engine, body as never)),
   route("GET", "/api/telemetry", ({ engine, query }) => {
     const { limit, cursor } = page(query);
     return { ...engine.ctx.telemetry.list(limit, cursor), state: engine.ctx.telemetry.state() };

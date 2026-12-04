@@ -6,11 +6,13 @@ import type { FetchLike } from "@senselab-ai/sensei";
 import type { SignIn } from "../shared/api.js";
 import { Watcher, type WatchOptions } from "../floor/watch.js";
 import { Refusal } from "../refusal.js";
-import { detect, EVERYTHING } from "../sensei/abilities.js";
+import { keepPeople, readPeople } from "../floor/people.js";
+import { detectAll, EVERYTHING } from "../sensei/abilities.js";
 import { SenseiClient } from "../sensei/client.js";
 import type { Limiter } from "../sensei/limiter.js";
 import { checkKey, findSignIn, looksLikeKey, looksLikeUrl, saveKey } from "../signin/config.js";
-import { pauseLine } from "../actions/lines.js";
+import { considerOffer } from "../actions/levels.js";
+import { judgeLine } from "../actions/stops.js";
 import { Context, type ContextOptions } from "./context.js";
 
 export interface EngineOptions extends ContextOptions {
@@ -51,8 +53,9 @@ export class Engine {
     this.#signedOut = options.demo && options.demoSignedOut === true;
     this.ctx = new Context(options);
     this.watcher = new Watcher(this.ctx, {
+      judge: (line) => judgeLine(this, line),
+      offer: (line) => considerOffer(this, line),
       ...options.watch,
-      onSameFailure: (line, why) => pauseLine(this, line.id, "itself", why).then(() => undefined),
     });
   }
 
@@ -78,6 +81,7 @@ export class Engine {
       ctx.signIn = DEMO;
       ctx.have = { ...EVERYTHING };
       ctx.me = await ctx.client.me().catch(() => null);
+      await readPeople(ctx).catch(() => null);
       ctx.checked_at = ctx.now().toISOString();
       return;
     }
@@ -107,8 +111,12 @@ export class Engine {
     const ctx = this.ctx;
     if (!ctx.client || ctx.demo) return;
     const fate = ctx.have.pull_request_fate;
-    ctx.have = await detect(ctx.client);
+    const found = await detectAll(ctx.client);
+    ctx.have = found.have;
     ctx.have.pull_request_fate ??= fate;
+    // The people Sensei answered with are kept: they are not asked for twice.
+    if (found.people) keepPeople(ctx, found.people);
+    else ctx.people = null;
     ctx.checked_at = ctx.now().toISOString();
     ctx.hub.changed("abilities", "floor");
   }

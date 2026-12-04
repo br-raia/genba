@@ -4,10 +4,11 @@
  * answer a person gives.
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { Done, FloorStation, ItemDetail, ItemDone, ItemStation, Plan, Question, SourceKind } from "../../shared/api.js";
+import type { Done, FloorStation, ItemDetail, ItemDone, ItemStation, Plan, PullRequestView, Question, SourceKind } from "../../shared/api.js";
+import type { Level } from "../../shared/rules.js";
 import { Link, useAct, useApp, useRead, useWidth } from "../ctx.js";
 import { C, FileBars, Glyph, Icon, Mark, stationIcon, type IconName } from "../draw.js";
-import { count, cut, duration, money, since, stopTone, type Tone } from "../lib/format.js";
+import { asksWord, count, cut, duration, moment, money, since, stopTone, type Tone } from "../lib/format.js";
 import type { Decision } from "../lib/keys.js";
 import { lettersIn, miniLayout } from "../lib/layout.js";
 import { to } from "../lib/route.js";
@@ -17,20 +18,32 @@ import { Dialog, Loading, ProblemLine } from "../ui.js";
 
 const ACT_WORD: Record<Plan["steps"][number]["action"], string> = { create: "Make", change: "Change", keep: "Keep", remove: "Remove" };
 
+/** A change to what a line may do, asked through the plan: the level, and the offer it accepts if it does. */
+export interface LevelAsk {
+  to: Level;
+  offer?: string;
+  title: string;
+  button: string;
+  /** What the line does on that level, said first. */
+  lead: string;
+}
+
 /**
  * What turning a line on would make or change on Sensei, shown before
- * anything is done. The button sends exactly the plan that was shown.
+ * anything is done. The button sends exactly the plan that was shown. With
+ * `level` it is the plan of a change to what the line may do.
  */
-export function PlanDialog({ line, name, onClose, onDone }: { line: string; name: string; onClose(): void; onDone?(): void }) {
+export function PlanDialog({ line, name, onClose, onDone, level }: { line: string; name: string; onClose(): void; onDone?(): void; level?: LevelAsk }) {
   const { say } = useApp();
-  const plan = useRead<Plan>(`/api/lines/${encodeURIComponent(line)}/plan`, [`line:${line}`]);
+  const at = `/api/lines/${encodeURIComponent(line)}`;
+  const plan = useRead<Plan>(level ? `${at}/level/plan?to=${level.to}` : `${at}/plan`, [`line:${line}`]);
   const act = useAct();
   const found = plan.data;
   const nothing = found !== undefined && found.steps.every((step) => step.action === "keep");
   return (
     <Dialog
-      title={`Turn on ${name}`}
-      name="plan"
+      title={level ? level.title : `Turn on ${name}`}
+      name={level ? "level" : "plan"}
       wide
       onClose={onClose}
       buttons={
@@ -43,17 +56,20 @@ export function PlanDialog({ line, name, onClose, onDone }: { line: string; name
             type="button"
             className="btn primary"
             data-first
+            data-do="plan-yes"
             disabled={!found || !found.can_turn_on || act.busy}
             onClick={async () => {
               if (!found) return;
-              const done = await act.run<Done>("POST", `/api/lines/${encodeURIComponent(line)}/on`, { digest: found.digest });
+              const done = level
+                ? await act.run<Done>("POST", `${at}/level`, level.offer === undefined ? { to: level.to, digest: found.digest } : { to: level.to, digest: found.digest, offer: level.offer })
+                : await act.run<Done>("POST", `${at}/on`, { digest: found.digest });
               if (!done) return plan.reload();
               say(done.sentence);
               onDone?.();
               onClose();
             }}
           >
-            {nothing ? "Turn it on" : "Do this and turn it on"}
+            {level ? level.button : nothing ? "Turn it on" : "Do this and turn it on"}
           </button>
         </>
       }
@@ -62,7 +78,10 @@ export function PlanDialog({ line, name, onClose, onDone }: { line: string; name
       <ProblemLine problem={plan.problem} retry={plan.reload} />
       {found && (
         <>
-          <p className="say">{found.summary}</p>
+          {level && <p className="say">{level.lead}</p>}
+          <p className={level ? "why" : "say"} style={level ? { margin: "0 0 12px" } : undefined}>
+            {found.summary}
+          </p>
           {found.blockers.length > 0 && (
             <ul className="notes block">
               {found.blockers.map((blocker) => (
@@ -140,7 +159,7 @@ function stops(item: ItemDetail, now: number): Stop[] {
       tone: look.tone,
       reached: look.reached,
       done: station.state === "passed",
-      under: look.word ?? (station.cost_usd !== null && station.cost_usd > 0 ? money(station.cost_usd) : null),
+      under: (station.state === "asks" ? asksWord(item.waits_for) : look.word) ?? (station.cost_usd !== null && station.cost_usd > 0 ? money(station.cost_usd) : null),
       underTone: look.tone === "ask" ? "ask" : look.tone === "bad" ? "bad" : look.tone === "work" ? "work" : "mute",
       above: waited ? `waiting ${waited}` : station.seconds !== null && station.seconds > 0 ? duration(station.seconds) : null,
       tries: station.tries,
@@ -150,15 +169,16 @@ function stops(item: ItemDetail, now: number): Stop[] {
   if (item.stations.some((station) => station.kind === "repo")) {
     const pull = item.pull_request;
     const closed = pull?.state === "closed" || pull?.state === "missing";
+    const failing = pull?.fate === "checks_failing";
     out.push({
       key: "pull-request",
       name: "Pull request",
       icon: "pr",
-      tone: !pull ? "idle" : closed ? "bad" : "done",
+      tone: !pull ? "idle" : closed ? "bad" : failing ? "ask" : "done",
       reached: pull !== null,
-      done: pull !== null && !closed,
-      under: !pull ? null : pull.number !== null ? `#${pull.number}` : null,
-      underTone: "mute",
+      done: pull !== null && !closed && !failing,
+      under: !pull ? null : failing ? "checks failing" : pull.number !== null ? `#${pull.number}` : null,
+      underTone: failing ? "ask" : "mute",
       above: null,
       tries: 0,
     });
@@ -169,8 +189,8 @@ function stops(item: ItemDetail, now: number): Stop[] {
       tone: pull?.state === "merged" ? "done" : closed ? "bad" : "idle",
       reached: pull?.state === "merged" || closed,
       done: pull?.state === "merged",
-      under: pull?.state === "not_known" ? "not known" : null,
-      underTone: "mute",
+      under: pull?.state === "not_known" ? "not known" : closed && pull?.state === "closed" ? "without merging" : null,
+      underTone: closed ? "bad" : "mute",
       above: null,
       tries: 0,
     });
@@ -256,6 +276,36 @@ export function Journey({ item, small = false }: { item: ItemDetail; small?: boo
   );
 }
 
+const FATE_LOOK: Record<PullRequestView["fate"], { tone: Tone; icon: IconName }> = {
+  open: { tone: "work", icon: "pr" },
+  checks_failing: { tone: "ask", icon: "warn" },
+  merged: { tone: "done", icon: "check" },
+  closed: { tone: "bad", icon: "x" },
+  missing: { tone: "idle", icon: "q" },
+  not_known: { tone: "idle", icon: "q" },
+};
+
+/** What became of an item's pull request, in one line: its picture, the word, and when. */
+export function FateLine({ pull }: { pull: PullRequestView }) {
+  const { now } = useApp();
+  const look = FATE_LOOK[pull.fate] ?? FATE_LOOK.not_known;
+  const when = pull.fate === "merged" && pull.merged_at ? since(pull.merged_at, now) : pull.fate === "closed" && pull.closed_at ? since(pull.closed_at, now) : null;
+  return (
+    <p className={`fate ${look.tone}`} data-fate={pull.fate} title={pull.sentence}>
+      <svg className="glyph" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="12" fill={C[look.tone]} />
+        <Icon name={look.icon} x={5} y={5} s={14} c="#fff" w={2.2} />
+      </svg>
+      <b>{pull.word}</b>
+      <a className="lnk" href={pull.url} target="_blank" rel="noreferrer">
+        The pull request{pull.number !== null ? ` #${pull.number}` : ""}
+      </a>
+      {when && <em>{when === "now" ? "just now" : `${when} ago`}</em>}
+      {pull.read_at && <em className="end">Sensei last read it {moment(pull.read_at, now)}</em>}
+    </p>
+  );
+}
+
 function SourceMark({ kind, x, y, s }: { kind: SourceKind; x: number; y: number; s: number }) {
   return <Mark kind={kind} x={x - s / 2} y={y - s / 2} s={s} />;
 }
@@ -335,7 +385,22 @@ export interface Pressed {
  * The buttons that answer a question: approve, say what to change, reject.
  * `pressed` lets the page's keys press them.
  */
-export function AnswerButtons({ id, question, pressed = null, big = false, wide = false }: { id: string; question: Question; pressed?: Pressed | null; big?: boolean; wide?: boolean }) {
+export function AnswerButtons({
+  id,
+  question,
+  pressed = null,
+  big = false,
+  wide = false,
+  extra = null,
+}: {
+  id: string;
+  question: Question;
+  pressed?: Pressed | null;
+  big?: boolean;
+  wide?: boolean;
+  /** A second action shown after the answers, such as asking someone else. */
+  extra?: ReactNode;
+}) {
   const { say } = useApp();
   const act = useAct();
   const [writing, setWriting] = useState(false);
@@ -416,6 +481,7 @@ export function AnswerButtons({ id, question, pressed = null, big = false, wide 
           {choice.label} <kbd>{choice.key}</kbd>
         </button>
       ))}
+      {extra}
       <ProblemLine problem={act.problem} />
     </>
   );

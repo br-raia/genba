@@ -6,7 +6,8 @@ import { resumeLine } from "../src/actions/lines.js";
 import { startDemo, todayOf, type Demo } from "../src/demo/demo.js";
 import { sceneOf } from "../src/demo/scenes.js";
 import { floor } from "../src/floor/lines.js";
-import { needsYou, numbers } from "../src/floor/pages.js";
+import { lineDetail, needsYou, numbers } from "../src/floor/pages.js";
+import { fateOf } from "../src/floor/read.js";
 import { GenbaServer } from "../src/server/server.js";
 import { session, settings } from "../src/server/views.js";
 import { tempDir } from "./help.js";
@@ -55,6 +56,37 @@ describe("the demo", () => {
     expect(checks.stations.map((station) => station.name)).toEqual(["Read it", "Fix", "Review"]);
   });
 
+  it("has a few made-up people and one question already handed to one of them, at any hour", async () => {
+    for (const hour of [15, 0, 23]) {
+      vi.setSystemTime(new Date(2026, 11, 4, hour, hour === 0 ? 5 : 0, 0));
+      const { engine, fake } = await demo("floor");
+      // Who the made-up Sensei says there is: one cannot answer, one has no name.
+      const people = fake.world.people.filter((person) => !person.removed);
+      expect(people.map((person) => [person.name, person.role])).toEqual([
+        ["Ana Lima", "admin"],
+        ["Dara Okafor", "developer"],
+        ["Sam Reed", "admin"],
+        ["Noor Haddad", "developer"],
+        ["Kofi Mensah", "user"],
+        [null, "developer"],
+      ]);
+      const needs = needsYou(engine.ctx, 50, 0);
+      // The handed-on item is the last, and is not counted as yours.
+      const last = needs.items.at(-1)!;
+      expect(last).toMatchObject({ kind: "item", sentence: "#485 waits for Dara Okafor at Triage.", waits_for: { you: false, name: "Dara Okafor", sentence: "Dara Okafor was asked" } });
+      expect(needs.for_others).toBe(1);
+      expect(session(engine.ctx, "http://127.0.0.1:4800", "t").needs_you).toBe(needs.total - 1);
+      // Asked four minutes before the demo opened, after the item began to wait.
+      const asked = Date.parse(last.kind === "item" ? (last.waits_for.asked_at ?? "") : "");
+      expect(Math.round((Date.now() - asked) / 60_000)).toBe(4);
+      const [issues] = floor(engine.ctx, { limit: 50, cursor: 0 }).items;
+      expect(issues.stations.map((station) => station.waits_for)).toEqual(["Dara Okafor", null, null]);
+      // What waits for you is named first, as before.
+      expect(issues.sentence).toBe("#482 waits for you at Review, and 1 more waits.");
+      demos.pop()!.stop();
+    }
+  });
+
   it("shows a floor where things came out today when it is opened soon after midnight", async () => {
     vi.setSystemTime(new Date(2026, 11, 5, 0, 40, 0));
     const { engine } = await demo("floor");
@@ -75,11 +107,47 @@ describe("the demo", () => {
     expect(todayOf(midnight + 15 * 60 * minute, midnight)).toEqual({ from: midnight + 6 * 60 * minute, to: midnight + 14 * 60 * minute + 10 * minute, brisk: false });
   });
 
+  it.each([
+    ["in the afternoon", new Date(2026, 11, 4, 15, 0, 0)],
+    ["soon after midnight", new Date(2026, 11, 5, 0, 40, 0)],
+    ["in the first minutes of a day", new Date(2026, 11, 5, 0, 5, 0)],
+    ["late at night", new Date(2026, 11, 4, 23, 50, 0)],
+  ])("shows a line that stopped itself, an offer, and what became of pull requests, right after it starts %s", async (_when, at) => {
+    vi.setSystemTime(at);
+    const { engine } = await demo("floor");
+    const { ctx } = engine;
+    const lines = floor(ctx, { limit: 10, cursor: 0 }).items;
+
+    // The line stopped while Genba was open, an hour ago, at the station that failed.
+    const checks = lines.find((line) => line.id === "fix-failing-checks");
+    expect(checks?.stopped).toMatchObject({ station: "fix", sentence: "Fix failed the same way three times.", count: 3, late: false });
+    expect(checks?.stopped?.items).toHaveLength(3);
+    expect(Date.parse(checks?.stopped?.at ?? "")).toBe(at.getTime() - 58 * 60_000);
+    expect(ctx.data.line("fix-failing-checks").stops).toHaveLength(1);
+
+    // One line is offered its next step, with its own numbers, and nothing was raised.
+    const bugs = lines.find((line) => line.id === "bugs-reproduced-first");
+    expect(bugs?.offer).toMatchObject({ from: "asks", to: "draft", numbers: { corrected: 0, closed: 0 } });
+    expect(bugs?.offer?.numbers.in_a_row).toBeGreaterThanOrEqual(20);
+    expect(lineDetail(ctx, ctx.line("bugs-reproduced-first")!).level?.now).toBe("asks");
+    expect(lines.filter((line) => line.offer !== null).map((line) => line.id)).toEqual(["bugs-reproduced-first"]);
+
+    // Pull requests of every fate are there to open.
+    const fates = new Set(ctx.store.recent("issues-to-prs").flatMap((item) => (item.pr_url ? fateOf(item.pull) : [])));
+    expect([...fates].sort()).toEqual(["checks_failing", "closed", "merged", "open"]);
+    const counted = numbers(ctx, 30, null).pull_requests;
+    expect(counted).toMatchObject({ known: true, not_known: 0 });
+    expect(counted.merged).toBeGreaterThan(20);
+    expect(counted.closed).toBeGreaterThan(0);
+    expect(counted.checks_failing).toBeGreaterThan(0);
+    expect(counted.merged + counted.closed + counted.open).toBe(counted.opened);
+  });
+
   it("has what the other pages show: what needs someone, the numbers, an answer that works", async () => {
     const { engine, fake } = await demo("floor");
     const needs = needsYou(engine.ctx, 50, 0);
     expect(needs.demo).toBe(true);
-    expect(needs.items.map((need) => need.kind).sort()).toEqual(["item", "item", "line"]);
+    expect(needs.items.map((need) => need.kind).sort()).toEqual(["item", "item", "line", "offer"]);
     const asked = needs.items.find((need) => need.kind === "item" && need.item.ref === "#485");
     expect(asked).toMatchObject({ question: { station: "triage" } });
 
