@@ -10,7 +10,7 @@ import { ASK_CAP, cleanNote, isPersonId, NOTE_MAX } from "../shared/ask.js";
 import { missingInput, policyProblem } from "./definitions.js";
 import { evaluate, resolve } from "./expr.js";
 import type { Kept, Pull, ScriptFile, StepScript, World } from "./world.js";
-import { PROJECT_ID, USER_ID } from "./world.js";
+import { fullSha, PROJECT_ID, USER_ID } from "./world.js";
 
 /** A person's name as Sensei answers it: none when there is none, or when it is an email address. */
 export function publicName(name: string | null): string | null {
@@ -402,8 +402,8 @@ export class Runs {
       Object.assign(result, { pr_url: working.url, delivery: "pull_request_update", comment_url: `${working.url}#issuecomment-${commit}` });
       kept.pull = working.url;
       // A new commit on a pull request: an allowance for the old one no longer holds.
-      working.head = commit;
-      world.onPull(working, "head");
+      working.head = fullSha(commit);
+      world.onPull(working, "sensei_head");
     } else if (run.policy.open_pr !== false) {
       const number = world.nextPull(where);
       const pull: Pull = {
@@ -419,8 +419,9 @@ export class Runs {
         closes: typeof run.policy.closes === "number" ? run.policy.closes : null,
         seen: null,
         read_at: null,
-        head: commit,
+        head: fullSha(commit),
         base: "main",
+        title: typeof result.title === "string" ? result.title : null,
         allowance: null,
         reverted: null,
         reverts: null,

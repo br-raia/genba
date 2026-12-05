@@ -7,7 +7,14 @@ import type { Schedule } from "@senselab-ai/sensei";
 import type { Merge, Reverted } from "../sensei/merge.js";
 import type { Definition, PullRequest, Repo, Run, RunEvent, RunItem } from "../sensei/types.js";
 import { isFinished } from "../sensei/types.js";
+import { createHash } from "node:crypto";
 import { Clock } from "./clock.js";
+
+/** A commit in full, as GitHub names one: forty letters of hex that begin with the short name a run gives. */
+export function fullSha(short: string): string {
+  const hex = /^[0-9a-f]{1,40}$/.test(short) ? short : "";
+  return (hex + createHash("sha1").update(short).digest("hex")).slice(0, 40);
+}
 
 /** The contract's parts, each of which a test can switch off. */
 export interface Parts {
@@ -25,8 +32,10 @@ export interface Parts {
   client_events: boolean;
   /** `GET /v1/people` and `POST /v1/runs/{id}/ask`: handing a waiting run's question to someone else. */
   people: boolean;
-  /** `merge` and `reverted` on a run, the routes that allow a merge and ask for a revert, and `can.merge` on a repository. */
+  /** `merge` and `reverted` on a run, the routes that allow a merge and ask for a revert, and `can.merge` on a repository. Off: a Sensei without merging, or one whose deployment turned it off. */
   merge: boolean;
+  /** `because` on `merge`: why an allowance lapsed or was refused, as a code. Off: a Sensei from before that key. */
+  merge_because: boolean;
 }
 
 export const ALL_PARTS: Parts = {
@@ -38,6 +47,7 @@ export const ALL_PARTS: Parts = {
   client_events: true,
   people: true,
   merge: true,
+  merge_because: true,
 };
 
 export interface ScriptFile {
@@ -103,14 +113,15 @@ export interface Pull extends PullRequest {
   /** What Sensei read when it last looked. Null: it has not looked yet, and a run says `unread`. */
   seen: Pick<PullRequest, "state" | "checks" | "merged_at" | "closed_at"> | null;
   read_at: string | null;
-  /** Its head commit, and the branch it would merge into. */
+  /** Its head commit in full, and the branch it would merge into. */
   head: string;
   base: string;
-  /** The latest allowance to merge it, or to merge the pull request that takes it back. */
+  title: string | null;
+  /** The latest allowance to merge it, or to merge the pull request that reverts it. */
   allowance: Merge | null;
-  /** Whether its change was taken back, once it is merged. */
+  /** Whether its change was reverted, once it is merged. */
   reverted: Reverted | null;
-  /** Set on a pull request that takes another back: that one's address. */
+  /** Set on a pull request that reverts another: that one's address. */
   reverts: string | null;
   conflicts: boolean;
   /** What the merge commit says, once Sensei merged it. */
@@ -209,8 +220,10 @@ export class World {
   pullReads: PullReads = "at_once";
   /** Called when a run that has no parent finishes. */
   onEnd: (kept: Kept) => void = () => undefined;
-  /** Called when a pull request changed on GitHub: its state, its checks, or its head commit. */
-  onPull: (pull: Pull, how: "state" | "checks" | "head") => void = () => undefined;
+  /** Called when a pull request changed on GitHub: its state, its checks, or its head commit (`sensei_head` when Sensei itself pushed). */
+  onPull: (pull: Pull, how: "state" | "checks" | "head" | "sensei_head") => void = () => undefined;
+  /** Called before a run's pull request is said: what Sensei's worker would have found by now is settled. */
+  onRead: (pull: Pull) => void = () => undefined;
   #ids = 0;
   #pullNumbers = new Map<string, number>();
 
@@ -264,13 +277,20 @@ export class World {
     if (this.parts.merge) {
       // The two keys are on a run and on each of its steps. Without a pull request both are null.
       const pull = kept.pull ? this.pulls.get(kept.pull) : undefined;
-      run.merge = pull?.allowance ? { ...pull.allowance } : null;
+      if (pull) this.onRead(pull);
+      run.merge = pull?.allowance ? this.sayMerge(pull.allowance) : null;
       run.reverted = pull?.reverted ? { ...pull.reverted } : null;
     }
     if (withSteps && kept.kind === "steps") {
       run.steps = Object.values(kept.children).map((id) => this.public(this.runs.get(id) as Kept));
     }
     return run;
+  }
+
+  /** An allowance as Sensei says it. A Sensei from before `because` sends no such key. */
+  sayMerge(merge: Merge): Record<string, unknown> {
+    const { because, ...rest } = merge;
+    return this.parts.merge_because ? { ...rest, because } : rest;
   }
 
   /** A run's pull request as Sensei says it: what it last read, read again when a client reads the run. */

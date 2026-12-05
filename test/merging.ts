@@ -66,7 +66,7 @@ export async function mergedByHand(stage: Stage, ...issues: number[]): Promise<I
   return items.map((item) => stage.engine.ctx.store.get(item.id) as Item);
 }
 
-/** An item whose merge a person allowed here, and GitHub merged. */
+/** An item whose merge a person allowed here, and GitHub merged: at once, since its checks pass. */
 export async function mergedHere(stage: Stage, issue: number): Promise<Item> {
   const [item] = await out(stage, "passed", issue);
   await allowMerge(stage.engine, item.id, {});
@@ -74,8 +74,15 @@ export async function mergedHere(stage: Stage, issue: number): Promise<Item> {
   return stage.engine.ctx.store.get(item.id) as Item;
 }
 
-/** A merged change taken back through Genba: the revert asked, allowed and merged. */
-export async function takenBack(stage: Stage, id: string): Promise<void> {
+/** An item whose merge a person allowed here, and that waits for its checks. */
+export async function waiting(stage: Stage, issue: number): Promise<Item> {
+  const [item] = await out(stage, "pending", issue);
+  await allowMerge(stage.engine, item.id, {});
+  return stage.engine.ctx.store.get(item.id) as Item;
+}
+
+/** A merged change reverted through Genba: the revert asked, allowed and merged. */
+export async function reverted(stage: Stage, id: string): Promise<void> {
   await askRevert(stage.engine, id);
   await pass(stage, 90);
   await allowMerge(stage.engine, id, { of: "revert" });
@@ -98,7 +105,7 @@ export async function refusal(work: Promise<unknown>): Promise<{ code: string; s
   }
 }
 
-/** The calls to Sensei's three routes of merging since `from`. */
+/** The calls to Sensei's four routes of merging since `from`. */
 export function mergeCalls(fake: FakeSensei, from = 0): string[] {
   return fake.seen.slice(from).filter((call) => /\/v1\/runs\/[^/]+\/(merge|revert)$/.test(call));
 }

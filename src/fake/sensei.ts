@@ -547,6 +547,10 @@ export class FakeSensei {
         return ok(world.public(runs.get(id)), changed ? 202 : 200);
       }],
       ["POST", `/v1/runs/${ID}/outcome`, (call, id) => ok(runs.outcome(id, body(call).outcome, body(call).note))],
+      ["GET", `/v1/runs/${ID}/merge`, (call, id) => {
+        part("merge");
+        return ok(this.merging.look(id, call.query.get("of") ?? undefined));
+      }],
       ["POST", `/v1/runs/${ID}/merge`, (call, id) => {
         part("merge");
         const answer = this.merging.allow(id, body(call));
