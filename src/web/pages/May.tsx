@@ -90,6 +90,12 @@ export function NumberChips({ numbers }: { numbers: LevelNumbers }) {
             <i style={{ background: C.work }} />
             <em>{numbers.open}</em> still open
           </span>
+          {typeof numbers.reverted === "number" && (
+            <span data-reverted>
+              <i style={{ background: C.ask }} />
+              <em>{numbers.reverted}</em> taken back
+            </span>
+          )}
         </span>
       )}
     </p>
@@ -120,13 +126,13 @@ export function ResumeButton({ line, size = "small", words = "Resume" }: { line:
 }
 
 /** The plan dialog of a change to what a line may do. */
-export function levelAsk(name: string, to: Level, how: "accept" | "lower" | "raise", offer?: string): LevelAsk {
+export function levelAsk(name: string, to: Level, how: "accept" | "lower" | "raise" | "again", offer?: string): LevelAsk {
   const words = LEVEL_WORDS[to];
   return {
     to,
     offer,
-    title: how === "accept" ? `Let ${name} do more` : how === "lower" ? `Lower ${name}` : `Step ${name} up`,
-    button: how === "accept" ? "Accept" : how === "lower" ? "Lower it" : "Step up",
+    title: how === "accept" ? `Let ${name} do more` : how === "lower" ? `Lower ${name}` : how === "again" ? `Raise ${name} again` : `Step ${name} up`,
+    button: how === "accept" ? "Accept" : how === "lower" ? "Lower it" : how === "again" ? "Raise it again" : "Step up",
     lead: `${words.name}. ${words.sentence}`,
   };
 }
@@ -145,7 +151,7 @@ export function OfferButtons({ offer, name, big = false }: { offer: OfferView; n
         disabled={act.busy}
         data-do="decline"
         onClick={async () => {
-          const done = await act.run<Done>("POST", `/api/lines/${enc(offer.line)}/offer/decline`, { offer: offer.id });
+          const done = await act.run<Done>("POST", `/api/lines/${enc(offer.line)}/${offer.to === "merge" ? "merge-level/decline" : "offer/decline"}`, { offer: offer.id });
           if (done) say(done.sentence);
         }}
       >
@@ -164,7 +170,14 @@ function Steps({ line, level }: { line: LineDetail; level: LevelView }) {
   const [ask, setAsk] = useState<LevelAsk | null>(null);
   // What a line may do is written in its text, so it is changed by whoever changes the text, where the text is kept.
   const may = useMay();
-  const { offer, toward } = level;
+  const { now } = useApp();
+  const { offer, toward, lowered } = level;
+  // The top step is one a developer may take too, and it writes nothing where the lines are kept in a repository.
+  const top = (id: Level): boolean => id === "merge";
+  const answers = offer ? (top(offer.to) ? may.answer : may.writes) : false;
+  const raises = (id: Level): boolean => (top(id) ? may.answer : may.writes);
+  // Who can do the thing this card asks for now: the top step asks for less.
+  const aboutTop = (offer !== null && top(offer.to)) || lowered !== null;
   return (
     <div className="card" data-level={level.now}>
       <h3>
@@ -172,7 +185,7 @@ function Steps({ line, level }: { line: LineDetail; level: LevelView }) {
         <Help label="How a line gets to do more">
           {level.rule} Genba never raises a line by itself: it offers, and a person says yes or no. A line can be lowered at any time. Change the number in Settings, under Limits.
         </Help>
-        {offer && may.writes && (
+        {offer && answers && (
           <span className="end">
             <OfferButtons offer={offer} name={line.name} />
           </span>
@@ -187,14 +200,25 @@ function Steps({ line, level }: { line: LineDetail; level: LevelView }) {
                 Lower to this
               </button>
             )}
-            {may.writes && step.can === "raise" && (
-              <button type="button" className="btn small" data-raise={step.id} onClick={() => setAsk(levelAsk(line.name, step.id, "raise"))}>
-                Step up
+            {raises(step.id) && step.can === "raise" && (
+              <button type="button" className={`btn small${lowered && top(step.id) ? " primary" : ""}`} data-raise={step.id} onClick={() => setAsk(levelAsk(line.name, step.id, lowered && top(step.id) ? "again" : "raise"))}>
+                {lowered && top(step.id) ? "Raise it again" : "Step up"}
               </button>
             )}
           </span>
         ))}
       </div>
+      {lowered && (
+        <p className="heldline" data-lowered>
+          <Glyph name="warn" c={C.ask} />
+          <span>
+            <time dateTime={lowered.at}>{moment(lowered.at, now)}</time> {lowered.sentence} {lowered.who}{" "}
+            <Link className="lnk" to={to.item(lowered.item.id)}>
+              See {lowered.item.ref}
+            </Link>
+          </span>
+        </p>
+      )}
       <div className="toward" data-toward={toward ? toward.in_a_row : undefined}>
         {offer && <i className="dot" />}
         {toward && (
@@ -207,12 +231,28 @@ function Steps({ line, level }: { line: LineDetail; level: LevelView }) {
         <span>{level.sentence}</span>
       </div>
       <NumberChips numbers={offer?.numbers ?? level.numbers} />
+      {level.reverts > 0 && (
+        <p className="nums" data-reverts={level.reverts}>
+          <span>
+            <b>Since the line began</b>
+            <span>
+              <i style={{ background: C.ask }} />
+              <em>{level.reverts}</em> {level.reverts === 1 ? "merged change was taken back" : "merged changes were taken back"}
+            </span>
+          </span>
+        </p>
+      )}
       {level.locked && (
         <div style={{ marginTop: 12 }}>
           <Lacks sentence={level.locked} />
         </div>
       )}
-      <Unable needs="change" text />
+      {level.merge_note && (
+        <div style={{ marginTop: 12 }} data-merge-note>
+          <Lacks sentence={level.merge_note} />
+        </div>
+      )}
+      {aboutTop ? <Unable needs="answer" /> : <Unable needs="change" text />}
       {ask && <PlanDialog line={line.id} name={line.name} level={ask} onClose={() => setAsk(null)} />}
     </div>
   );

@@ -1,7 +1,8 @@
 /**
  * Needs you: on the left each thing that waits, as a small picture of its
  * line with the asking station lit. On the right the one that is open, with
- * the answer. A, C and R answer; J and K move.
+ * the answer. A, C and R answer; J and K move. A merge that waits to be
+ * allowed is here too: a person allows each one.
  */
 import { useEffect, useRef, useState } from "react";
 import type { ItemDetail, LineDetail, Need, NeedsYouResponse } from "../../shared/api.js";
@@ -15,6 +16,7 @@ import { to, type Route } from "../lib/route.js";
 import { Loading, PageProblem, Pager, ProblemLine, Unable } from "../ui.js";
 import { AskButton, AskedLine } from "./Ask.js";
 import { Ladder, NumberChips, OfferButtons, ResumeButton } from "./May.js";
+import { MergeBody } from "./Merge.js";
 import { AnswerButtons, ChangeCard, Checked, Head, Journey, QuestionWords, Strip, type Pressed } from "./parts.js";
 
 type NeedsRoute = Extract<Route, { page: "needs_you" }>;
@@ -114,6 +116,8 @@ function LineNeed({ need }: { need: Extract<Need, { kind: "line" }> }) {
 /** An offer to let a line do more: its numbers, and yes or no. */
 function OfferNeed({ need }: { need: Extract<Need, { kind: "offer" }> }) {
   const may = useMay();
+  // The top step is one a developer may take too. The steps below it are for whoever changes the line's text.
+  const top = need.offer.to === "merge";
   return (
     <div className="card nqd" data-need={need.id}>
       <div className="rh">
@@ -134,14 +138,34 @@ function OfferNeed({ need }: { need: Extract<Need, { kind: "offer" }> }) {
             {need.offer.rule} {need.for_other ? `Nothing changes until ${need.for_other} accepts.` : "Nothing changes until you accept."}
           </p>
         </div>
-        {may.writes ? (
+        {(top ? may.answer : may.writes) ? (
           <div className="act-row across">
             <OfferButtons offer={need.offer} name={need.line_name} big />
           </div>
+        ) : top ? (
+          <Unable needs="answer" />
         ) : (
           <Unable needs="change" text />
         )}
       </div>
+    </div>
+  );
+}
+
+/** A merge that waits for a person to allow it: what it is, what will happen, and the one button. */
+function MergeNeed({ need }: { need: Extract<Need, { kind: "merge" }> }) {
+  const revert = need.merge.of === "revert";
+  return (
+    <div className="card nqd" data-need={need.id} data-merge={need.merge.state}>
+      <div className="rh">
+        <b>{need.item.ref}</b>
+        <span>{need.item.title}</span>
+        <span className={`pill ${need.merge.state === "refused" ? "bad" : "ask"}`}>{revert ? "takes a change back" : need.merge.word.toLowerCase()}</span>
+        <Link className="lnk" to={to.item(need.item.id)}>
+          Open its journey
+        </Link>
+      </div>
+      <MergeBody id={need.item.id} merge={need.merge} big under={<p className="why">{need.sentence}</p>} />
     </div>
   );
 }
@@ -175,7 +199,7 @@ export function NeedsYouPage({ route }: { route: NeedsRoute }) {
       event.preventDefault();
       if (act.do === "move") go(to.needsYou(all[act.to]), { replace: true });
       else if (act.do === "answer") setPressed((before) => ({ decision: act.decision, n: (before?.n ?? 0) + 1 }));
-      else if (open?.kind === "item") go(to.item(open.item.id));
+      else if (open?.kind === "item" || open?.kind === "merge") go(to.item(open.item.id));
       else if (open) go(to.line(open.line));
     };
     window.addEventListener("keydown", onKey);
@@ -192,7 +216,7 @@ export function NeedsYouPage({ route }: { route: NeedsRoute }) {
         <div className="card empty" data-empty>
           <Glyph name="check" s={30} c={C.done} w={2.4} />
           <p className="qq">Nothing needs you.</p>
-          <p className="mute">When a station asks, a line stops, or a line can be offered more, it shows here.</p>
+          <p className="mute">When a station asks, a line stops, a line can be offered more, or a merge waits to be allowed, it shows here.</p>
           <div className="row-btns">
             <Link className="btn" to={to.floor()}>
               Go to the floor
@@ -229,7 +253,8 @@ export function NeedsYouPage({ route }: { route: NeedsRoute }) {
             {list.map((need, index) => {
               const waited = since(need.since, now);
               // What waits for someone else comes last, under its own few words.
-              const isOther = (one: Need | undefined): boolean => (one === undefined ? false : one.kind === "item" ? !one.waits_for.you : one.for_other !== undefined);
+              const isOther = (one: Need | undefined): boolean =>
+                one === undefined ? false : one.kind === "item" ? !one.waits_for.you : one.for_other !== undefined || (one.kind === "merge" && one.merge.not_possible !== null);
               const other = isOther(need);
               const first = other && !isOther(list[index - 1]);
               return (
@@ -251,7 +276,7 @@ export function NeedsYouPage({ route }: { route: NeedsRoute }) {
                       <Tiny dots={need.dots} />
                       <em>{waited}</em>
                     </span>
-                    <b>{need.kind === "item" ? `${need.item.ref} ${need.item.title ?? ""}` : need.line_name}</b>
+                    <b>{need.kind === "item" || need.kind === "merge" ? `${need.item.ref} ${need.item.title ?? ""}` : need.line_name}</b>
                     <span title={need.sentence}>
                       {need.kind === "item" ? (other ? `Waits for ${need.waits_for.name} · ${need.line_name}` : need.line_name) : need.for_other ? `For ${need.for_other} · ${need.sentence}` : need.sentence}
                     </span>
@@ -274,6 +299,7 @@ export function NeedsYouPage({ route }: { route: NeedsRoute }) {
         {open?.kind === "item" && <ItemNeed key={open.id} need={open} pressed={pressed} />}
         {open?.kind === "line" && <LineNeed key={open.id} need={open} />}
         {open?.kind === "offer" && <OfferNeed key={open.id} need={open} />}
+        {open?.kind === "merge" && <MergeNeed key={open.id} need={open} />}
       </div>
     </>
   );

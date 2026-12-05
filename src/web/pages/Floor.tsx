@@ -19,7 +19,7 @@ type FloorRoute = Extract<Route, { page: "floor" }>;
 
 const PAGE = 60;
 
-type TellDo = "answer" | "why" | "plan" | "fix" | "resume" | "offer" | null;
+type TellDo = "answer" | "why" | "plan" | "fix" | "resume" | "offer" | "merge" | "lowered" | null;
 
 /** What a line that is not simply flowing says, and the one thing to do about it. */
 function tell(line: FloorLine): { sentence: string; tone: "ask" | "bad" | "idle"; button: TellDo } | null {
@@ -32,7 +32,10 @@ function tell(line: FloorLine): { sentence: string; tone: "ask" | "bad" | "idle"
   if (line.stopping) return { sentence: line.sentence, tone: "bad", button: null };
   const drifted = line.sync.state !== "in_sync" && line.sync.state !== "not_known" && line.sync.state !== "not_pushed";
   if (drifted) return { sentence: line.sync.sentence, tone: "idle", button: "plan" };
+  // A merge that waits holds no item up, so it comes after what does. Nothing merges until a person allows it.
+  if (line.merges) return { sentence: line.merges.sentence, tone: "ask", button: "merge" };
   if (line.offer) return { sentence: line.offer.sentence, tone: "ask", button: "offer" };
+  if (line.lowered) return { sentence: line.lowered, tone: "ask", button: "lowered" };
   if (line.state === "quiet") return { sentence: line.sentence, tone: "idle", button: null };
   return null;
 }
@@ -66,6 +69,21 @@ function TellButton({ line, button, small = true, onPlan }: { line: FloorLine; b
     return (
       <Link className={size} to={to.line(line.id, "may")}>
         See the offer
+      </Link>
+    );
+  }
+  if (button === "merge") {
+    const yours = line.merges?.for_other === undefined;
+    return (
+      <Link className={yours ? `${size} primary` : size} to={to.needsYou(line.merges?.first ?? null)}>
+        {yours ? (line.merges?.to_allow === 1 ? "See the merge" : "See the merges") : "Open it"}
+      </Link>
+    );
+  }
+  if (button === "lowered") {
+    return (
+      <Link className={size} to={to.line(line.id, "may")}>
+        See why
       </Link>
     );
   }
@@ -276,7 +294,13 @@ function Tile({ line }: { line: FloorLine }) {
           <Crate key={box.id} x={box.x} y={4} c={box.c} />
         ))}
       </svg>
-      <span className="ton">{line.on_the_line} on the line</span>
+      {line.merges ? (
+        <span className="ton ask" data-merges={line.merges.to_allow}>
+          {line.merges.to_allow === 1 ? "1 merge to allow" : `${line.merges.to_allow} merges to allow`}
+        </span>
+      ) : (
+        <span className="ton">{line.on_the_line} on the line</span>
+      )}
     </Link>
   );
 }

@@ -36,7 +36,9 @@ export interface LevelAsk {
 export function PlanDialog({ line, name, onClose, onDone, level }: { line: string; name: string; onClose(): void; onDone?(): void; level?: LevelAsk }) {
   const { say } = useApp();
   const at = `/api/lines/${encodeURIComponent(line)}`;
-  const plan = useRead<Plan>(level ? `${at}/level/plan?to=${level.to}` : `${at}/plan`, [`line:${line}`]);
+  // The top step has its own routes: a developer may take it, and Sensei is told nothing.
+  const levelAt = level?.to === "merge" ? `${at}/merge-level` : `${at}/level`;
+  const plan = useRead<Plan>(level ? (level.to === "merge" ? `${levelAt}/plan` : `${levelAt}/plan?to=${level.to}`) : `${at}/plan`, [`line:${line}`]);
   const act = useAct();
   const found = plan.data;
   const nothing = found !== undefined && found.steps.every((step) => step.action === "keep");
@@ -48,7 +50,7 @@ export function PlanDialog({ line, name, onClose, onDone, level }: { line: strin
       onClose={onClose}
       buttons={
         <>
-          <span className="note">Nothing changes on Sensei until you press the button.</span>
+          <span className="note">{level?.to === "merge" ? "Nothing changes until you press the button." : "Nothing changes on Sensei until you press the button."}</span>
           <button type="button" className="btn" onClick={onClose}>
             Not now
           </button>
@@ -61,7 +63,7 @@ export function PlanDialog({ line, name, onClose, onDone, level }: { line: strin
             onClick={async () => {
               if (!found) return;
               const done = level
-                ? await act.run<Done>("POST", `${at}/level`, level.offer === undefined ? { to: level.to, digest: found.digest } : { to: level.to, digest: found.digest, offer: level.offer })
+                ? await act.run<Done>("POST", levelAt, level.offer === undefined ? { to: level.to, digest: found.digest } : { to: level.to, digest: found.digest, offer: level.offer })
                 : await act.run<Done>("POST", `${at}/on`, { digest: found.digest });
               if (!done) return plan.reload();
               say(done.sentence);
