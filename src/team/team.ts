@@ -37,7 +37,7 @@ export const ROLE_FRESH_MS = 30_000;
 /** A key is made again when it has less than this left. */
 export const RENEW_BEFORE_MS = 7 * DAY;
 /** After a renewal that Sensei could not be reached for, the next is tried after this long. */
-const RENEW_AGAIN_MS = 10 * MINUTE;
+export const RENEW_AGAIN_MS = 10 * MINUTE;
 /** What Sensei's discovery documents said is used this long before they are read again. */
 export const FOUND_FOR_MS = 60 * MINUTE;
 /** A Sensei with sign-in off, or one that could not be read, is asked again after this long, and not before. */
@@ -518,9 +518,14 @@ export class Team {
     return signInSentence(code);
   }
 
+  /** The session id a cookie holds, when the cookie is one this Genba signed. */
+  #sessionOf(cookie: string | null): string | null {
+    return cookie ? this.sealer.unsign(cookie) : null;
+  }
+
   /** Why the session of a cookie is over, when Genba ended it because Sensei ended the sign-in. Null: it did not. */
   endedSentence(cookie: string | null): string | null {
-    const session = cookie ? this.sealer.unsign(cookie) : null;
+    const session = this.#sessionOf(cookie);
     const ended = session ? this.#ctx.data.team().ended[hashOf(session)] : undefined;
     if (!ended || this.#now - Date.parse(ended.at) >= ENDED_FOR_MS) return null;
     if (ended.why === "role") return oauth.SIGN_IN_SENTENCES.role_changed;
@@ -579,7 +584,7 @@ export class Team {
 
   /** The session a cookie is of, without asking Sensei anything. Null: there is none, it ended, or its person signs in again. */
   seatOf(cookie: string | null): Seat | null {
-    const session = cookie ? this.sealer.unsign(cookie) : null;
+    const session = this.#sessionOf(cookie);
     if (!session) return null;
     const hash = hashOf(session);
     const team = this.#ctx.data.team();

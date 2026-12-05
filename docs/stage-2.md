@@ -114,7 +114,7 @@ On top of what one Genba already asks, a server with N people signed in asks:
 
 - `GET /v1/me` with a person's key: at most once in five minutes for a person who is using Genba, and once before a change of the third level when the last reading is older than 30 seconds. Nothing for a person who is not there.
 - The two discovery documents: once an hour while people sign in. While sign-in is off on Sensei, or Sensei cannot be read, at most once in twenty seconds, however many people look at the sign-in page.
-- `POST /oauth/key`: once at sign-in, once when a key has less than seven days left, and once when Sensei answers 401 for it. Requests of one person that arrive together share one request. Genba never asks in a loop: after a 429 it asks again only when the time in `Retry-After` is over, and after any other failure that may pass, ten seconds later. In between, the person reads one sentence and stays signed in.
+- `POST /oauth/key`: once at sign-in, once when a key has less than seven days left, and once when Sensei answers 401 for it. Requests of one person that arrive together share one request. Genba never asks in a loop: after a 429 it asks again only when the time in `Retry-After` is over, and after any other failure that may pass, ten seconds later. In between, the person reads one sentence and stays signed in. A renewal made early, which nobody waits for, is left for ten minutes after it fails.
 - `POST /v1/runs/{id}/ask`: once for each wait of a line that names someone. On a Sensei without the route, once and then never.
 - `GET /v1/people`: no more than before (once a minute at most).
 

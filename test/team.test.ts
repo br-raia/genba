@@ -22,7 +22,7 @@ import * as oauth from "../src/signin/oauth.js";
 import { ALLOWED_FIELDS } from "../src/telemetry/telemetry.js";
 import { readServerConfig, readUrl } from "../src/team/config.js";
 import { secretProblem, Sealer } from "../src/team/seal.js";
-import { RENEW_BEFORE_MS, SESSIONS_EACH, signInSentence } from "../src/team/team.js";
+import { RENEW_AGAIN_MS, RENEW_BEFORE_MS, SESSIONS_EACH, signInSentence } from "../src/team/team.js";
 import { asked, stepOf } from "./asking.js";
 import { cookiesSet, fakeWith, shapeLine, startTeam, tempDir, TEAM_SECRET, type Seated, type TeamGenba } from "./help.js";
 import { events, fail, LINE, pass, send } from "./stage3.js";
@@ -433,12 +433,19 @@ describe("signing in with Sensei, request by request", () => {
     engine.ctx.data.changeTeam((kept) => void (kept.people[dara].key_until = soon));
     fake.failing = { times: 500, status: 503, only: /POST \/token/ };
     const before = fake.seen.filter((call) => call === "POST /token").length;
-    for (let count = 0; count < 5; count++) await person.api("GET", "/api/floor");
-    await new Promise((done) => setTimeout(done, 30));
-    const tried = fake.seen.filter((call) => call === "POST /token").length - before;
+    const tried = (): number => fake.seen.filter((call) => call === "POST /token").length - before;
+    const asked = async (): Promise<number> => {
+      for (let count = 0; count < 5; count++) await person.api("GET", "/api/floor");
+      await new Promise((done) => setTimeout(done, 30));
+      return tried();
+    };
+    expect(await asked()).toBe(1);
+    // Nobody waits for this one, so it is left for ten minutes, longer than the ten seconds of a key someone waits for.
+    fake.advance(RENEW_AGAIN_MS / 1000 - 1);
+    expect(await asked()).toBe(1);
+    fake.advance(2);
+    expect(await asked()).toBe(2);
     fake.failing = null;
-    expect(tried).toBeGreaterThanOrEqual(1);
-    expect(tried).toBeLessThanOrEqual(4);
     expect((await person.api("GET", "/api/session")).json.server.viewer).toMatchObject({ id: dara });
   });
 
