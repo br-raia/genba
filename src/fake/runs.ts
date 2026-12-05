@@ -4,7 +4,7 @@
  * passes, sends back, fails or waits for a person. The states and events are
  * the ones the fact sheet lists.
  */
-import type { LineStep, Run, RunItem, StepPolicy } from "../sensei/types.js";
+import type { Definition, LineStep, Run, RunItem, StepPolicy } from "../sensei/types.js";
 import { isFinished } from "../sensei/types.js";
 import { ASK_CAP, cleanNote, isPersonId, NOTE_MAX } from "../shared/ask.js";
 import { missingInput, policyProblem } from "./definitions.js";
@@ -30,7 +30,7 @@ export class Refused extends Error {
 }
 
 export interface StartOptions {
-  budget?: { usd?: number };
+  budget?: { usd?: number; minutes?: number; steps?: number };
   policy?: Record<string, unknown>;
   rule_id?: string | null;
   item?: RunItem | null;
@@ -39,6 +39,8 @@ export interface StartOptions {
   step?: string;
   /** A problem found while the step was made ready. The run is made, and fails at once. */
   broken?: string;
+  /** A definition sent with the request instead of a saved agent's name. It has no name, and nothing is saved. */
+  inline?: Definition;
 }
 
 const REQUEST_POLICY = "open_pr approve_before_push branch callback_url dry_run test_command image pr draft closes pool try_ref".split(" ");
@@ -55,11 +57,11 @@ export class Runs {
 
   // ---------------------------------------------------------------- starting
 
-  start(agent: string, input: Record<string, unknown>, options: StartOptions = {}): Kept {
+  start(agent: string | null, input: Record<string, unknown>, options: StartOptions = {}): Kept {
     const world = this.world;
-    const saved = world.agents.get(agent);
-    const definition = saved?.versions.at(-1)?.definition;
-    if (!saved || !definition) throw new Refused(404, "agent_not_found", "No such agent.");
+    const saved = agent === null ? undefined : world.agents.get(agent);
+    const definition = agent === null ? options.inline : saved?.versions.at(-1)?.definition;
+    if (!definition || (agent !== null && !saved)) throw new Refused(404, "agent_not_found", "No such agent.");
     const policy = options.policy ?? {};
     if (!options.parent) {
       for (const key of Object.keys(policy)) {
@@ -80,7 +82,7 @@ export class Runs {
       object: "run",
       project_id: PROJECT_ID,
       agent,
-      agent_version: saved.versions.length,
+      agent_version: saved?.versions.length ?? null,
       input,
       output: null,
       ask: null,
@@ -96,9 +98,9 @@ export class Runs {
       repo_url: definition.repo ?? "",
       base_ref: null,
       base_sha: null,
-      task: agent,
+      task: agent ?? "",
       model: "Sensei",
-      budget: { usd, minutes: 30, steps: 60 },
+      budget: { usd, minutes: Math.min(120, options.budget?.minutes ?? definition.limit?.minutes ?? 30), steps: Math.min(200, options.budget?.steps ?? definition.limit?.steps ?? 60) },
       attempts: 1,
       policy,
       status: "queued",
@@ -115,7 +117,7 @@ export class Runs {
       run,
       kind,
       definition,
-      script: world.script(agent, typeof issue === "number" ? issue : null, kind),
+      script: agent === null ? world.oneOff(input) : world.script(agent, typeof issue === "number" ? issue : null, kind),
       phase: 0,
       at_step: 0,
       children: {},
@@ -315,7 +317,10 @@ export class Runs {
   #worked(kept: Kept, seconds: number): void {
     const { world } = this;
     const { run, script } = kept;
-    const usd = script.usd ?? (kept.kind === "repo" ? 0.6 : 0.04);
+    const asked = script.usd ?? (kept.kind === "repo" ? 0.6 : 0.04);
+    // A run of a definition sent with the request stops at its limit, as Sensei stops any run.
+    const over = run.agent === null && asked > (run.budget.usd ?? 5);
+    const usd = over ? (run.budget.usd ?? 5) : asked;
     run.usage = {
       ...run.usage,
       usd: round((run.usage.usd ?? 0) + usd),
@@ -323,6 +328,7 @@ export class Runs {
       steps: ((run.usage.steps as number | undefined) ?? 0) + 6,
     };
     world.credits_usd = round(world.credits_usd - usd);
+    if (over) return this.#finish(kept, "failed", "budget_usd");
     const end = script.end ?? "pass";
     if (end === "fail") {
       const words = script.why === undefined ? "The work could not be finished." : script.why;
@@ -337,7 +343,7 @@ export class Runs {
         run.result = { kind: "agent", ask: run.ask };
         return this.#wait(kept, "ask", { for: "ask", ...run.ask });
       }
-      const output = made(kept.definition.output as Record<string, unknown> | undefined, script, end !== "send_back");
+      const output = "raw" in script ? script.raw : made(kept.definition.output as Record<string, unknown> | undefined, script, end !== "send_back");
       run.result = {
         kind: "agent",
         output,

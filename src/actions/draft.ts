@@ -1,0 +1,276 @@
+/**
+ * A line drafted from a sentence: asking Sensei for the draft, waiting for
+ * it, and handing it to the person who asked. `lines/draft.ts` holds what
+ * is sent and how what comes back is checked.
+ *
+ * One call starts a draft: `POST /v1/runs` with a definition that has no
+ * name, so Sensei saves nothing, and a limit of a quarter of a dollar. It
+ * goes out with the key of the person who asked. A draft is kept in memory
+ * only, one for each person, and nobody else is shown it. Nothing is
+ * written to disk until that person makes the line, the way every line is
+ * made: `createLine`.
+ */
+import { randomUUID } from "node:crypto";
+import type { Context } from "../engine/context.js";
+import type { Engine } from "../engine/engine.js";
+import { money } from "../floor/lines.js";
+import { NO_NAME, readPeople } from "../floor/people.js";
+import { checkDraft, draftRun, oneRow, sentenceProblem, type DraftHas } from "../lines/draft.js";
+import { notFound, notSignedIn, Refusal } from "../refusal.js";
+import { toProblem } from "../sensei/errors.js";
+import { isFinished, type Run } from "../sensei/types.js";
+import type { DraftLine, DraftRequest, DraftState, DraftsView, DraftView } from "../shared/api.js";
+import { DRAFT_AT_MOST_USD, DRAFT_LONGEST, DRAFTED_SAYS } from "../shared/draft.js";
+
+/** How long Genba waits for a draft before it stops the run. */
+export const DRAFT_WAIT_MS = 90_000;
+/** Sensei is asked how the draft is doing at most this often, however often a page asks Genba. */
+export const DRAFT_LOOK_MS = 1000;
+/** A draft nobody kept is forgotten after this long. */
+export const DRAFT_KEPT_MS = 30 * 60_000;
+
+/** What a person is told when no draft can be made. Each ends with what there is instead. */
+export const DRAFT_SAYS = {
+  cost: `A draft costs at most ${money(DRAFT_AT_MOST_USD)} on Sensei.`,
+  working: "Sensei is drafting the line.",
+  drafted: DRAFTED_SAYS.plain,
+  drafted_noted: DRAFTED_SAYS.noted,
+  drafted_no_repo: DRAFTED_SAYS.no_repo,
+  not_a_line: "That does not read as a line of work. Say where the work comes from and what to do with it.",
+  unreadable: "Sensei did not hand back a draft Genba could read. Try again, or pick a starting point below.",
+  failed: "Sensei could not draft the line. Try again, or pick a starting point below.",
+  slow: "Sensei took too long to draft the line, so Genba stopped it. Try again, or pick a starting point below.",
+  unreachable: "Genba cannot reach Sensei, so it cannot draft a line now. Pick a starting point below.",
+  role: "Your role on Sensei cannot start work, so Genba cannot draft a line for you. Pick a starting point below.",
+  already: "Genba is drafting a line for you already. Wait for it to come back.",
+} as const;
+
+type Result = "ok" | "not_enough" | "not_a_line" | "unreadable" | "failed" | "slow" | "not_started";
+
+interface Held {
+  id: string;
+  /** The person it is for, by their id on Sensei. Empty on one machine, where there is one person. */
+  owner: string;
+  said: string;
+  has: DraftHas;
+  run: string;
+  started_ms: number;
+  looked_ms: number;
+  state: DraftState;
+  sentence: string;
+  cost_usd: number | null;
+  line: DraftLine | null;
+}
+
+/** The drafts a Genba holds, by who they are for. In memory only: a draft is gone when Genba stops. */
+const held = new WeakMap<Context, Map<string, Held>>();
+
+function draftsOf(ctx: Context): Map<string, Held> {
+  let drafts = held.get(ctx);
+  if (!drafts) held.set(ctx, (drafts = new Map()));
+  const now = ctx.now().getTime();
+  for (const [owner, draft] of drafts) if (now - draft.started_ms > DRAFT_KEPT_MS || now < draft.started_ms) drafts.delete(owner);
+  return drafts;
+}
+
+/** Who asks. On a server that is the person the request is from, and a request from nobody is refused. */
+function ownerOf(ctx: Context): string {
+  if (!ctx.team) return "";
+  const viewer = ctx.viewer.getStore();
+  if (!viewer) throw new Refusal("sign_in_again", "Sign in to do this.", 401);
+  return viewer.id;
+}
+
+const view = (draft: Held): DraftView => ({
+  id: draft.id,
+  state: draft.state,
+  sentence: draft.sentence,
+  said: draft.said,
+  cost_usd: draft.cost_usd,
+  line: draft.line,
+  // Who can be asked, so the person can name someone else than the draft did. Names only.
+  people: draft.line && draft.has.server ? (draft.has.people ?? []).filter((one) => one.can_answer).map((one) => ({ id: one.id, name: one.name ?? NO_NAME })) : null,
+});
+
+/** Why no line can be drafted for the one who asks. Null: one can. */
+function whyNot(ctx: Context): Refusal | null {
+  if (ctx.repo) return new Refusal("kept_in_git", `The lines are kept in ${ctx.repo.shown}. Add a line with a pull request there.`, 409);
+  if (!ctx.client) return notSignedIn();
+  // On a server what a person may do is their level, looked at before the request gets here.
+  if (!ctx.team && ctx.me?.can?.change === false) return new Refusal("role_cannot_start", DRAFT_SAYS.role, 403);
+  return null;
+}
+
+/** Whether a line can be drafted for the one who asks, what it costs, and the draft they asked for last. */
+export function draftsView(engine: Engine): DraftsView {
+  const { ctx } = engine;
+  const cannot = whyNot(ctx);
+  const mine = cannot ? undefined : draftsOf(ctx).get(ownerOf(ctx));
+  return {
+    can: cannot === null,
+    sentence: cannot?.message ?? DRAFT_SAYS.cost,
+    at_most_usd: DRAFT_AT_MOST_USD,
+    longest: DRAFT_LONGEST,
+    draft: mine ? view(mine) : null,
+  };
+}
+
+/** What this Genba has that a draft is checked against, read now. */
+async function whatIsHere(ctx: Context): Promise<DraftHas> {
+  let sources: DraftHas["sources"] = null;
+  if (ctx.have.sources !== false) {
+    const list = await ctx.must().sources().catch((thrown: unknown) => {
+      if (toProblem(thrown, "").missing) return null;
+      throw thrown;
+    });
+    if (list) {
+      ctx.lists.sources = list;
+      sources = list.map((one) => ({ where: one.where, can_start: one.can.start === true, why: one.why }));
+    }
+  }
+  let people: DraftHas["people"] = null;
+  if (ctx.team) {
+    // Read now, so someone who joined or left a moment ago is who Sensei says. When that fails, the people read last stand.
+    const kept = await readPeople(ctx).catch(() => ctx.people);
+    people = kept ? kept.all.map((one) => ({ id: one.id, name: one.name, can_answer: one.can_answer })) : null;
+  }
+  return { sources, people, server: ctx.team !== null, me: ctx.viewer.getStore()?.id ?? null };
+}
+
+/** A problem with Sensei as the Start page says it: one sentence, and what there is instead. */
+function cannotDraft(thrown: unknown): Refusal {
+  if (thrown instanceof Refusal) return thrown;
+  const problem = toProblem(thrown, "");
+  if (problem.status === 0) return new Refusal("sensei_unreachable", DRAFT_SAYS.unreachable, 503);
+  if (problem.status === 403) return new Refusal(`sensei_${problem.code}`, DRAFT_SAYS.role, 502);
+  // What Sensei said, and that the starting points are still there.
+  return new Refusal(`sensei_${problem.code}`, `${problem.message} Or pick a starting point below.`, 502);
+}
+
+/** Starts a draft: one small run on Sensei, with the key of the person who asks. Nothing is saved anywhere. */
+export function startDraft(engine: Engine, request: DraftRequest): Promise<DraftView> {
+  const { ctx } = engine;
+  const cannot = whyNot(ctx);
+  if (cannot) return Promise.reject(cannot);
+  const owner = ownerOf(ctx);
+  const said = oneRow(request?.sentence, DRAFT_LONGEST + 1);
+  const problem = sentenceProblem(said);
+  // A sentence Genba does not take costs nothing: Sensei is never asked.
+  if (problem) return Promise.reject(new Refusal("bad_sentence", problem));
+  // One at a time for a person: of two requests sent at once, the second finds the first one's draft at work.
+  return ctx.turn(`draft:${owner}`, () => begin(ctx, owner, said));
+}
+
+async function begin(ctx: Context, owner: string, said: string): Promise<DraftView> {
+  const drafts = draftsOf(ctx);
+  if (drafts.get(owner)?.state === "working") throw new Refusal("draft_working", DRAFT_SAYS.already, 409);
+  // A new draft takes the place of the one before it, also when it cannot be started.
+  drafts.delete(owner);
+
+  // That a draft was asked for, and never what was typed.
+  ctx.telemetry.record("line.drafted", {}, { phase: "asked" });
+  let has: DraftHas;
+  let run: Run;
+  try {
+    has = await whatIsHere(ctx);
+    run = await ctx.write((client) => client.startOnce(draftRun(said, has)));
+  } catch (thrown) {
+    ctx.telemetry.record("line.drafted", {}, { phase: "drafted", result: "not_started" });
+    throw cannotDraft(thrown);
+  }
+  const now = ctx.now().getTime();
+  const draft: Held = { id: randomUUID(), owner, said, has, run: run.id, started_ms: now, looked_ms: now, state: "working", sentence: DRAFT_SAYS.working, cost_usd: null, line: null };
+  drafts.set(owner, draft);
+  return view(draft);
+}
+
+/** The draft comes to an end: what it is now, and one usage event that says how it went. */
+function settle(ctx: Context, draft: Held, result: Result, state: DraftState, sentence: string, run: Run | null): void {
+  draft.state = state;
+  draft.sentence = sentence;
+  draft.cost_usd = typeof run?.usage?.usd === "number" ? run.usage.usd : draft.cost_usd;
+  ctx.telemetry.record(
+    "line.drafted",
+    { run_id: draft.run },
+    {
+      phase: "drafted",
+      result,
+      filled: draft.line?.filled.length ?? 0,
+      noted: draft.line?.notes.length ?? 0,
+      usd: draft.cost_usd ?? undefined,
+      seconds: typeof run?.usage?.seconds === "number" ? run.usage.seconds : undefined,
+    },
+  );
+}
+
+/** Reads the draft's run from Sensei and takes what it came to. */
+async function look(ctx: Context, draft: Held): Promise<void> {
+  const now = ctx.now().getTime();
+  if (now - draft.looked_ms < DRAFT_LOOK_MS && now >= draft.looked_ms) return;
+  draft.looked_ms = now;
+  let run: Run | null = null;
+  try {
+    run = await ctx.write((client) => client.run(draft.run));
+  } catch (thrown) {
+    if (thrown instanceof Refusal) throw thrown;
+    // Sensei did not answer this time. The draft may still come: it is asked again until the wait is over.
+  }
+  if (draft.state !== "working") return;
+  if (run && isFinished(run)) {
+    if (run.status !== "done") return settle(ctx, draft, "failed", "failed", DRAFT_SAYS.failed, run);
+    const checked = checkDraft(run.output, draft.said, draft.has);
+    if (checked.kind === "unreadable") return settle(ctx, draft, "unreadable", "failed", DRAFT_SAYS.unreadable, run);
+    if (checked.kind === "not_a_line") return settle(ctx, draft, "not_a_line", "refused", DRAFT_SAYS.not_a_line, run);
+    draft.line = checked.line;
+    const { line } = checked;
+    // What is missing, in one sentence. Why it is missing stands beside the part.
+    if (line.repo === null) return settle(ctx, draft, "not_enough", "drafted", DRAFT_SAYS.drafted_no_repo, run);
+    return settle(ctx, draft, "ok", "drafted", line.notes.length > 0 ? DRAFT_SAYS.drafted_noted : DRAFT_SAYS.drafted, run);
+  }
+  // It waits for a person, or it has taken too long: a draft does neither, so it is stopped.
+  if (run?.status === "waiting" || now - draft.started_ms >= DRAFT_WAIT_MS) {
+    const stopped = await ctx.write((client) => client.cancel(draft.run)).catch(() => null);
+    if (draft.state !== "working") return;
+    settle(ctx, draft, run?.status === "waiting" ? "failed" : "slow", "failed", run?.status === "waiting" ? DRAFT_SAYS.failed : DRAFT_SAYS.slow, stopped ?? run);
+  }
+}
+
+/** A person's own draft. While it is being made, Sensei is asked how it is doing. Anyone else's is not found. */
+export async function draftState(engine: Engine, id: string): Promise<DraftView> {
+  const { ctx } = engine;
+  const draft = draftsOf(ctx).get(ownerOf(ctx));
+  if (!draft || draft.id !== id) throw notFound("a draft of that name");
+  if (draft.state === "working") await look(ctx, draft);
+  return view(draft);
+}
+
+/** The person does not want their draft: it is forgotten, and a run still at work on it is stopped. */
+export async function dropDraft(engine: Engine, id: string): Promise<DraftsView> {
+  const { ctx } = engine;
+  const drafts = draftsOf(ctx);
+  const owner = ownerOf(ctx);
+  const draft = drafts.get(owner);
+  if (!draft || draft.id !== id) throw notFound("a draft of that name");
+  drafts.delete(owner);
+  if (draft.state === "working") {
+    const stopped = await ctx.write((client) => client.cancel(draft.run)).catch(() => null);
+    draft.cost_usd = typeof stopped?.usage?.usd === "number" ? stopped.usage.usd : null;
+    ctx.telemetry.record("line.drafted", { run_id: draft.run }, { phase: "drafted", result: "dropped", usd: draft.cost_usd ?? undefined });
+  }
+  return draftsView(engine);
+}
+
+/**
+ * A line was made from a draft: the draft is done with. Only the person it
+ * was drafted for keeps it, and a draft Genba no longer holds changes
+ * nothing: the line was made from what the person sent, not from the draft.
+ */
+export function draftKept(engine: Engine, id: unknown, line: string): void {
+  const { ctx } = engine;
+  const drafts = draftsOf(ctx);
+  const owner = ownerOf(ctx);
+  const draft = drafts.get(owner);
+  if (typeof id !== "string" || !draft || draft.id !== id || draft.state !== "drafted") return;
+  drafts.delete(owner);
+  ctx.telemetry.record("line.drafted", { line, run_id: draft.run }, { phase: "kept", filled: draft.line?.filled.length ?? 0, noted: draft.line?.notes.length ?? 0 });
+}

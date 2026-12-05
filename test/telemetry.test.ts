@@ -47,7 +47,7 @@ describe("what an event holds", () => {
         "genba.started", "line.created", "line.changed", "line.turned_on", "line.turned_off", "line.paused", "line.resumed", "line.tried",
         "item.sent", "item.answered", "item.asked", "item.said", "item.cancelled", "item.outcome", "stop_all", "limit.changed", "shape.picked", "page.viewed", "error.shown",
         "line.stopped_itself", "level.offered", "level.accepted", "level.declined", "level.lowered", "level.raised", "command.used",
-        "team.signed_in", "team.signed_out", "team.sign_in_refused", "team.level_lowered", "team.refused", "lines.read", "line.asked",
+        "team.signed_in", "team.signed_out", "team.sign_in_refused", "team.level_lowered", "team.refused", "lines.read", "line.asked", "line.drafted",
       ].sort(),
     );
     expect(Object.keys(ALLOWED_FIELDS).sort()).toEqual([...EVENT_KINDS].sort());

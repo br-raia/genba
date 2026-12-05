@@ -180,6 +180,15 @@ export class FakeSensei {
     return this.runs.movePull(number === null ? where : `https://github.com/${where}/pull/${number}`, to);
   }
 
+  /**
+   * What the next drafts come back as: a script, or a function of the
+   * run's input. Left alone, the fake reads the sentence for a few English
+   * words and does what it says.
+   */
+  draft(script: StepScript | ((input: Record<string, unknown>) => StepScript)): void {
+    this.world.oneOff = typeof script === "function" ? script : () => script;
+  }
+
   /** Moves the clock, and everything that was due with it. */
   advance(seconds: number): void {
     this.world.clock.advance(seconds * 1000);
@@ -491,14 +500,22 @@ export class FakeSensei {
 
       ["POST", "/v1/runs", (call) => {
         const sent = body(call);
-        if (typeof sent.agent !== "string") {
-          throw new Refused(400, "missing_task", "The fake Sensei only runs saved agents.");
+        const input = (sent.input as Record<string, unknown> | undefined) ?? {};
+        const options = { budget: sent.budget as { usd?: number; minutes?: number; steps?: number } | undefined, policy: (sent.policy as Record<string, unknown> | undefined) ?? {} };
+        if (sent.definition !== undefined) {
+          // A definition sent with the request: it is run once. One with a name would be saved too, and Genba sends none.
+          const definition = sent.definition as Definition;
+          const checked = check(definition, (name) => world.definition(name), world.parts.step_policy);
+          if (checked.error) throw new Refused(400, "invalid_definition", checked.error);
+          if (definition.agent !== undefined || checked.kind !== "agent") {
+            throw new Refused(400, "invalid_definition", "The fake Sensei runs a definition sent with a request only when it has no name, no repository and no steps.");
+          }
+          return ok(world.public(runs.start(null, input, { ...options, inline: definition })), 202);
         }
-        const kept = runs.start(sent.agent, (sent.input as Record<string, unknown> | undefined) ?? {}, {
-          budget: sent.budget as { usd?: number } | undefined,
-          policy: (sent.policy as Record<string, unknown> | undefined) ?? {},
-        });
-        return ok(world.public(kept), 202);
+        if (typeof sent.agent !== "string") {
+          throw new Refused(400, "missing_task", "The fake Sensei runs a saved agent, or a definition sent with the request.");
+        }
+        return ok(world.public(runs.start(sent.agent, input, options)), 202);
       }],
       ["GET", "/v1/runs", (call) => {
         const rule = text(call, "rule");

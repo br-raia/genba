@@ -19,6 +19,7 @@ export const EVENT_KINDS = [
   "level.raised",
   "command.used",
   "line.tried",
+  "line.drafted",
   "item.sent",
   "item.answered",
   "item.asked",

@@ -187,6 +187,17 @@ export interface StartRun {
   policy?: { dry_run?: boolean; approve_before_push?: boolean };
 }
 
+/**
+ * The body of `POST /v1/runs` for a definition that is run once. It has no
+ * `agent` name, so Sensei saves nothing. Genba sends one such run: the draft
+ * of a line from a sentence.
+ */
+export interface StartOnce {
+  definition: Definition;
+  input: Record<string, unknown>;
+  budget: { usd: number; minutes: number; steps: number };
+}
+
 /** Contract part D. */
 export interface ClientEventsBody {
   client: "genba";

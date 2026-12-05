@@ -59,8 +59,11 @@ genba may <line> decline   say no to the offer
 genba may <line> lower [level]
                            let the line do less
 genba may <line> raise     step up from only proposing
+genba draft <sentence>     draft a line from one sentence and print it
+genba draft <sentence> --save
+                           the same, and save the draft as a line's file
 
-  --yes            do not ask before a change
+  --yes            do not ask before a change, or before a draft is paid for
   --dir <folder>   the folder with lines/ in it (default: this folder)
   --port <number>  the port to listen on (default: 4747, or the next free one)
   --demo           show a made-up floor, with no Sensei key
@@ -103,6 +106,14 @@ may: open_pull_requests
 Genba shows what turning a line on would make on Sensei before it makes anything. Sensei keeps the line running when Genba is closed.
 
 Genba keeps its own notes in `.genba/` beside `lines/`, as plain files. The folder ignores itself in git. The Sensei key is never kept there.
+
+## A line from a sentence
+
+Start has a box for one sentence, such as "Fix issues labelled bug in acme/app and ask a person before a pull request is opened". Sensei reads it in one small run that stops at $0.25, and Genba draws the line it comes to: where the work comes from, the stations, who is asked, what the line may do, and its limits. Each part the sentence filled in is marked and can be changed. What Genba could not work out is said in one sentence beside the part.
+
+Genba checks the draft against what it has: a repository that is connected, a person of the project, the limits a new line starts with. A draft never arrives above "asks before it pushes", and nothing is saved or turned on until you try the line or turn it on. `genba draft "<sentence>"` prints the same draft in a terminal, and saves it as a line's file only with `--save`.
+
+[docs/sentence.md](docs/sentence.md) has the whole account.
 
 ## A line that stops itself
 
@@ -168,11 +179,12 @@ npm run shots      saves a picture of every page at 1280x800 and at 1024x640
 
 `npm run dev` serves the pages at `http://127.0.0.1:4748` and the engine at `http://127.0.0.1:4747`.
 
-`npm run e2e` and `npm run shots` build first, then start the demo themselves in an empty temporary home folder, so they read no Sensei key and reach no Sensei. They use the Chromium that Playwright keeps on your machine (`npx playwright install chromium` gets it once). The pictures go to `/tmp/genba/shots`.
+`npm run e2e` and `npm run shots` build first, then start the demo themselves in an empty temporary home folder, so they read no Sensei key and reach no Sensei. They use the Chromium that Playwright keeps on your machine (`npx playwright install chromium` gets it once). The pictures go to `/tmp/genba/shots`. `node scripts/shots-sentence.mjs` does the same for a line drafted from a sentence, and walks that page as it goes.
 
 - [The plan](docs/plan.md)
 - [A line that stops itself, what a line may do, a pull request's fate, the commands](docs/stage-3.md)
 - [Asking someone else about an item that waits](docs/ask.md)
+- [A line drafted from a sentence](docs/sentence.md)
 - [Genba on a server: the design](docs/stage-2.md), and [how to run one](docs/server.md)
 - [The API between the pages and the engine](docs/internal-api.md)
 - [Usage events](docs/telemetry.md)

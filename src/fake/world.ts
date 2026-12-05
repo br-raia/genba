@@ -7,6 +7,7 @@ import type { Schedule } from "@senselab-ai/sensei";
 import type { Definition, PullRequest, Repo, Run, RunEvent, RunItem } from "../sensei/types.js";
 import { isFinished } from "../sensei/types.js";
 import { Clock } from "./clock.js";
+import { draftScript } from "./draft.js";
 
 /** The contract's parts, each of which a test can switch off. */
 export interface Parts {
@@ -58,6 +59,8 @@ export interface StepScript {
   summary?: string;
   /** Fields of the output, by name. */
   output?: Record<string, unknown>;
+  /** The output as it is, whatever shape the definition asks for. A model can hand back anything. */
+  raw?: unknown;
   evidence?: string[];
   not_sure?: string[];
   files?: ScriptFile[];
@@ -217,6 +220,13 @@ export class World {
 
   /** What an agent with no script of its own does. The demo sets it, so a line made in it has work to show. */
   unscripted: ((kind: "agent" | "repo" | "steps", issue: number | null) => StepScript) | undefined;
+
+  /**
+   * What a run of a definition sent with the request does: the definition
+   * has no name, so no script is kept under one. Genba sends one such run,
+   * to draft a line from a sentence.
+   */
+  oneOff: (input: Record<string, unknown>) => StepScript = draftScript;
 
   /** The script for a station's agent on an item: the item's own, else the agent's, else nothing set. */
   script(agent: string, issue: number | null, kind: "agent" | "repo" | "steps" = "agent"): StepScript {

@@ -6,17 +6,21 @@
  * Nothing here reads or prints the Sensei key.
  */
 import { askSomeone, mustHaveAsk, peopleList, personNamed } from "../actions/ask.js";
+import { draftState, draftsView, DRAFT_WAIT_MS, startDraft } from "../actions/draft.js";
 import { answerItem } from "../actions/items.js";
 import { changeLevel, considerOffer, declineOffer, planLevel } from "../actions/levels.js";
-import { planLine, turnOn } from "../actions/lines.js";
+import { createLine, planLine, turnOn } from "../actions/lines.js";
 import { tryLine, tryState } from "../actions/try.js";
 import type { Engine } from "../engine/engine.js";
 import { does, levelNow, levelView, numbersSentence, openOffer } from "../floor/levels.js";
 import { floorLine, money } from "../floor/lines.js";
 import { needsYou, numbers } from "../floor/pages.js";
+import { draftRequest } from "../lines/draft.js";
+import { SHAPES } from "../lines/shapes.js";
 import { Refusal } from "../refusal.js";
-import type { Plan } from "../shared/api.js";
-import { compareLevels, LEVELS } from "../shared/rules.js";
+import type { DraftLine, DraftPart, Plan } from "../shared/api.js";
+import { DRAFT_PARTS } from "../shared/draft.js";
+import { compareLevels, LEVEL_WORDS, LEVELS } from "../shared/rules.js";
 import type { Command } from "./args.js";
 
 /** How a command speaks and asks. A test gives its own. */
@@ -28,7 +32,7 @@ export interface Io {
   wait(ms: number): Promise<void>;
 }
 
-export type LineCommand = Extract<Command, { name: "needs" | "answer" | "people" | "ask" | "plan" | "push" | "try" | "numbers" | "may" }>;
+export type LineCommand = Extract<Command, { name: "needs" | "answer" | "people" | "ask" | "plan" | "push" | "try" | "numbers" | "may" | "draft" }>;
 
 /** The name a usage event gives a command: `may.accept`, `push`. Never what was typed after it. */
 export function commandCode(command: Exclude<Command, { name: "serve" | "help" | "version" }>): string {
@@ -225,6 +229,62 @@ async function may(engine: Engine, io: Io, id: string, command: Extract<Command,
   io.say((await changeLevel(engine, id, { to, digest: found.digest })).sentence);
 }
 
+/** A part of a drafted line in words, as the page shows it in its fields. */
+function partWords(line: DraftLine, part: DraftPart): string {
+  const shape = SHAPES.find((one) => one.id === line.shape);
+  switch (part) {
+    case "repo":
+      return line.repo ?? "none yet";
+    case "starts":
+      return line.label === null ? "by hand" : `when an issue gets the label ${line.label}`;
+    case "does":
+      return `${shape?.name ?? line.shape}: ${(shape?.stations ?? []).map((station) => station.name).join(", ")}`;
+    case "asks":
+      // The command runs on one machine, where a line asks whoever sits at it.
+      return "you, on this machine";
+    case "may":
+      return line.level === null ? "nothing: it changes no repository" : LEVEL_WORDS[line.level].name.toLowerCase();
+    case "limits": {
+      const { limits } = line;
+      const money$ = [limits.a_day !== null ? `${money(limits.a_day)} a day` : "", limits.a_month !== null ? `${money(limits.a_month)} a month` : "", limits.an_item !== null ? `${money(limits.an_item)} an item` : ""];
+      return [`${limits.at_once} at once`, ...money$.filter(Boolean)].join(", ");
+    }
+  }
+}
+
+/** How often a draft is looked at while Sensei makes it. */
+const DRAFT_EVERY_MS = 1500;
+
+/**
+ * Drafts a line from a sentence and prints it. It says what a draft costs
+ * and asks first. Nothing is saved without `--save`, and nothing is ever
+ * turned on: that is `genba push`.
+ */
+async function draft(engine: Engine, io: Io, command: Extract<Command, { name: "draft" }>): Promise<void> {
+  const about = draftsView(engine);
+  if (!about.can) throw new Refusal("cannot_draft", about.sentence, 409);
+  io.say(`${about.sentence} ${command.save ? "The draft is saved as a line's file, and nothing is turned on." : "Nothing is saved, and nothing is turned on."}`);
+  if (!(await agreed(io, command.yes, "Draft it?"))) return io.say("Nothing was drafted.");
+  let view = await startDraft(engine, { sentence: command.sentence });
+  for (let waited = 0; view.state === "working" && waited <= DRAFT_WAIT_MS + DRAFT_EVERY_MS; waited += DRAFT_EVERY_MS) {
+    await io.wait(DRAFT_EVERY_MS);
+    view = await draftState(engine, view.id);
+  }
+  const { line } = view;
+  if (!line) throw new Refusal("no_draft", view.sentence, 409);
+  io.say(line.name);
+  const wide = Math.max(...DRAFT_PARTS.map((part) => part.word.length));
+  for (const part of DRAFT_PARTS) {
+    io.say(`  ${part.word.padEnd(wide)}  ${partWords(line, part.id)}${line.filled.includes(part.id) ? "  (from the sentence)" : ""}`);
+    for (const note of line.notes.filter((one) => one.part === part.id)) io.say(`  ${" ".repeat(wide)}  Note: ${note.sentence}`);
+  }
+  if (view.cost_usd !== null) io.say(`The draft cost ${money(view.cost_usd)}.`);
+  if (!command.save) return io.say("Nothing was saved. Add --save to save a draft as a line's file.");
+  if (line.repo === null) throw new Refusal("draft_not_enough", "The draft has no repository, so nothing was saved. Name a connected repository in the sentence.", 409);
+  const made = createLine(engine, draftRequest(line, line.repo, view.id));
+  io.say(`Saved as ${made.file ?? made.id}. It is not on. Try it with genba try ${made.id} <issue>, or turn it on with genba push ${made.id}.`);
+}
+
 /** Runs one of the commands about a line. Throws a refusal with one sentence when it cannot. */
 export async function runCommand(engine: Engine, command: LineCommand, io: Io): Promise<void> {
   switch (command.name) {
@@ -253,5 +313,7 @@ export async function runCommand(engine: Engine, command: LineCommand, io: Io): 
       return lineNumbers(engine, io, lineNamed(engine, command.line));
     case "may":
       return may(engine, io, lineNamed(engine, command.line), command);
+    case "draft":
+      return draft(engine, io, command);
   }
 }
