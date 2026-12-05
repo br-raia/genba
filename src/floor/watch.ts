@@ -12,6 +12,7 @@ import type { Context } from "../engine/context.js";
 import { lineOfAgent } from "../lines/names.js";
 import { fateFrom } from "../sensei/abilities.js";
 import { toProblem } from "../sensei/errors.js";
+import { lapsedBy, mergeFrom } from "../sensei/merge.js";
 import type { Run, RunEvent } from "../sensei/types.js";
 import { KEY_REFUSED_ON_A_SERVER } from "../team/config.js";
 import { PEOPLE_EVERY_MS, peopleDue, readPeople } from "./people.js";
@@ -37,6 +38,12 @@ export interface WatchOptions {
   offer?: (line: string) => void;
   /** On a server: hands the question of a waiting item to the person its line names. */
   hand?: () => Promise<void>;
+  /**
+   * Looks at an item whose change Sensei says was taken back: counts it,
+   * and lowers its line when the line may merge. Called each time such an
+   * item is read, so it must do its work once for each. It calls nothing.
+   */
+  reverted?: (item: Item) => void;
 }
 
 /** What Genba keeps of a station run's events: the waits, and what it last said it does. */
@@ -60,6 +67,8 @@ const OLDER_OF_A_LINE = 30;
 const FATE_EVERY = 10;
 const FATE_FOR_MS = 30 * 24 * 3600 * 1000;
 const MOST_FATES = 2000;
+/** Whether merging is switched on for each repository is read again every this many rounds. */
+const REPOS_EVERY = 10;
 
 /**
  * Who a waiting item waits for can change on Sensei with nothing else
@@ -71,7 +80,7 @@ const ASKED_EVERY = 10;
 
 export class Watcher {
   readonly #ctx: Context;
-  readonly #options: Required<Omit<WatchOptions, "judge" | "offer" | "hand">> & Pick<WatchOptions, "judge" | "offer" | "hand">;
+  readonly #options: Required<Omit<WatchOptions, "judge" | "offer" | "hand" | "reverted">> & Pick<WatchOptions, "judge" | "offer" | "hand" | "reverted">;
   #timer: NodeJS.Timeout | undefined;
   #running = false;
   #stopped = true;
@@ -88,6 +97,10 @@ export class Watcher {
   #thereAtOpening: Set<string> | null = null;
   /** The round each old pull request was last read in. */
   #fateReadIn = new Map<string, number>();
+  /** Which of the two kinds of old pull request is read next: an open one, or a merged one that may be taken back. */
+  #fateTurn: "open" | "merged" = "open";
+  /** The round the repositories were last read in. */
+  #reposReadIn = -Infinity;
   /** The round each live item was last read in. */
   #readIn = new Map<string, number>();
   #tracks = new Map<string, Track>();
@@ -115,6 +128,7 @@ export class Watcher {
       judge: options.judge,
       offer: options.offer,
       hand: options.hand,
+      reverted: options.reverted,
     };
   }
 
@@ -168,6 +182,12 @@ export class Watcher {
         ctx.have.pull_request_fate = fateFrom(runs);
         if (ctx.have.pull_request_fate !== null) this.#topics.add("abilities");
       }
+      if (ctx.have.merge === null) {
+        // Whether this Sensei can merge is told the same way: by the key `merge` being on a run.
+        ctx.have.merge = mergeFrom(runs);
+        if (ctx.have.merge !== null) this.#topics.add("abilities").add("floor").add("needs_you");
+      }
+      await this.#repos();
       const seen = new Set<string>();
       // Oldest first, so an item's state is never taken from an older answer than the one kept.
       for (const run of [...runs].reverse()) {
@@ -303,6 +323,48 @@ export class Watcher {
     }
   }
 
+  /**
+   * Whether merging is switched on for each repository: read once this
+   * Sensei is known to merge, and again now and then. One call. A reading
+   * that fails leaves what was read before.
+   */
+  async #repos(): Promise<void> {
+    const ctx = this.#ctx;
+    if (ctx.have.merge !== true) return;
+    if (ctx.repos !== null && this.#round - this.#reposReadIn < REPOS_EVERY) return;
+    this.#reposReadIn = this.#round;
+    await this.readRepos();
+  }
+
+  /** Reads the repositories now: Sensei just refused a merge for what a repository allows. Never throws. */
+  async readRepos(): Promise<void> {
+    const ctx = this.#ctx;
+    if (!ctx.client) return;
+    try {
+      const before = JSON.stringify(ctx.repos?.map((repo) => [repo.url, repo.can?.merge, repo.merge_why]));
+      const read = await ctx.client.repos();
+      ctx.repos = Array.isArray(read) ? read.slice(0, 500) : ctx.repos;
+      if (JSON.stringify(ctx.repos?.map((repo) => [repo.url, repo.can?.merge, repo.merge_why])) !== before) {
+        this.#topics.add("floor").add("needs_you");
+        for (const line of ctx.lines()) this.#topics.add(`line:${line.id}`);
+        if (!this.#running) this.#tell();
+      }
+    } catch {
+      // The switch stands as last read. Sensei says no in words when a merge is asked for.
+    }
+  }
+
+  /** What Genba saw happen to a merge that was allowed: told once, when the state moves in front of it. */
+  #sawMerge(line: string, before: Item["merge"] | undefined, item: Item): void {
+    const merge = item.merge;
+    if (!merge || before === undefined || before?.state === merge.state || item.try) return;
+    const about = { line, run_id: item.id };
+    const waited = merge.allowed_at && merge.merged_at ? Math.max(0, Math.round((Date.parse(merge.merged_at) - Date.parse(merge.allowed_at)) / 1000)) : null;
+    if (merge.state === "merged") this.#ctx.telemetry.record("merge.merged", about, { of: merge.of, waited_s: waited });
+    else if (merge.state === "refused") this.#ctx.telemetry.record("merge.refused", about, { of: merge.of });
+    else if (merge.state === "lapsed") this.#ctx.telemetry.record("merge.lapsed", about, { of: merge.of, by: lapsedBy(merge.why) });
+  }
+
   /** An item of a try changed: the page of that try reads again. */
   #tellTry(item: Item): void {
     if (!item.try) return;
@@ -316,10 +378,15 @@ export class Watcher {
     const id = lineOfAgent(run.agent);
     const line = id ? ctx.line(id) : undefined;
     if (!line || line.stations.length === 0) return undefined;
+    const held = ctx.store.get(run.id);
+    const before = held ? held.merge : undefined;
     const taken = ctx.store.take(line.id, run, line.stations, ctx.now().toISOString(), opening);
     if (!taken) return undefined;
     const { item, changed, fresh, fate_only: fateOnly } = taken;
     if (!changed) return item;
+    this.#sawMerge(line.id, before, item);
+    // A change that was taken back is counted, and lowers a line that may merge: once, however often it is read.
+    if (item.reverted?.state === "done" && !item.try) this.#options.reverted?.(item);
     this.#topics.add("floor").add(`line:${line.id}`).add(`item:${item.id}`).add("needs_you");
     this.#tellTry(item);
     if (!isLive(item)) {
@@ -457,18 +524,29 @@ export class Watcher {
    * An item with an open pull request that the newest runs no longer hold
    * is read again now and then, so "still open" does not stay said for
    * ever: one run every tenth round, the least lately read first.
+   *
+   * On a Sensei that merges, a merged pull request can still be taken
+   * back. Those are read the same way, in turn with the open ones: still
+   * one run every tenth round.
    */
   async #readFate(seen: Set<string>): Promise<void> {
     const ctx = this.#ctx;
     if (ctx.have.pull_request_fate !== true || this.#round % FATE_EVERY !== 0) return;
     const since = new Date(ctx.now().getTime() - FATE_FOR_MS).toISOString();
-    let next: Item | undefined;
+    const older = (item: Item, than: Item | undefined): boolean => !than || (this.#fateReadIn.get(item.id) ?? 0) < (this.#fateReadIn.get(than.id) ?? 0);
+    let open: Item | undefined;
+    let merged: Item | undefined;
     for (const item of ctx.store.all()) {
       if (isLive(item) || item.try || !item.pr_url || seen.has(item.id) || (item.finished_at ?? "") < since) continue;
       const fate = fateOf(item.pull);
-      if (fate !== "open" && fate !== "checks_failing" && item.pull?.state !== "unread") continue;
-      if (!next || (this.#fateReadIn.get(item.id) ?? 0) < (this.#fateReadIn.get(next.id) ?? 0)) next = item;
+      if (fate === "open" || fate === "checks_failing" || item.pull?.state === "unread") {
+        if (older(item, open)) open = item;
+      } else if (fate === "merged" && ctx.have.merge === true && item.reverted?.state !== "done") {
+        if (older(item, merged)) merged = item;
+      }
     }
+    const next = this.#fateTurn === "open" ? (open ?? merged) : (merged ?? open);
+    this.#fateTurn = this.#fateTurn === "open" ? "merged" : "open";
     if (!next) return;
     if (this.#fateReadIn.size >= MOST_FATES) this.#fateReadIn.clear();
     this.#fateReadIn.set(next.id, this.#round);

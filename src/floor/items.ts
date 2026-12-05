@@ -6,6 +6,7 @@ import type { ItemBrief, ItemDetail, ItemStation, Page, Question, StationRunStat
 import type { Context, KnownLine } from "../engine/context.js";
 import { sourceOf } from "./lines.js";
 import { mayAnswer, waitsView, whoWord } from "./people.js";
+import { mergeOfItem } from "./merges.js";
 import { pullRequestView } from "./read.js";
 import { brief, isLive, type Item } from "./store.js";
 
@@ -140,6 +141,7 @@ export function itemDetail(ctx: Context, item: Item): ItemDetail {
       // Only when Sensei does not know what became of the pull request, and nobody has said yet.
       say_outcome: acts && finished && item.state !== "cancelled" && !item.try && item.pr_url !== null && pull?.state === "not_known" && item.outcome === null,
     },
+    ...mergeOfItem(ctx, item),
   };
 }
 

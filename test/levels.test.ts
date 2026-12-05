@@ -18,7 +18,7 @@ import { parseLine } from "../src/lines/schema.js";
 import type { Definition } from "../src/sensei/types.js";
 import { WITHOUT } from "../src/sensei/abilities.js";
 import { isLevel, LEVEL_WORDS, LEVELS, OFFER_AFTER, OFFER_AFTER_LEAST, OFFER_AFTER_MOST, offerRule, STOP_AFTER, STOP_RULE, type Level } from "../src/shared/rules.js";
-import { clientFor, engineFor, shapeLine } from "./help.js";
+import { clientFor, engineFor, fakeWith, shapeLine } from "./help.js";
 import { answer, comeOut, comeOutCorrected, events, fail, fileText, level, LINE, pass, policyOnSensei, range, ready, record, send, shown, stateFile, TRIAGE, type Stage } from "./stage3.js";
 
 const lineOf = (text: string) => parseLine(text, LINE, `lines/${LINE}.yaml`).line;
@@ -64,11 +64,15 @@ describe("the rules and their numbers", () => {
     expect(STOP_RULE).toContain("three items in a row");
   });
 
-  it("have four levels, lowest first, and merging is not one of them", () => {
-    expect(LEVELS).toEqual(["proposes", "asks", "draft", "opens"]);
-    for (const word of ["merge", "merges", "merged", "auto_merge", "", "OPENS"]) expect(isLevel(word), word).toBe(false);
-    const said = JSON.stringify(LEVEL_WORDS).toLowerCase();
-    expect(said).not.toContain("merg");
+  it("have five levels, lowest first, and the top one offers the merge: it never merges by itself", () => {
+    expect(LEVELS).toEqual(["proposes", "asks", "draft", "opens", "merge"]);
+    for (const word of ["merges", "merged", "auto_merge", "", "OPENS", "MERGE"]) expect(isLevel(word), word).toBe(false);
+    // Only the top step speaks of merging, and it says who does it.
+    for (const id of ["proposes", "asks", "draft", "opens"] as const) expect(JSON.stringify(LEVEL_WORDS[id]).toLowerCase(), id).not.toContain("merg");
+    expect(LEVEL_WORDS.merge.name).toBe("Offers the merge");
+    expect(LEVEL_WORDS.merge.sentence).toBe(
+      "It opens the pull request, and the merge is offered in Needs you. GitHub merges it once a person allows it and its checks pass. The line never merges by itself.",
+    );
   });
 });
 
@@ -148,6 +152,7 @@ describe("an offer of the next level", () => {
       ["asks", "now", null],
       ["draft", "above", "accept"],
       ["opens", "above", null],
+      ["merge", "above", null],
     ]);
   });
 
@@ -432,11 +437,25 @@ describe("an offer of the next level", () => {
   it("is not made at the top step", async () => {
     const stage = await ready({ offer_after: 5 });
     await put(stage, "opens");
+    await put(stage, "merge");
+    for (const issue of range(1, 6)) await send(stage, issue);
+    expect(level(stage.engine).now).toBe("merge");
+    expect(level(stage.engine).offer).toBeNull();
+    expect(level(stage.engine).toward).toBeNull();
+    expect(level(stage.engine).sentence).toBe("This is the top step. The merge of each pull request is offered in Needs you, and a person allows it.");
+  });
+
+  it("is not made for the last step by items that only came out: that step is earned by what people merged", async () => {
+    const fake = fakeWith({}, 40);
+    fake.merging.switch("acme/app");
+    const stage = await ready({ offer_after: 5, use: fake });
+    await put(stage, "opens");
     for (const issue of range(1, 6)) await send(stage, issue);
     expect(level(stage.engine).now).toBe("opens");
-    expect(level(stage.engine).numbers.in_a_row).toBe(6);
+    // Six came out and none is merged yet: none adds to the row, and none breaks it.
+    expect(level(stage.engine).numbers).toMatchObject({ in_a_row: 0, out: 6, open: 6, merged: 0 });
     expect(level(stage.engine).offer).toBeNull();
-    expect(level(stage.engine).sentence).toBe("This is the top step.");
+    expect(level(stage.engine).sentence).toBe("0 of 5 pull requests in a row were merged by a person, with none taken back.");
   });
 
   it("counts only items made after the line reached its level", async () => {

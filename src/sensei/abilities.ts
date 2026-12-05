@@ -6,6 +6,7 @@
 import type { Ability, AbilityId } from "../shared/api.js";
 import type { SenseiClient } from "./client.js";
 import { toProblem } from "./errors.js";
+import { mergeFrom } from "./merge.js";
 import type { Definition, People, Run } from "./types.js";
 
 /** What it means for a person when Sensei lacks an ability. One sentence each. */
@@ -19,6 +20,7 @@ export const WITHOUT: Record<AbilityId, string> = {
     "This Sensei cannot say what became of a pull request yet, so say how it turned out on the item.",
   usage_events: "This Sensei does not take usage events yet, so Genba keeps them here and tries again later.",
   ask_someone: "This Sensei cannot hand a waiting item's question to someone else yet.",
+  merge: "This Sensei cannot merge yet, so a line that may merge opens pull requests and a person merges them on GitHub.",
 };
 
 const NOT_KNOWN: Record<AbilityId, string> = {
@@ -29,9 +31,10 @@ const NOT_KNOWN: Record<AbilityId, string> = {
   pull_request_fate: "Genba will know whether this Sensei says what became of a pull request once a line has an item.",
   usage_events: "Genba could not check whether this Sensei takes usage events.",
   ask_someone: "Genba could not check whether this Sensei can hand a waiting item's question to someone else.",
+  merge: "Genba will know whether this Sensei can merge once a line has an item.",
 };
 
-export const ABILITY_IDS: AbilityId[] = ["step_policy", "sources", "rules", "whoami", "pull_request_fate", "usage_events", "ask_someone"];
+export const ABILITY_IDS: AbilityId[] = ["step_policy", "sources", "rules", "whoami", "pull_request_fate", "usage_events", "ask_someone", "merge"];
 
 export type Have = Record<AbilityId, boolean | null>;
 
@@ -43,6 +46,7 @@ export const NOTHING_KNOWN: Have = {
   pull_request_fate: null,
   usage_events: null,
   ask_someone: null,
+  merge: null,
 };
 
 /** Everything on: what the demo's Sensei has. */
@@ -54,6 +58,7 @@ export const EVERYTHING: Have = {
   pull_request_fate: true,
   usage_events: true,
   ask_someone: true,
+  merge: true,
 };
 
 export function describe(have: Have): Ability[] {
@@ -147,7 +152,8 @@ export async function detectAll(client: SenseiClient): Promise<Detected> {
     }),
     client.runs({ limit: 1 }).catch(() => [] as Run[]),
   ]);
-  return { have: { step_policy, sources, rules, whoami, pull_request_fate: fateFrom(runs), usage_events, ask_someone }, people };
+  // Whether this Sensei can merge is told the same way: by the key `merge` being on a run.
+  return { have: { step_policy, sources, rules, whoami, pull_request_fate: fateFrom(runs), usage_events, ask_someone, merge: mergeFrom(runs) }, people };
 }
 
 export async function detect(client: SenseiClient): Promise<Have> {

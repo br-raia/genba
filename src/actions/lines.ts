@@ -7,12 +7,15 @@
  */
 import { isMap, parseDocument } from "yaml";
 import type { Done, LimitsRequest, NewLineRequest, PausedBy, Plan, StopAllResult } from "../shared/api.js";
+import type { Line } from "../shared/lines.js";
+import type { Level } from "../shared/rules.js";
+import type { LineRecord } from "../data/state.js";
 import type { KnownLine } from "../engine/context.js";
 import type { Engine } from "../engine/engine.js";
 import { pausedOf, startOf } from "../floor/lines.js";
 import { isLive } from "../floor/store.js";
 import type { Compiled } from "../lines/compile.js";
-import { levelOf } from "../lines/levels.js";
+import { levelBelowMerge, levelOf } from "../lines/levels.js";
 import { isLineId, lineIdFrom, lineOfAgent, PREFIX } from "../lines/names.js";
 import { look, plan, push, type OnSensei } from "../lines/plan.js";
 import { isShapeId, shapeText } from "../lines/shapes.js";
@@ -117,6 +120,29 @@ export async function planLine(engine: Engine, id: string): Promise<Plan> {
   return (await prepare(engine, id)).plan;
 }
 
+/**
+ * What a line's record says of its level once its file was sent to Sensei:
+ * what the file says. A line a revert lowered stays lowered while its file
+ * still says `merge`: sending the file again is not a person raising it.
+ */
+export function levelSent(kept: LineRecord, file: Line | null | undefined, after: string | null, now: string): { change: Partial<LineRecord>; to_merge: boolean; from: Level | null } {
+  const said = levelOf(file);
+  const before = kept.pushed ? (kept.level ?? null) : null;
+  const held = said === "merge" && kept.held ? kept.held : null;
+  const level = held ? levelBelowMerge(file) : said;
+  // What the line may do is written down each time it changes, also when the file was changed by hand.
+  const moved = level !== null && level !== before;
+  return {
+    change: {
+      level,
+      held,
+      ...(moved ? { level_after: after, offer: null, levels: [...(kept.levels ?? []), { at: now, from: before, to: level, by: "file" as const, numbers: null }] } : {}),
+    },
+    to_merge: moved && level === "merge",
+    from: before,
+  };
+}
+
 /** Does what the plan said, and only if it is still the plan that was shown. */
 export async function turnOn(engine: Engine, id: string, digest: unknown): Promise<Done> {
   const { ctx } = engine;
@@ -132,21 +158,13 @@ export async function turnOn(engine: Engine, id: string, digest: unknown): Promi
   if (pushed.rule_id && ready.sensei.rule?.paused) await client.resumeRule(pushed.rule_id);
   if (pushed.schedule_id && ready.sensei.schedule && !ready.sensei.schedule.enabled) await client.updateSchedule(pushed.schedule_id, { enabled: true });
   const after = await newestOnSensei(engine, ready.line);
-  const level = levelOf(ready.line.line);
   ctx.stopping.delete(id);
+  let sent: ReturnType<typeof levelSent> | null = null;
   ctx.data.changeLine(id, (kept) => {
-    const before = kept.pushed ? (kept.level ?? null) : null;
-    // What the line may do is written down each time it changes, also when the file was changed by hand.
-    const moved = level !== null && level !== before;
-    return {
-      pushed,
-      on: true,
-      paused: null,
-      failures_after: after,
-      level,
-      ...(moved ? { level_after: after, offer: null, levels: [...(kept.levels ?? []), { at: now, from: before, to: level, by: "file" as const, numbers: null }] } : {}),
-    };
+    sent = levelSent(kept, ready.line.line, after, now);
+    return { pushed, on: true, paused: null, failures_after: after, ...sent.change };
   });
+  toldMerge(engine, id, pushed.rule_id, sent);
   const made = (action: string): number => ready.plan.steps.filter((step) => step.action === action).length;
   ctx.data.note(id, "turned_on", "The line was turned on.", now);
   ctx.telemetry.record(
@@ -187,17 +205,13 @@ export async function followFiles(engine: Engine): Promise<{ sent: number; could
         if (!record.on || !record.pushed || record.pushed.digest === ready.compiled.digest || !ready.plan.can_turn_on) return false;
         const now = ctx.now().toISOString();
         const pushed = await push(ctx.must(), ready.compiled, ready.sensei, ctx.have, now);
-        const level = levelOf(ready.line.line);
         const after = await newestOnSensei(engine, ready.line);
+        let sent: ReturnType<typeof levelSent> | null = null;
         ctx.data.changeLine(known.id, (kept) => {
-          const before = kept.pushed ? (kept.level ?? null) : null;
-          const moved = level !== null && level !== before;
-          return {
-            pushed,
-            level,
-            ...(moved ? { level_after: after, offer: null, levels: [...(kept.levels ?? []), { at: now, from: before, to: level, by: "file" as const, numbers: null }] } : {}),
-          };
+          sent = levelSent(kept, ready.line.line, after, now);
+          return { pushed, ...sent.change };
         });
+        toldMerge(engine, known.id, pushed.rule_id, sent);
         ctx.data.note(known.id, "followed", `The line was sent to Sensei as ${ctx.repo?.shown ?? "the repository"} has it now.`, now);
         return true;
       });
@@ -213,6 +227,11 @@ export async function followFiles(engine: Engine): Promise<{ sent: number; could
     ctx.hub.changed("floor", "settings", "sources");
   }
   return { sent, could_not: couldNot };
+}
+
+/** Says, as a usage event, that a line's file set it to offer merges. */
+function toldMerge(engine: Engine, id: string, rule: string | null, sent: ReturnType<typeof levelSent> | null): void {
+  if (sent?.to_merge) engine.ctx.telemetry.record("level.merge_set", { line: id, rule_id: rule }, { from: sent.from, by: "file" });
 }
 
 /** Why a line's file cannot be changed from the pages: it is kept in a repository. Null: it can. */

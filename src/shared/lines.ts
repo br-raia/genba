@@ -3,8 +3,12 @@
  * builds these from the YAML; the pages only read them.
  */
 
-/** How much a line may do by itself. `merge` is reserved and refused for now. */
-export type May = "propose_only" | "open_pull_requests";
+/**
+ * How much a line may do. With `merge` the line opens pull requests as with
+ * `open_pull_requests`, and the merge of each is offered to a person in
+ * Needs you. A line never merges by itself.
+ */
+export type May = "propose_only" | "open_pull_requests" | "merge";
 
 export type StartsWhen =
   | { kind: "issue_labeled"; label: string }

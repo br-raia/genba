@@ -21,7 +21,8 @@ import type { Context, KnownLine } from "../engine/context.js";
 import type { CompiledStart } from "../lines/compile.js";
 import { drift } from "../lines/plan.js";
 import { openOffer, stopView } from "./levels.js";
-import { forOther, nameOf, waitsFor, whoWord } from "./people.js";
+import { mergeNeedsCount } from "./merges.js";
+import { forOther, mayAnswer, nameOf, waitsFor, whoWord } from "./people.js";
 import { brief, dayOf, type Item } from "./store.js";
 
 const BOXES = 4;
@@ -306,7 +307,9 @@ export function needsCount(ctx: Context, lines: FloorLine[]): number {
   const toldOf = (line: FloorLine): string | null => ctx.line(line.id)?.record.stops?.at(-1)?.asks ?? null;
   // On a server a stopped line counts for the person it names, else for who can resume it. An offer counts for who can say yes.
   const stopped = lines.filter((line) => line.needs !== null && line.needs.item === null && forOther(ctx, line.stopped ? toldOf(line) : null) === null).length;
-  return items + stopped + lines.filter((line) => line.offer !== null && forOther(ctx, null) === null).length;
+  // The offer of the last step counts for a developer too, and so does each merge that waits to be allowed.
+  const offers = lines.filter((line) => line.offer !== null && (line.offer.to === "merge" ? mayAnswer(ctx) : forOther(ctx, null) === null)).length;
+  return items + stopped + offers + mergeNeedsCount(ctx);
 }
 
 export interface FloorQuery {
