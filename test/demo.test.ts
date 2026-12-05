@@ -64,7 +64,7 @@ describe("the demo", () => {
     for (const line of [issues, checks, bugs]) expect([line.merges, line.lowered], line.id).toEqual([null, null]);
   });
 
-  it("has a line that may merge, with merges in every state and one change being taken back", async () => {
+  it("has a line that may merge, with merges in every state and one change being reverted", async () => {
     const { engine, fake } = await demo("floor");
     const { ctx } = engine;
     expect(lineDetail(ctx, ctx.line("dependency-updates")!).level).toMatchObject({ now: "merge", lowered: null, merge_note: null, reverts: 0, numbers: { merged: 9, closed: 0, open: 6, reverted: 0 } });
@@ -91,15 +91,24 @@ describe("the demo", () => {
     expect(refused?.merge).toMatchObject({ by_you: true, can: { allow: true } });
     // GitHub's words are long: they are cut on the page, and all of them can be read.
     expect(refused!.merge!.why!.length).toBeLessThanOrEqual(160);
-    expect(refused!.merge!.why_whole!.length).toBeGreaterThan(300);
-    expect(views.find((view) => view.merge?.state === "lapsed")?.merge).toMatchObject({ why: "The pull request got a new commit after the merge was allowed.", why_whole: null, can: { allow: true } });
+    expect(refused!.merge!.why_whole!.length).toBeGreaterThan(160);
+    // Sensei keeps 300 characters of them. The demo's are whole within that.
+    expect(refused!.merge!.why_whole!.length).toBeLessThanOrEqual(300);
+    expect(refused!.merge).toMatchObject({ because: "github", sentence: "GitHub would not merge it." });
+    expect(views.find((view) => view.merge?.state === "lapsed")?.merge).toMatchObject({
+      because: "head_moved",
+      sentence: "The pull request got a new commit, so the allowance ended. Look at the new commit, then allow the merge again.",
+      why: null,
+      why_whole: null,
+      can: { allow: true },
+    });
     expect(views.filter((view) => view.merge?.state === "none").map((view) => view.merge?.pull.checks).sort()).toEqual(["failing", "passed", "passed"]);
 
-    // One merged change is being taken back: someone asked through Sensei, and its pull request waits to be allowed.
-    const back = views.filter((view) => view.taken_back?.state === "proposed");
+    // One merged change is being reverted: someone asked through Sensei, and its pull request waits to be allowed.
+    const back = views.filter((view) => view.revert?.state === "proposed");
     expect(back).toHaveLength(1);
-    expect(back[0].taken_back).toMatchObject({ word: "Being taken back", asked_by: "Dara Okafor", merge: { of: "revert", state: "none", can: { allow: true } } });
-    // A change that is only proposed to be taken back lowers nothing.
+    expect(back[0].revert).toMatchObject({ word: "Revert open", asked_by: "Dara Okafor", merge: { of: "revert", state: "none", can: { allow: true } } });
+    // A revert that is only proposed lowers nothing.
     expect(ctx.data.line("dependency-updates").held ?? null).toBeNull();
 
     const merges = needsYou(ctx, 50, 0).items.filter((need) => need.kind === "merge");
@@ -116,12 +125,12 @@ describe("the demo", () => {
     const all = floor(ctx, { limit: 200, cursor: 0 }).items;
     expect(all.filter((line) => line.merges !== null).map((line) => [line.id, line.merges?.to_allow])).toEqual([["billing-dependency-updates", 6]]);
 
-    // One change of Translations was taken back before the demo opens, so Genba lowered it when it read that.
+    // One change of Translations was reverted before the demo opens, so Genba lowered it when it read that.
     const lowered = all.filter((line) => line.lowered !== null);
     expect(lowered.map((line) => line.id)).toEqual(["web-translations"]);
     const level = lineDetail(ctx, ctx.line("web-translations")!).level;
     expect(level).toMatchObject({ now: "opens", reverts: 1, lowered: { who: "You can raise it again." }, merge_note: null });
-    expect(level?.lowered?.sentence).toMatch(/^The change of #\d+ was taken back, so Genba lowered this line\. It opens a pull request, and its merges are no longer offered\.$/);
+    expect(level?.lowered?.sentence).toMatch(/^The change of #\d+ was reverted, so Genba lowered this line\. It opens a pull request, and its merges are no longer offered\.$/);
     expect(level?.steps.find((step) => step.id === "merge")?.can).toBe("raise");
     expect(level?.history[0]).toMatchObject({ from: "merge", to: "opens", by: "revert" });
     // Its file still says merge: only what Genba keeps was lowered, and its open pull requests are not offered.
@@ -129,11 +138,11 @@ describe("the demo", () => {
     expect(needsYou(ctx, 100, 0).items.filter((need) => need.kind === "merge").every((need) => need.line === "billing-dependency-updates")).toBe(true);
     expect(numbers(ctx, 30, null).pull_requests.reverted).toBe(1);
 
-    // Missing tests opens pull requests that people merged, none taken back: it counts toward the offer of the top step.
+    // Missing tests opens pull requests that people merged, none reverted: it counts toward the offer of the top step.
     const tests = lineDetail(ctx, ctx.line("billing-missing-tests")!).level;
     expect(tests).toMatchObject({ now: "opens", offer: null, toward: { next: "merge", needed: 20 } });
     expect(tests?.toward?.in_a_row).toBeGreaterThanOrEqual(10);
-    expect(tests?.sentence).toBe(`${tests?.toward?.in_a_row} of 20 pull requests in a row were merged by a person, with none taken back.`);
+    expect(tests?.sentence).toBe(`${tests?.toward?.in_a_row} of 20 pull requests in a row were merged by a person, with none reverted.`);
     // Merging is switched on for two of the four repositories: a line that opens pull requests elsewhere is not counted toward it.
     expect(lineDetail(ctx, ctx.line("app-release-train")!).level?.toward?.next).not.toBe("merge");
   });

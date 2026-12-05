@@ -305,7 +305,7 @@ export function floorLine(ctx: Context, line: KnownLine, waits: Map<string, Merg
         : null,
     problems: line.problems,
     merges: mergesOf(ctx, waits.get(line.id)),
-    lowered: held && levelNow(line) !== "merge" ? `The change of ${held.ref} was taken back, so this line opens pull requests again and its merges are not offered.` : null,
+    lowered: held && levelNow(line) !== "merge" ? `The change of ${held.ref} was reverted, so this line opens pull requests again and its merges are not offered.` : null,
   };
 }
 

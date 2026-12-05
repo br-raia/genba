@@ -140,7 +140,7 @@ export function fingerprint(run: Run): string {
   const merge = mergeOf(run);
   const reverted = revertedOf(run);
   // What became of the pull request comes last, after a mark, so it can be told apart from the rest.
-  // Its merge and whether it was taken back belong there too: the stations say nothing new when those move.
+  // Its merge and whether it was reverted belong there too: the stations say nothing new when those move.
   const fate = [pull?.state ?? "", pull?.checks ?? ""];
   if (merge || reverted) fate.push(merge?.state ?? "", merge?.of ?? "", merge?.allowed_at ?? "", merge?.sha ?? "", reverted?.state ?? "", String(reverted?.pull_request?.number ?? ""));
   return `${[run.status, run.waiting_for, run.finished_at, run.usage?.usd, run.outcome, steps].join("|")}#${fate.join("|")}`;

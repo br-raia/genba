@@ -59,12 +59,12 @@ export interface Item {
   merge: Merge | null;
   /**
    * The latest allowance of the item's own pull request that Genba saw.
-   * Sensei's `merge` turns to the pull request that takes the change back
+   * Sensei's `merge` turns to the pull request that reverts the change
    * once that one is allowed, so who allowed the change is kept here.
    * In memory only: a Genba opened later does not have it.
    */
   allowed: Merge | null;
-  /** Whether the change was taken back, as Sensei says it. */
+  /** Whether the change was reverted, as Sensei says it. */
   reverted: Reverted | null;
   outcome: "success" | "failure" | null;
   outcome_note: string | null;
@@ -103,7 +103,7 @@ export interface Bucket {
   open: number;
   checks_failing: number;
   pr_unknown: number;
-  /** Of those merged: taken back afterwards. */
+  /** Of those merged: reverted afterwards. */
   reverted: number;
   pr_usd: number;
   worked_s: number;
@@ -197,7 +197,7 @@ export class FloorStore {
   readonly #buckets = new Map<string, Map<string, Bucket>>();
   /** For each line: items started before this were let go, and are not taken in again. */
   readonly #letGoBefore = new Map<string, string>();
-  /** Finished items whose pull request is open, or whose change someone proposes to take back: a merge may be theirs to allow. */
+  /** Finished items whose pull request is open, or whose change someone proposes to revert: a merge may be theirs to allow. */
   readonly #open = new Set<string>();
   /** Ids of items with a detail, oldest read first. */
   #detailed: string[] = [];
@@ -250,7 +250,7 @@ export class FloorStore {
     return out;
   }
 
-  /** Finished items with an open pull request, or with one open that takes their change back. Tries are not among them. */
+  /** Finished items with an open pull request, or with one open that reverts their change. Tries are not among them. */
   withOpenPull(): Item[] {
     return [...this.#open].flatMap((id) => this.#items.get(id) ?? []);
   }

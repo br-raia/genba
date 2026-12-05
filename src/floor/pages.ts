@@ -234,7 +234,7 @@ export function numbers(ctx: Context, days: number, lineId: string | null): Numb
         ? "This Sensei cannot say what became of a pull request yet."
         : opened === 0
           ? "No pull request was opened in these days."
-          : `Of ${count(opened, "pull request")}, ${merged} ${merged === 1 ? "was" : "were"} merged, ${closed} closed without merging, and ${open} ${open === 1 ? "is" : "are"} still open.${ctx.have.merge === true && sum(all, "reverted") > 0 ? ` ${count(sum(all, "reverted"), "merged change")} ${sum(all, "reverted") === 1 ? "was" : "were"} taken back.` : ""}`,
+          : `Of ${count(opened, "pull request")}, ${merged} ${merged === 1 ? "was" : "were"} merged, ${closed} closed without merging, and ${open} ${open === 1 ? "is" : "are"} still open.${ctx.have.merge === true && sum(all, "reverted") > 0 ? ` ${count(sum(all, "reverted"), "merged change")} ${sum(all, "reverted") === 1 ? "was" : "were"} reverted.` : ""}`,
     },
     built_from: {
       items,

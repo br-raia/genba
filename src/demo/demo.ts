@@ -72,7 +72,7 @@ type End = "out" | "sent_back" | "rejected" | "failed" | "waits" | "asks" | "wor
  * checks still run. `failing`: its checks fail. `refused`: GitHub would
  * not. `lapsed`: it got a new commit after it was allowed. `merged`: a
  * person allowed it and GitHub merged it. `revert`: merged, and a pull
- * request that takes it back is open. `reverted`: merged, and taken back.
+ * request that reverts it is open. `reverted`: merged, and reverted.
  */
 type MergeRole = "open" | "waiting" | "failing" | "refused" | "lapsed" | "merged" | "revert" | "reverted";
 
@@ -82,11 +82,10 @@ const MERGES: Record<NonNullable<SceneLine["merges"]>, MergeRole[]> = {
   lowered: ["open", "waiting", "merged", "merged", "merged", "merged", "reverted"],
 };
 
-/** What the made-up GitHub says when it will not merge. Long, as such words are. */
+/** What the made-up GitHub says when it will not merge. Long, as such words are, and within the 300 characters Sensei keeps of them. */
 const REFUSED_WITH =
   "Pull request is not mergeable: the base branch main requires 1 approving review from a code owner, and the review by ines asks for changes. " +
-  "The branch is 3 commits behind main and must be up to date before merging. " +
-  "The rule \"release freeze\" also holds merges into main until Monday 09:00. See the branch protection rules of acme/app.";
+  "The branch is 3 commits behind main and must be up to date before merging. See the branch protection rules of acme/app.";
 
 /** How long after the demo opens the checks of the pull request that waits pass, so its merge can be watched. */
 const CHECKS_PASS_AFTER = 20 * MINUTE;
@@ -222,7 +221,7 @@ class Driver {
       if (role === "merged" || role === "revert" || role === "reverted") {
         after(wait, () => {
           allow(who);
-          // Someone asked for the change to be taken back. Its pull request waits to be allowed.
+          // Someone asked for the change to be reverted. Its pull request waits to be allowed.
           if (role === "revert") at(opens - 35 * MINUTE, () => as(other, () => merging.revert(id)));
           if (role === "reverted") {
             after(3 * HOUR, () => {

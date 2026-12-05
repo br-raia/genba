@@ -94,7 +94,7 @@ export function NumberChips({ numbers, about }: { numbers: LevelNumbers; about?:
           {typeof numbers.reverted === "number" && (
             <span data-reverted>
               <i style={{ background: C.ask }} />
-              <em>{numbers.reverted}</em> taken back
+              <em>{numbers.reverted}</em> reverted
             </span>
           )}
         </span>
@@ -240,7 +240,7 @@ function Steps({ line, level }: { line: LineDetail; level: LevelView }) {
             <b>Since the line began</b>
             <span>
               <i style={{ background: C.ask }} />
-              <em>{level.reverts}</em> {level.reverts === 1 ? "merged change was taken back" : "merged changes were taken back"}
+              <em>{level.reverts}</em> {level.reverts === 1 ? "merged change was reverted" : "merged changes were reverted"}
             </span>
           </span>
         </p>

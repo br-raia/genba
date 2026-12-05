@@ -18,7 +18,7 @@ export function tell(line: FloorLine): { sentence: string; tone: "ask" | "bad" |
   if (line.stopping) return { sentence: line.sentence, tone: "bad", button: null };
   const drifted = line.sync.state !== "in_sync" && line.sync.state !== "not_known" && line.sync.state !== "not_pushed";
   if (drifted) return { sentence: line.sync.sentence, tone: "idle", button: "plan" };
-  // A revert lowered the line: said until a person raises it again. A pull request that takes a change back still shows in Needs you.
+  // A revert lowered the line: said until a person raises it again. A pull request that reverts a change still shows in Needs you.
   if (line.lowered) return { sentence: line.lowered, tone: "ask", button: "lowered" };
   // A merge that waits holds no item up, so it comes after what does. Nothing merges until a person allows it.
   if (line.merges) return { sentence: line.merges.sentence, tone: "ask", button: "merge" };

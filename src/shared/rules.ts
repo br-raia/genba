@@ -18,7 +18,7 @@ export const RECENT_ITEMS = 60;
 /** How many stops and how many level changes of a line are kept. */
 export const STOPS_KEPT = 20;
 export const LEVELS_KEPT = 50;
-/** How many of a line's changes that were taken back are kept, so each is counted once. */
+/** How many of a line's changes that were reverted are kept, so each is counted once. */
 export const REVERTS_KEPT = 200;
 
 /**
@@ -86,13 +86,13 @@ export function compareLevels(a: Level, b: Level): number {
 
 /** The rule of an offer, as a page says it. The last step is earned by what people merged. */
 export function offerRule(after: number, to?: Level | null): string {
-  if (to === "merge") return `Offered after ${after} pull requests in a row were merged by a person, with none taken back.`;
+  if (to === "merge") return `Offered after ${after} pull requests in a row were merged by a person, with none reverted.`;
   return `Offered after ${after} items in a row came out without a correction.`;
 }
 
 /** What a revert does to a line, as a page says it. */
 export const REVERT_RULE =
-  "When a change this line made is taken back, the line goes back to opening pull requests, and its merges are no longer offered. Genba applies this when it is open and reads Sensei.";
+  "When a change this line made is reverted, the line goes back to opening pull requests, and its merges are no longer offered. Genba applies this when it is open and reads Sensei.";
 
 /** The rule of a stop, as a page says it. */
 export const STOP_RULE =

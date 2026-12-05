@@ -75,20 +75,20 @@ export interface LevelChange {
   at: string;
   from: Level | null;
   to: Level;
-  /** `revert`: Genba lowered the line because a change it made was taken back. */
+  /** `revert`: Genba lowered the line because a change it made was reverted. */
   by: "offer" | "person" | "file" | "revert";
   numbers: LevelNumbers | null;
-  /** For `revert`: the number of the item whose change was taken back, as `#482` is said. Null when it has none. */
+  /** For `revert`: the number of the item whose change was reverted, as `#482` is said. Null when it has none. */
   item?: string | null;
 }
 
-/** One change of a line that was taken back, as Genba counted it. Each is counted once, by the item's id. */
+/** One change of a line that was reverted, as Genba counted it. Each is counted once, by the item's id. */
 export interface RevertRecord {
   /** The item's run on Sensei. */
   run: string;
   /** How the item is named on a page: `#482`. */
   ref: string;
-  /** When Sensei says it was taken back, and when Genba saw it. */
+  /** When Sensei says it was reverted, and when Genba saw it. */
   at: string | null;
   seen_at: string;
   /** True when this one lowered the line. */
@@ -98,7 +98,7 @@ export interface RevertRecord {
 /** A line a revert holds below the top step, until a person raises it again. */
 export interface HeldRecord {
   at: string;
-  /** The item whose change was taken back. */
+  /** The item whose change was reverted. */
   run: string;
   ref: string;
   from: Level;
@@ -130,7 +130,7 @@ export interface LineRecord {
   offers_made?: number;
   /** What the line was allowed and why, oldest first. */
   levels?: LevelChange[];
-  /** The line's changes that were taken back, oldest first. An id that is here is not counted or acted on again. */
+  /** The line's changes that were reverted, oldest first. An id that is here is not counted or acted on again. */
   reverts?: RevertRecord[];
   /** Set while a revert holds the line below the top step. A person raising the line again takes it away. */
   held?: HeldRecord | null;

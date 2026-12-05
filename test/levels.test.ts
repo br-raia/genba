@@ -455,7 +455,7 @@ describe("an offer of the next level", () => {
     // Six came out and none is merged yet: none adds to the row, and none breaks it.
     expect(level(stage.engine).numbers).toMatchObject({ in_a_row: 0, out: 6, open: 6, merged: 0 });
     expect(level(stage.engine).offer).toBeNull();
-    expect(level(stage.engine).sentence).toBe("0 of 5 pull requests in a row were merged by a person, with none taken back.");
+    expect(level(stage.engine).sentence).toBe("0 of 5 pull requests in a row were merged by a person, with none reverted.");
   });
 
   it("counts only items made after the line reached its level", async () => {
