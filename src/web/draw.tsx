@@ -6,6 +6,7 @@
  */
 import type { ReactNode } from "react";
 import type { ChangedFile, Dot, FloorStation, Lamp as LampState, LineSource, SourceKind, StationKind } from "../shared/api.js";
+import { levelRank, type PersonLevel } from "../shared/team.js";
 import { areaText, linePoints, pointsText } from "./lib/charts.js";
 import { cut, shortPath, type Tone } from "./lib/format.js";
 import { DOCK_W, lettersIn, namedLayout, STATION_H, type LaneLayout } from "./lib/layout.js";
@@ -80,6 +81,26 @@ export function stationIcon(kind: StationKind, name: string): IconName {
   if (/reproduc|run|test/i.test(name)) return "run";
   if (/read|advise|comment|write/i.test(name)) return "read";
   return "triage";
+}
+
+// ------------------------------------------------------------------ what a person may do
+
+const PIP_WORDS: Record<PersonLevel, string> = { see: "sees", answer: "answers", change: "changes" };
+
+/**
+ * What a person may do, as three marks: one filled sees, two answer, three
+ * change lines and limits. With `label` the word stands beside them.
+ */
+export function Pips({ level, label = false, lowered = false }: { level: PersonLevel; label?: boolean; lowered?: boolean }) {
+  const filled = levelRank(level);
+  return (
+    <span className={`pips${lowered ? " lowered" : ""}`} data-level={level} role="img" aria-label={`${PIP_WORDS[level]}${lowered ? ", set by an admin here" : ""}`}>
+      {[1, 2, 3].map((at) => (
+        <i key={at} className={at <= filled ? "on" : undefined} />
+      ))}
+      {label && <em>{PIP_WORDS[level]}</em>}
+    </span>
+  );
 }
 
 // ------------------------------------------------------------------ source marks

@@ -19,17 +19,19 @@ import type { Context, KnownLine } from "../engine/context.js";
 import { questionOf } from "./items.js";
 import { levelView, stopView } from "./levels.js";
 import { count, dotsOf, floorLine, lastDays, limitsOf, money, pausedOf, sourceOf } from "./lines.js";
-import { waitsView, whoWord } from "./people.js";
+import { mergeNeeds, mergeWaits, WHO_CAN_MERGE } from "./merges.js";
+import { forOther, mayAnswer, waitsView, whoWord } from "./people.js";
 import { brief, dayOf, isLive, type Bucket, type Item } from "./store.js";
 
 // ---------------------------------------------------------------- needs you
 
 export function needsYou(ctx: Context, limit: number, cursor: number): NeedsYouResponse {
   const lines = new Map<string, FloorLine>();
+  const waits = mergeWaits(ctx);
   const lineOf = (id: string): FloorLine | undefined => {
     if (!lines.has(id)) {
       const known = ctx.line(id);
-      if (known) lines.set(id, floorLine(ctx, known));
+      if (known) lines.set(id, floorLine(ctx, known, waits));
     }
     return lines.get(id);
   };
@@ -51,24 +53,48 @@ export function needsYou(ctx: Context, limit: number, cursor: number): NeedsYouR
       item: brief(item),
       question,
       waits_for: waits,
-      can_ask: ctx.have.ask_someone === true,
+      can_ask: ctx.have.ask_someone === true && mayAnswer(ctx),
     });
   }
   for (const known of ctx.lines()) {
     const line = lineOf(known.id);
     if (!line?.needs || line.needs.item !== null) continue;
-    needs.push({ kind: "line", id: line.id, line: line.id, line_name: line.name, since: line.needs.since, sentence: line.needs.sentence, dots: dotsOf(line.stations), stopped: line.stopped });
+    const other = forOther(ctx, line.stopped ? (known.record.stops?.at(-1)?.asks ?? null) : null);
+    needs.push({
+      kind: "line",
+      id: line.id,
+      line: line.id,
+      line_name: line.name,
+      since: line.needs.since,
+      sentence: line.needs.sentence,
+      dots: dotsOf(line.stations),
+      stopped: line.stopped,
+      ...(other ? { for_other: other } : {}),
+    });
   }
   for (const known of ctx.lines()) {
     // An offer waits for a yes or a no. Nothing is raised until a person says so.
     const offer = known.record.offer ? lineOf(known.id)?.offer : null;
     const line = lineOf(known.id);
     if (!offer || !line) continue;
-    needs.push({ kind: "offer", id: offer.id, line: line.id, line_name: line.name, since: offer.at, sentence: offer.sentence, dots: dotsOf(line.stations), offer });
+    // The last step is one a developer may take too. The steps below it are an admin's.
+    const other = offer.to === "merge" ? (mayAnswer(ctx) ? null : WHO_CAN_MERGE) : forOther(ctx, null);
+    needs.push({ kind: "offer", id: offer.id, line: line.id, line_name: line.name, since: offer.at, sentence: offer.sentence, dots: dotsOf(line.stations), offer, ...(other ? { for_other: other } : {}) });
   }
-  // The one that has waited longest comes first. An offer holds nothing up, so offers come after what does.
+  // A merge waits for a person to allow it. Nothing merges until one does.
+  needs.push(
+    ...mergeNeeds(ctx, (id) => {
+      const line = lineOf(id);
+      return line ? { id: line.id, name: line.name, dots: dotsOf(line.stations) } : undefined;
+    }),
+  );
+  // The one that has waited longest comes first. An offer holds nothing up, so offers come after what does,
+  // and with them the merges: a pull request that is open holds no item up.
   // What waits for someone else comes last: it is here to be seen, and can still be answered, but it is not yours to do.
-  const rank = (need: Need): number => (need.kind === "item" && !need.waits_for.you ? 2 : need.kind === "offer" ? 1 : 0);
+  // So does a merge nobody can allow here yet.
+  const others = (need: Need): boolean =>
+    need.kind === "item" ? !need.waits_for.you : need.kind === "merge" ? need.for_other !== undefined || need.merge.not_possible !== null : need.for_other !== undefined;
+  const rank = (need: Need): number => (others(need) ? 2 : need.kind === "offer" || need.kind === "merge" ? 1 : 0);
   needs.sort((a, b) => rank(a) - rank(b) || (a.since ?? "").localeCompare(b.since ?? ""));
   const forOthers = needs.filter((need) => rank(need) === 2).length;
   return {
@@ -103,7 +129,7 @@ export function numbers(ctx: Context, days: number, lineId: string | null): Numb
   const each = (day: string): Bucket[] => chosen.flatMap((line) => ctx.store.bucket(line.id, day) ?? []);
   const sum = (
     buckets: Bucket[],
-    key: "items" | "out" | "sent_back" | "stopped" | "usd" | "prs" | "merged" | "closed" | "open" | "checks_failing" | "pr_unknown" | "pr_usd" | "worked_s" | "waited_person_s" | "waited_other_s",
+    key: "items" | "out" | "sent_back" | "stopped" | "usd" | "prs" | "merged" | "closed" | "open" | "checks_failing" | "pr_unknown" | "reverted" | "pr_usd" | "worked_s" | "waited_person_s" | "waited_other_s",
   ): number =>
     buckets.reduce((total, bucket) => total + bucket[key], 0);
 
@@ -148,6 +174,7 @@ export function numbers(ctx: Context, days: number, lineId: string | null): Numb
         open: sum(buckets, "open"),
         checks_failing: sum(buckets, "checks_failing"),
         not_known: sum(buckets, "pr_unknown"),
+        reverted: sum(buckets, "reverted"),
       };
     })
     .filter((line) => line.opened > 0)
@@ -200,13 +227,14 @@ export function numbers(ctx: Context, days: number, lineId: string | null): Numb
       open,
       checks_failing: sum(all, "checks_failing"),
       not_known: sum(all, "pr_unknown"),
+      reverted: ctx.have.merge === true ? sum(all, "reverted") : null,
       lines: fates.slice(0, FATE_LINES),
       more_lines: Math.max(0, fates.length - FATE_LINES),
       sentence: !fate
         ? "This Sensei cannot say what became of a pull request yet."
         : opened === 0
           ? "No pull request was opened in these days."
-          : `Of ${count(opened, "pull request")}, ${merged} ${merged === 1 ? "was" : "were"} merged, ${closed} closed without merging, and ${open} ${open === 1 ? "is" : "are"} still open.`,
+          : `Of ${count(opened, "pull request")}, ${merged} ${merged === 1 ? "was" : "were"} merged, ${closed} closed without merging, and ${open} ${open === 1 ? "is" : "are"} still open.${ctx.have.merge === true && sum(all, "reverted") > 0 ? ` ${count(sum(all, "reverted"), "merged change")} ${sum(all, "reverted") === 1 ? "was" : "were"} reverted.` : ""}`,
     },
     built_from: {
       items,
@@ -222,7 +250,7 @@ export function lineDetail(ctx: Context, line: KnownLine): LineDetail {
     ...floorLine(ctx, line),
     definition: line.line,
     level: levelView(ctx, line),
-    stops: [...(line.record.stops ?? [])].reverse().map(stopView),
+    stops: [...(line.record.stops ?? [])].reverse().map((stop) => stopView(stop)),
     history: ctx.data.history(line.id).map(({ at, what, sentence }) => ({ at, what, sentence })),
   };
 }

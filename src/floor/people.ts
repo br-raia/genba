@@ -19,6 +19,8 @@ export interface KeptPerson {
   name: string | null;
   /** True when this person can answer an item, so they can be asked. */
   can_answer: boolean;
+  /** True when this person is an admin of the project. */
+  admin: boolean;
   you: boolean;
 }
 
@@ -38,11 +40,13 @@ export const PEOPLE_EVERY_MS = 60_000;
 /** What a person with no name is called, and a person the list does not hold. */
 export const NO_NAME = "a person with no name";
 export const NOT_LISTED = "someone else";
+/** Who a question waits for when it names nobody and the one looking cannot answer. */
+export const SOMEONE_WHO_CAN = "someone who can answer";
 
 export function keepPeople(ctx: Context, people: People): KeptPeople {
   const all = (Array.isArray(people?.data) ? people.data : []).slice(0, MOST_PEOPLE).flatMap((one): KeptPerson[] => {
     if (typeof one?.id !== "string") return [];
-    return [{ id: one.id.slice(0, 64), name: cut(one.name, 120), can_answer: one.can?.change === true, you: one.you === true }];
+    return [{ id: one.id.slice(0, 64), name: cut(one.name, 120), can_answer: one.can?.change === true, admin: one.can?.admin === true, you: one.you === true }];
   });
   ctx.people = { all, truncated: people?.truncated === true, read_ms: ctx.now().getTime() };
   return ctx.people;
@@ -75,6 +79,8 @@ export async function readPeople(ctx: Context): Promise<KeptPeople | null> {
 
 /** The id of the person who made the key, when Sensei says who that is. */
 export function youAre(ctx: Context): string | null {
+  // On a server "you" is whoever asked, not who made the server's key.
+  if (ctx.team) return ctx.viewer.getStore()?.id ?? null;
   return ctx.people?.all.find((one) => one.you)?.id ?? ctx.me?.person?.id ?? null;
 }
 
@@ -118,6 +124,13 @@ export interface Waits {
   person: string | null;
 }
 
+/** True when the one looking may answer items and send them: always on one machine, by level on a server. */
+export function mayAnswer(ctx: Context): boolean {
+  if (!ctx.team) return true;
+  const level = ctx.viewer.getStore()?.level;
+  return level === "answer" || level === "change";
+}
+
 const YOURS: Waits = { you: true, name: null, asked_at: null, handed: 0, person: null };
 
 /**
@@ -130,10 +143,26 @@ export function waitsFor(ctx: Context, item: Item): Waits {
   if (!read) return YOURS;
   const me = youAre(ctx);
   const view: Waits = { ...YOURS, asked_at: read.asked_at, handed: read.handed, person: read.person };
+  // On a server, a person who can only see is never the one a question waits for.
+  const viewer = ctx.team ? ctx.viewer.getStore() : undefined;
+  if (viewer && viewer.level === "see") return { ...view, you: false, name: read.person ? nameOf(ctx, read.person) : SOMEONE_WHO_CAN };
   if (!read.person || read.person === me) return view;
   // Sensei does not say who you are, and nobody handed the question on: it reads as it did before.
   if (!me && read.asked_at === null) return view;
   return { ...view, you: !me, name: nameOf(ctx, read.person) };
+}
+
+/**
+ * On a server: who a stopped line or an offer is for, when that is not the
+ * one looking. A stop is for the person the line names, else for whoever
+ * can resume it. An offer is for whoever can say yes. Null: it is yours,
+ * as everything is on one machine.
+ */
+export function forOther(ctx: Context, told: string | null): string | null {
+  const viewer = ctx.team ? ctx.viewer.getStore() : undefined;
+  if (!viewer) return null;
+  if (told) return told === viewer.id ? null : nameOf(ctx, told);
+  return viewer.level === "change" ? null : "an admin";
 }
 
 /** The same for a page: who to name, and the words for a question that was handed on. */

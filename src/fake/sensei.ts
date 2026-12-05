@@ -11,12 +11,14 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { FetchLike, FetchResponse } from "@senselab-ai/sensei";
 import type { Agent, Definition, Repo } from "../sensei/types.js";
-import { check } from "./definitions.js";
-import { Refused, Runs } from "./runs.js";
+import { check, kept, type CheckFor } from "./definitions.js";
+import { Merging } from "./merge.js";
+import { OAuth, WRITER_ROLES } from "./oauth.js";
+import { publicName, Refused, Runs } from "./runs.js";
 import { Rules } from "./rules.js";
 import { Schedules } from "./schedules.js";
 import type { FakePerson, Issue, Parts, Pull, PullReads, StepScript } from "./world.js";
-import { ALL_PARTS, PROJECT_ID, World } from "./world.js";
+import { ACCOUNT_ID, ALL_PARTS, World } from "./world.js";
 
 export interface FakeOptions {
   /** The key it accepts. It is made up: it opens nothing anywhere else. */
@@ -41,11 +43,25 @@ interface Call {
   query: URLSearchParams;
   headers: Record<string, string>;
   body: unknown;
+  /** The address the call came to, as `https://host`. The sign-in's documents are written with it. */
+  origin?: string;
 }
 
 interface Answer {
   status: number;
   body: unknown;
+  headers?: Record<string, string>;
+  /** A page, instead of JSON: the fake's own consent page. */
+  html?: string;
+}
+
+/** One call the fake got, with whose key it came. For tests that look at who a write was made as. */
+export interface SeenCall {
+  call: string;
+  /** The id of the key. `first`: the key the fake was made with. */
+  key: string;
+  /** The person the key is of. Null: the fake's first key. */
+  person: string | null;
 }
 
 type Handler = (call: Call, ...parts: string[]) => Answer;
@@ -59,6 +75,12 @@ export class FakeSensei {
   readonly runs: Runs;
   readonly rules: Rules;
   readonly schedules: Schedules;
+  /** The sign-in: clients, grants and the consent page. */
+  readonly oauth: OAuth;
+  /** Merging and reverts: the switch on a repository, and what GitHub does meanwhile. */
+  readonly merging: Merging;
+  /** Every call that came with a key, newest last, with whose key it was. */
+  readonly calls: SeenCall[] = [];
   /** The usage events it kept, by id. */
   readonly clientEvents = new Map<string, Record<string, unknown>>();
   /** True: the account has usage events off, and Sensei keeps none. */
@@ -82,6 +104,8 @@ export class FakeSensei {
     this.runs = new Runs(this.world);
     this.rules = new Rules(this.world, this.runs);
     this.schedules = new Schedules(this.world, this.runs);
+    this.oauth = new OAuth(this.world);
+    this.merging = new Merging(this.world, this.runs);
     this.#routes = this.#table();
   }
 
@@ -131,8 +155,8 @@ export class FakeSensei {
   }
 
   /** Adds a person to the account. Left out: a developer, who can answer. */
-  person(person: { name: string | null; role?: string; id?: string; removed?: boolean }): FakePerson {
-    const full: FakePerson = { id: person.id ?? this.world.id(), name: person.name, role: person.role ?? "developer", removed: person.removed ?? false };
+  person(person: { name: string | null; role?: string; id?: string; removed?: boolean; account?: string }): FakePerson {
+    const full: FakePerson = { id: person.id ?? this.world.id(), name: person.name, role: person.role ?? "developer", removed: person.removed ?? false, ...(person.account ? { account: person.account } : {}) };
     this.world.people.push(full);
     return full;
   }
@@ -158,8 +182,17 @@ export class FakeSensei {
    * What happens to a pull request on GitHub. `where` is `acme/app`, or the
    * pull request's address. A run shows it the next time Sensei reads it.
    */
-  pull(where: string, number: number | null, to: "merged" | "closed" | "failing" | "passed" | "missing"): Pull {
+  pull(where: string, number: number | null, to: "merged" | "closed" | "failing" | "passed" | "pending" | "missing"): Pull {
     return this.runs.movePull(number === null ? where : `https://github.com/${where}/pull/${number}`, to);
+  }
+
+  /**
+   * What the next drafts come back as: a script, or a function of the
+   * run's input. Left alone, the fake reads the sentence for a few English
+   * words and does what it says.
+   */
+  draft(script: StepScript | ((input: Record<string, unknown>) => StepScript)): void {
+    this.world.oneOff = typeof script === "function" ? script : () => script;
   }
 
   /** Moves the clock, and everything that was due with it. */
@@ -186,13 +219,13 @@ export class FakeSensei {
     const target = new URL(url);
     let body: unknown;
     if (init.body && init.body.length > BODY_MAX) return respond({ status: 413, body: errorBody(413, "body_too_large", "The body is too large.") });
+    const headers = Object.fromEntries(Object.entries(init.headers).map(([name, value]) => [name.toLowerCase(), value]));
     try {
-      body = init.body ? JSON.parse(init.body) : undefined;
+      body = readBody(init.body, headers["content-type"]);
     } catch {
       return respond({ status: 400, body: errorBody(400, "invalid_json", "The body is not JSON.") });
     }
-    const headers = Object.fromEntries(Object.entries(init.headers).map(([name, value]) => [name.toLowerCase(), value]));
-    return respond(this.handle({ method: init.method, path: target.pathname, query: target.searchParams, headers, body }));
+    return respond(this.handle({ method: init.method, path: target.pathname, query: target.searchParams, headers, body, origin: target.origin }));
   };
 
   handle(call: Call): Answer {
@@ -203,22 +236,70 @@ export class FakeSensei {
       this.failing.times -= 1;
       return { status: this.failing.status, body: errorBody(this.failing.status, "fake_failure", "The fake was told to fail.") };
     }
+    // The sign-in has no key yet: a client's secret or a token stands in for one.
+    try {
+      const signIn = this.oauth.handle(call);
+      if (signIn) return signIn;
+    } catch (thrown) {
+      if (thrown instanceof Refused) return { status: thrown.status, body: errorBody(thrown.status, thrown.code, thrown.message) };
+      throw thrown;
+    }
     const given = call.headers.authorization?.replace(/^Bearer /, "") ?? call.headers["x-api-key"];
     if (!given) return { status: 401, body: errorBody(401, "unauthenticated", "No key.") };
-    if (given !== this.key) return { status: 401, body: errorBody(401, "invalid_api_key", "The key is not known.") };
-
-    for (const [method, pattern, handler] of this.#routes) {
-      if (method !== call.method) continue;
-      const hit = pattern.exec(call.path);
-      if (!hit) continue;
-      try {
-        return handler(call, ...hit.slice(1).map(decodeURIComponent));
-      } catch (thrown) {
-        if (thrown instanceof Refused) return { status: thrown.status, body: errorBody(thrown.status, thrown.code, thrown.message) };
-        throw thrown;
+    // A key the sign-in made for a person is taken too, until it ends, is switched off, or its person is removed.
+    const own = given === this.key ? null : this.world.keys.get(given);
+    if (given !== this.key) {
+      const person = own ? this.world.people.find((one) => one.id === own.person && !one.removed) : undefined;
+      if (!own || own.off || own.until <= this.world.clock.now || !person) {
+        return { status: 401, body: errorBody(401, "invalid_api_key", "The key is not known.") };
       }
     }
-    return { status: 404, body: errorBody(404, "not_found", "Not found.") };
+    this.calls.push({ call: `${call.method} ${call.path}`, key: own?.id ?? "first", person: own?.person ?? null });
+    if (this.calls.length > 5000) this.calls.splice(0, 1000);
+
+    // A person whose role changes nothing may read with their key, and write nothing.
+    const role = own ? this.world.people.find((one) => one.id === own.person)?.role : undefined;
+    // The routes that allow a merge say so themselves, with a code of their own.
+    const merging = /^\/v1\/runs\/[^/]+\/(merge|revert)$/.test(call.path) && this.parts.merge;
+    if (own && call.method !== "GET" && !merging && !WRITER_ROLES.includes(role ?? "")) {
+      return { status: 403, body: errorBody(403, "role_cannot_change", "This person's role cannot change anything.") };
+    }
+
+    this.world.acting = own?.person ?? null;
+    try {
+      for (const [method, pattern, handler] of this.#routes) {
+        if (method !== call.method) continue;
+        const hit = pattern.exec(call.path);
+        if (!hit) continue;
+        try {
+          return handler(call, ...hit.slice(1).map(decodeURIComponent));
+        } catch (thrown) {
+          if (thrown instanceof Refused) return { status: thrown.status, body: errorBody(thrown.status, thrown.code, thrown.message) };
+          throw thrown;
+        }
+      }
+      return { status: 404, body: errorBody(404, "not_found", "Not found.") };
+    } finally {
+      this.world.acting = null;
+    }
+  }
+
+  /**
+   * The same as `handle`, for a call that came in over HTTP to another
+   * program's address: the demo puts the fake's consent page under Genba's.
+   */
+  page(method: string, path: string, query: URLSearchParams): Answer {
+    this.tick();
+    return this.oauth.handle({ method, path, query, headers: {}, body: undefined }) ?? { status: 404, body: errorBody(404, "not_found", "Not found.") };
+  }
+
+  /** Switches a person's key off, as they would on Sensei's Keys page: the grant behind it is taken back with it. */
+  switchOff(personId: string): void {
+    for (const key of this.world.keys.values()) {
+      if (key.person !== personId || key.off) continue;
+      key.off = true;
+      if (key.grant) this.oauth.revoke(key.grant);
+    }
   }
 
   /** Puts the fake behind an address on this machine. Returns the address. */
@@ -232,13 +313,17 @@ export class FakeSensei {
         const headers = Object.fromEntries(Object.entries(request.headers).map(([name, value]) => [name, String(value)]));
         let answer: Answer;
         try {
-          const body: unknown = text ? JSON.parse(text) : undefined;
-          answer = this.handle({ method: request.method ?? "GET", path: target.pathname, query: target.searchParams, headers, body });
+          const body: unknown = readBody(text, headers["content-type"]);
+          answer = this.handle({ method: request.method ?? "GET", path: target.pathname, query: target.searchParams, headers, body, origin: `http://${headers.host ?? "127.0.0.1"}` });
         } catch {
           answer = { status: 400, body: errorBody(400, "invalid_json", "The body is not JSON.") };
         }
-        response.writeHead(answer.status, { "content-type": "application/json" });
-        response.end(answer.body === undefined ? "" : JSON.stringify(answer.body));
+        if (answer.html !== undefined) {
+          response.writeHead(answer.status, { "content-type": "text/html; charset=utf-8", ...answer.headers });
+          return void response.end(answer.html);
+        }
+        response.writeHead(answer.status, { "content-type": "application/json", ...answer.headers });
+        response.end(answer.body === undefined || answer.body === null ? "" : JSON.stringify(answer.body));
       });
     });
     this.#server = server;
@@ -285,11 +370,18 @@ export class FakeSensei {
     };
   }
 
+  /** What the check of a definition needs to know of this Sensei. */
+  #checkFor(): CheckFor {
+    const { parts } = this;
+    return { stepPolicy: parts.step_policy, asks: parts.step_policy && parts.asks_policy, cannotAnswer: (id) => this.world.cannotAnswer(id) };
+  }
+
   #saveAgent(name: string, body: unknown): Answer {
-    const definition = (body as { definition?: Definition } | undefined)?.definition;
-    const checked = check(definition, (other) => this.world.definition(other), this.parts.step_policy);
+    const sent = (body as { definition?: Definition } | undefined)?.definition;
+    const checked = check(sent, (other) => this.world.definition(other), this.#checkFor());
     if (checked.error) throw new Refused(400, "invalid_definition", checked.error);
-    if (!definition || definition.agent !== name) throw new Refused(400, "invalid_definition", "The definition's agent must be the name.");
+    if (!sent || sent.agent !== name) throw new Refused(400, "invalid_definition", "The definition's agent must be the name.");
+    const definition = kept(sent);
     const text = createHash("sha256").update(JSON.stringify(definition)).digest("hex");
     const saved = this.world.agents.get(name) ?? { name, versions: [] };
     const created = saved.versions.length === 0;
@@ -323,7 +415,7 @@ export class FakeSensei {
 
   #checkAgent(body: unknown): Answer {
     const definition = (body as { definition?: Definition } | undefined)?.definition;
-    const checked = check(definition, (other) => this.world.definition(other), this.parts.step_policy);
+    const checked = check(definition, (other) => this.world.definition(other), this.#checkFor());
     if (checked.error) return ok({ ok: false, error: checked.error, missing_tools: [], missing_secrets: [] });
     return ok({
       ok: true,
@@ -390,14 +482,29 @@ export class FakeSensei {
     const text = (call: Call, name: string): string | undefined => call.query.get(name) || undefined;
     const ID = "([0-9a-f-]{36})";
     const routes: [string, string, Handler][] = [
-      ["GET", "/v1/me", () => {
+      ["GET", "/v1/me", (call) => {
         part("me");
+        const credits_usd = Math.round(world.credits_usd * 100) / 100;
+        const given = call.headers.authorization?.replace(/^Bearer /, "") ?? call.headers["x-api-key"] ?? "";
+        const own = world.keys.get(given);
+        const person = own ? world.people.find((one) => one.id === own.person) : undefined;
+        if (own && person) {
+          // A key the sign-in made: who the person is, and what they may do.
+          return ok({
+            account: { id: person.account ?? ACCOUNT_ID },
+            project: own.project ? { ...own.project, team: true } : null,
+            person: { id: person.id, name: publicName(person.name), role: person.role },
+            can: { change: WRITER_ROLES.includes(person.role), admin: person.role === "admin" || person.role === "owner" },
+            key: { id: own.id, prefix: own.key.slice(0, 12), name: own.name, kind: "person", signed_in: true, expires_at: new Date(own.until).toISOString() },
+            credits_usd,
+          });
+        }
         return ok({
-          account: { id: "00000000-0000-4000-8000-0000000acc01" },
-          project: { id: PROJECT_ID, name: "Acme", team: false },
+          account: { id: ACCOUNT_ID },
+          project: { id: world.project.id, name: world.project.name, team: false },
           person: this.#maker(),
           key: { id: "00000000-0000-4000-8000-00000000c0de", prefix: this.key.slice(0, 9) },
-          credits_usd: Math.round(world.credits_usd * 100) / 100,
+          credits_usd,
         });
       }],
 
@@ -408,14 +515,29 @@ export class FakeSensei {
 
       ["POST", "/v1/runs", (call) => {
         const sent = body(call);
-        if (typeof sent.agent !== "string") {
-          throw new Refused(400, "missing_task", "The fake Sensei only runs saved agents.");
+        const input = (sent.input as Record<string, unknown> | undefined) ?? {};
+        const options = { budget: sent.budget, policy: (sent.policy as Record<string, unknown> | undefined) ?? {} };
+        if (sent.definition !== undefined) {
+          // A definition sent with the request is run once. One with a name is saved as that agent too, unless the request says not to.
+          const definition = sent.definition as Definition;
+          const vet = (): string | null => {
+            const checked = check(definition, (name) => world.definition(name), this.#checkFor());
+            if (checked.error) throw new Refused(400, "invalid_definition", checked.error);
+            if (typeof definition.agent === "string" && sent.save !== false) {
+              this.#saveAgent(definition.agent, { definition });
+              return definition.agent;
+            }
+            if (checked.kind !== "agent" || definition.repo !== undefined) {
+              throw new Refused(400, "invalid_definition", "The fake Sensei runs a definition that is not saved only when it has no repository and no steps.");
+            }
+            return null;
+          };
+          return ok(world.public(runs.start(null, input, { ...options, inline: definition, vet })), 202);
         }
-        const kept = runs.start(sent.agent, (sent.input as Record<string, unknown> | undefined) ?? {}, {
-          budget: sent.budget as { usd?: number } | undefined,
-          policy: (sent.policy as Record<string, unknown> | undefined) ?? {},
-        });
-        return ok(world.public(kept), 202);
+        if (typeof sent.agent !== "string") {
+          throw new Refused(400, "missing_task", "The fake Sensei runs a saved agent, or a definition sent with the request.");
+        }
+        return ok(world.public(runs.start(sent.agent, input, options)), 202);
       }],
       ["GET", "/v1/runs", (call) => {
         const rule = text(call, "rule");
@@ -456,6 +578,24 @@ export class FakeSensei {
         return ok(world.public(runs.get(id)), changed ? 202 : 200);
       }],
       ["POST", `/v1/runs/${ID}/outcome`, (call, id) => ok(runs.outcome(id, body(call).outcome, body(call).note))],
+      ["GET", `/v1/runs/${ID}/merge`, (call, id) => {
+        part("merge");
+        return ok(this.merging.look(id, call.query.get("of") ?? undefined));
+      }],
+      ["POST", `/v1/runs/${ID}/merge`, (call, id) => {
+        part("merge");
+        const answer = this.merging.allow(id, body(call));
+        return ok(answer.body, answer.status);
+      }],
+      ["DELETE", `/v1/runs/${ID}/merge`, (_call, id) => {
+        part("merge");
+        return ok(this.merging.takeBack(id));
+      }],
+      ["POST", `/v1/runs/${ID}/revert`, (_call, id) => {
+        part("merge");
+        const answer = this.merging.revert(id);
+        return ok(answer.body, answer.status);
+      }],
 
       ["GET", "/v1/agents", () => list([...world.agents.keys()].map((name) => this.#agent(name, false)))],
       ["POST", "/v1/agents/check", (call) => this.#checkAgent(call.body)],
@@ -471,7 +611,7 @@ export class FakeSensei {
         return ok({ deleted: true });
       }],
 
-      ["GET", "/v1/repos", () => list(world.repos)],
+      ["GET", "/v1/repos", () => list(world.repos.map((repo) => this.merging.repo(repo)))],
 
       ["GET", "/v1/sources", () => {
         part("sources");
@@ -564,6 +704,16 @@ function errorBody(status: number, code: string, message: string): unknown {
   return { error: { message, type, code } };
 }
 
+/** A body as it was sent: JSON, or a form as the sign-in's token route takes it. */
+function readBody(text: string | undefined, type: string | undefined): unknown {
+  if (!text) return undefined;
+  if ((type ?? "").toLowerCase().startsWith("application/x-www-form-urlencoded")) return Object.fromEntries(new URLSearchParams(text));
+  return JSON.parse(text);
+}
+
+/** An answer as `fetch` gives it. The headers are there for the one caller that reads them: the sign-in reads `Retry-After`. */
 function respond(answer: Answer): FetchResponse {
-  return { status: answer.status, body: null, text: async () => (answer.body === undefined ? "" : JSON.stringify(answer.body)) };
+  const headers = Object.fromEntries(Object.entries(answer.headers ?? {}).map(([name, value]) => [name.toLowerCase(), value]));
+  const read = { get: (name: string): string | null => headers[name.toLowerCase()] ?? null };
+  return Object.assign({ status: answer.status, body: null, text: async () => (answer.body === undefined || answer.body === null ? "" : JSON.stringify(answer.body)) }, { headers: read });
 }

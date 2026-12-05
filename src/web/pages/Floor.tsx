@@ -6,12 +6,13 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { FloorLine, FloorResponse, FloorStation, ItemBrief, LineState } from "../../shared/api.js";
 import { withQuery } from "../api.js";
-import { Link, useApp, useOpen, useRead, useWidth } from "../ctx.js";
+import { Link, useApp, useMay, useOpen, useRead, useWidth } from "../ctx.js";
 import { C, Crate, CrateSvg, Glyph, LinePicture, MarkSvg, Spark, toneColor } from "../draw.js";
 import { count, itemTone, lineTone, since } from "../lib/format.js";
 import { drawnInFull, laneLayout, moves, moveX, queueSpots, type LaneLayout, type Places } from "../lib/layout.js";
 import { href, to, type Route } from "../lib/route.js";
-import { Lacks, Loading, PageProblem, Pager } from "../ui.js";
+import { tell, type TellDo } from "../lib/tell.js";
+import { Lacks, Loading, PageProblem, Pager, Unable } from "../ui.js";
 import { ResumeButton } from "./May.js";
 import { Head, PlanDialog, Strip } from "./parts.js";
 
@@ -19,26 +20,9 @@ type FloorRoute = Extract<Route, { page: "floor" }>;
 
 const PAGE = 60;
 
-type TellDo = "answer" | "why" | "plan" | "fix" | "resume" | "offer" | null;
-
-/** What a line that is not simply flowing says, and the one thing to do about it. */
-function tell(line: FloorLine): { sentence: string; tone: "ask" | "bad" | "idle"; button: TellDo } | null {
-  if (line.problems.length > 0) return { sentence: line.problems[0].sentence, tone: "bad", button: "fix" };
-  if (line.state === "needs_person") return { sentence: line.sentence, tone: "ask", button: "answer" };
-  // A line that stopped itself says why in one sentence, at the station that stopped. The way on is the button.
-  if (line.state === "stopped" && line.stopped) return { sentence: `This line stopped itself: ${line.stopped.sentence}`, tone: "bad", button: "resume" };
-  if (line.state === "stopped") return { sentence: line.sentence, tone: "bad", button: line.paused?.by === "person" ? "resume" : "why" };
-  if (line.state === "not_pushed" || line.state === "off") return { sentence: line.sentence, tone: "idle", button: "plan" };
-  if (line.stopping) return { sentence: line.sentence, tone: "bad", button: null };
-  const drifted = line.sync.state !== "in_sync" && line.sync.state !== "not_known" && line.sync.state !== "not_pushed";
-  if (drifted) return { sentence: line.sync.sentence, tone: "idle", button: "plan" };
-  if (line.offer) return { sentence: line.offer.sentence, tone: "ask", button: "offer" };
-  if (line.state === "quiet") return { sentence: line.sentence, tone: "idle", button: null };
-  return null;
-}
-
 function TellButton({ line, button, small = true, onPlan }: { line: FloorLine; button: TellDo; small?: boolean; onPlan(): void }) {
   const size = small ? "btn small" : "btn";
+  const may = useMay();
   if (button === "answer") {
     // What waits for someone else is not yours to do: the way to it is there, and it is not the main thing.
     const yours = line.needs?.for_you !== false;
@@ -57,7 +41,7 @@ function TellButton({ line, button, small = true, onPlan }: { line: FloorLine; b
             Look at {last.ref}
           </Link>
         )}
-        <ResumeButton line={line.id} size={small ? "small" : ""} />
+        {may.change && <ResumeButton line={line.id} size={small ? "small" : ""} />}
       </>
     );
   }
@@ -65,6 +49,21 @@ function TellButton({ line, button, small = true, onPlan }: { line: FloorLine; b
     return (
       <Link className={size} to={to.line(line.id, "may")}>
         See the offer
+      </Link>
+    );
+  }
+  if (button === "merge") {
+    const yours = line.merges?.for_other === undefined;
+    return (
+      <Link className={yours ? `${size} primary` : size} to={to.needsYou(line.merges?.first ?? null)}>
+        {yours ? (line.merges?.to_allow === 1 ? "See the merge" : "See the merges") : "Open it"}
+      </Link>
+    );
+  }
+  if (button === "lowered") {
+    return (
+      <Link className={size} to={to.line(line.id, "may")}>
+        See why
       </Link>
     );
   }
@@ -76,6 +75,7 @@ function TellButton({ line, button, small = true, onPlan }: { line: FloorLine; b
     );
   }
   if (button === "fix") {
+    if (!may.writes) return null;
     return (
       <Link className={size} to={to.line(line.id)}>
         Fix its text
@@ -83,6 +83,8 @@ function TellButton({ line, button, small = true, onPlan }: { line: FloorLine; b
     );
   }
   if (button === "plan") {
+    // The plan is for whoever turns lines on.
+    if (!may.change) return null;
     return (
       <button type="button" className={size} onClick={onPlan}>
         {line.state === "not_pushed" || line.state === "off" ? "Turn it on" : "See the plan"}
@@ -272,7 +274,17 @@ function Tile({ line }: { line: FloorLine }) {
           <Crate key={box.id} x={box.x} y={4} c={box.c} />
         ))}
       </svg>
-      <span className="ton">{line.on_the_line} on the line</span>
+      {line.lowered ? (
+        <span className="ton ask" data-lowered title={line.lowered}>
+          lowered by a revert
+        </span>
+      ) : line.merges ? (
+        <span className="ton ask" data-merges={line.merges.to_allow}>
+          {line.merges.to_allow === 1 ? "1 merge to allow" : `${line.merges.to_allow} merges to allow`}
+        </span>
+      ) : (
+        <span className="ton">{line.on_the_line} on the line</span>
+      )}
     </Link>
   );
 }
@@ -286,6 +298,7 @@ const SECTIONS: { id: string; title: string; tone: "ask" | "work" | "idle"; stat
 
 function ManyLines({ floor, route }: { floor: FloorResponse; route: FloorRoute }) {
   const { go } = useApp();
+  const may = useMay();
   const [typed, setTyped] = useState(route.q);
   useEffect(() => setTyped(route.q), [route.q]);
   // What is typed becomes the search a moment after the last key.
@@ -316,11 +329,13 @@ function ManyLines({ floor, route }: { floor: FloorResponse; route: FloorRoute }
           ))}
         </div>
         <input className="find" type="search" placeholder="Find a line" aria-label="Find a line" value={typed} onChange={(event) => setTyped(event.target.value)} />
-        <div className="end">
-          <Link className="btn primary" to={to.start()}>
-            <Glyph name="plus" s={14} c="#fff" w={2.2} /> New line
-          </Link>
-        </div>
+        {may.writes && (
+          <div className="end">
+            <Link className="btn primary" to={to.start()}>
+              <Glyph name="plus" s={14} c="#fff" w={2.2} /> New line
+            </Link>
+          </div>
+        )}
       </Head>
       {floor.items.length === 0 && (
         <div className="card empty">
@@ -381,6 +396,7 @@ function ManyLines({ floor, route }: { floor: FloorResponse; route: FloorRoute }
 
 export function FloorPage({ route }: { route: FloorRoute }) {
   const { go, abilities } = useApp();
+  const may = useMay();
   // The cursor of the page shown: kept here, and dropped when the search changes.
   const [cursor, setCursor] = useState<string[]>([]);
   useEffect(() => setCursor([]), [route.state, route.q]);
@@ -389,11 +405,23 @@ export function FloorPage({ route }: { route: FloorRoute }) {
   const none = data !== undefined && data.counts.all === 0;
   useEffect(() => {
     // No lines yet: the first thing to do is start one.
-    if (none) go(to.start(), { replace: true });
-  }, [none, go]);
+    if (none && may.writes) go(to.start(), { replace: true });
+  }, [none, go, may.writes]);
 
   if (!data) return floor.problem ? <PageProblem problem={floor.problem} retry={floor.reload} /> : <Loading what="Reading the floor" />;
-  if (none) return null;
+  if (none && may.writes) return null;
+  if (none) {
+    // Someone who does not make lines here is told there is none, and who can make one.
+    return (
+      <>
+        <Head title="The floor" />
+        <div className="card empty" data-empty>
+          <p className="qq">There is no line yet.</p>
+          <Unable needs="change" text />
+        </div>
+      </>
+    );
+  }
 
   const rules = abilities.find((one) => one.id === "rules");
   const few = drawnInFull(data.counts.all) && !route.state && !route.q;
@@ -430,16 +458,18 @@ export function FloorPage({ route }: { route: FloorRoute }) {
             waiting
           </span>
         </div>
-        <Link className="btn primary" to={to.start()}>
-          <Glyph name="plus" s={14} c="#fff" w={2.2} /> New line
-        </Link>
+        {may.writes && (
+          <Link className="btn primary" to={to.start()}>
+            <Glyph name="plus" s={14} c="#fff" w={2.2} /> New line
+          </Link>
+        )}
       </Head>
       {rules?.have === false && <Lacks sentence={rules.sentence} />}
       <div className="floor">
         {data.items.map((line) => (
           <Lane key={line.id} line={line} />
         ))}
-        <section className="lane ghost" aria-label="Start another line">
+        {may.writes && <section className="lane ghost" aria-label="Start another line">
           <div className="who" />
           <div>
             <Link className="new" to={to.start()}>
@@ -453,7 +483,7 @@ export function FloorPage({ route }: { route: FloorRoute }) {
               </span>
             </Link>
           </div>
-        </section>
+        </section>}
       </div>
     </>
   );

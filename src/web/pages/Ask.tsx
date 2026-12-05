@@ -141,9 +141,14 @@ export function AskDialog({ id, name, onClose }: { id: string; name: string; onC
                   })}
                   {shown.length === 0 && <li className="none">Nobody of that name can be asked.</li>}
                 </ul>
+                {found.see_only > 0 && (
+                  <p className="mute small" data-see-only>
+                    {count(found.see_only, "person", "people")} set to see only here {found.see_only === 1 ? "is" : "are"} left out.
+                  </p>
+                )}
                 {found.truncated && (
                   <p className="mute small" data-truncated>
-                    This list is not whole. Sensei lists the first {found.people.length + found.cannot_answer} people of the account.
+                    This list is not whole. Sensei lists the first {found.people.length + found.cannot_answer + found.see_only} people of the account.
                   </p>
                 )}
               </div>

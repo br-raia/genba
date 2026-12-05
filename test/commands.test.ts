@@ -99,11 +99,11 @@ describe("reading the new commands", () => {
     [["may"], "Say which line: genba may <line>"],
     [["may", "a-line", "merge"], "After the line say accept, decline, lower or raise."],
     [["may", "a-line", "accept", "now"], "After the line say accept, decline, lower or raise."],
-    [["may", "a-line", "lower", "merges"], "Say which level to lower it to: proposes, asks, draft, opens."],
-    [["may", "a-line", "lower", "asks", "now"], "Say which level to lower it to: proposes, asks, draft, opens."],
+    [["may", "a-line", "lower", "merges"], "Say which level to lower it to: proposes, asks, draft, opens, merge."],
+    [["may", "a-line", "lower", "asks", "now"], "Say which level to lower it to: proposes, asks, draft, opens, merge."],
     [["may", "a-line", "--yes"], "genba may <line> only looks. --yes goes with accept, lower and raise."],
-    [["status", "--yes"], "--yes goes with genba push, genba try and genba may."],
-    [["resume", "a-line", "--yes"], "--yes goes with genba push, genba try and genba may."],
+    [["status", "--yes"], "--yes goes with genba push, genba try, genba may and genba draft."],
+    [["resume", "a-line", "--yes"], "--yes goes with genba push, genba try, genba may and genba draft."],
     [["may", "a-line", "accept", "--demo"], "A demo has nothing on Sensei to act on. Leave out --demo."],
   ])("says in one sentence what it could not read in %j", (typed, problem) => {
     expect(parseArgs(typed)).toEqual({ problem });
@@ -332,6 +332,7 @@ describe("genba may", () => {
       "> asks      Asks before it pushes       now",
       "  draft     Opens a draft pull request",
       "  opens     Opens a pull request",
+      "  merge     Offers the merge",
       "2 of 5 items in a row came out without a correction.",
       "Of the last 2 items, 2 came out and 0 needed a correction. Pull requests: 0 merged, 0 closed without merging, 2 still open.",
       "Offered after 5 items in a row came out without a correction.",
@@ -436,6 +437,14 @@ describe("genba may", () => {
 
     saveFile(engine, LINE, levelText(fileText(engine), "opens"));
     await run(stage, ["push", LINE, "--yes"]);
+    // The last step is offered too, never taken by hand.
+    expect(await run(stage, ["may", LINE, "raise", "--yes"])).toMatchObject({ code: "no_offer", refused: "A line is raised only by accepting an offer, and this line has none now." });
+    expect(level(engine).now).toBe("opens");
+
+    saveFile(engine, LINE, levelText(fileText(engine), "merge"));
+    // Nothing changes on Sensei for this step, and the push still takes it.
+    expect((await run(stage, ["push", LINE, "--yes"])).said.at(-1)).not.toBe("Nothing was changed.");
+    expect(level(engine).now).toBe("merge");
     expect(await run(stage, ["may", LINE, "raise", "--yes"])).toMatchObject({ code: "highest", refused: "This line is on the top step already." });
   });
 });

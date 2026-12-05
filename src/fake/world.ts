@@ -4,9 +4,18 @@
  * `runs.ts`, `rules.ts` and `schedules.ts`.
  */
 import type { Schedule } from "@senselab-ai/sensei";
+import type { Merge, Reverted } from "../sensei/merge.js";
 import type { Definition, PullRequest, Repo, Run, RunEvent, RunItem } from "../sensei/types.js";
 import { isFinished } from "../sensei/types.js";
+import { createHash } from "node:crypto";
 import { Clock } from "./clock.js";
+import { draftScript } from "./draft.js";
+
+/** A commit in full, as GitHub names one: forty letters of hex that begin with the short name a run gives. */
+export function fullSha(short: string): string {
+  const hex = /^[0-9a-f]{1,40}$/.test(short) ? short : "";
+  return (hex + createHash("sha1").update(short).digest("hex")).slice(0, 40);
+}
 
 /** The contract's parts, each of which a test can switch off. */
 export interface Parts {
@@ -24,6 +33,12 @@ export interface Parts {
   client_events: boolean;
   /** `GET /v1/people` and `POST /v1/runs/{id}/ask`: handing a waiting run's question to someone else. */
   people: boolean;
+  /** `merge` and `reverted` on a run, the routes that allow a merge and ask for a revert, and `can.merge` on a repository. Off: a Sensei without merging, or one whose deployment turned it off. */
+  merge: boolean;
+  /** `because` on `merge`: why an allowance lapsed or was refused, as a code. Off: a Sensei from before that key. */
+  merge_because: boolean;
+  /** `asks` in a run's policy, on a rule and on a step: Sensei asks that person itself when the run waits. */
+  asks_policy: boolean;
 }
 
 export const ALL_PARTS: Parts = {
@@ -34,6 +49,9 @@ export const ALL_PARTS: Parts = {
   pull_request: true,
   client_events: true,
   people: true,
+  merge: true,
+  merge_because: true,
+  asks_policy: true,
 };
 
 export interface ScriptFile {
@@ -58,6 +76,19 @@ export interface StepScript {
   summary?: string;
   /** Fields of the output, by name. */
   output?: Record<string, unknown>;
+  /**
+   * What the model hands in, whatever shape the definition asks for. Sensei
+   * holds it against the shape: one that does not fit is sent back to the
+   * model, and a model that never hands in one that fits uses up its steps,
+   * so the run fails with `budget_steps` and has no output.
+   */
+  raw?: unknown;
+  /**
+   * With `raw`: the output is handed back as it is, unchecked. The Sensei
+   * Genba was held against never does this. It is here so that Genba's own
+   * check of what comes back is tested too.
+   */
+  unchecked?: boolean;
   evidence?: string[];
   not_sure?: string[];
   files?: ScriptFile[];
@@ -99,6 +130,19 @@ export interface Pull extends PullRequest {
   /** What Sensei read when it last looked. Null: it has not looked yet, and a run says `unread`. */
   seen: Pick<PullRequest, "state" | "checks" | "merged_at" | "closed_at"> | null;
   read_at: string | null;
+  /** Its head commit in full, and the branch it would merge into. */
+  head: string;
+  base: string;
+  title: string | null;
+  /** The latest allowance to merge it, or to merge the pull request that reverts it. */
+  allowance: Merge | null;
+  /** Whether its change was reverted, once it is merged. */
+  reverted: Reverted | null;
+  /** Set on a pull request that reverts another: that one's address. */
+  reverts: string | null;
+  conflicts: boolean;
+  /** What the merge commit says, once Sensei merged it. */
+  message: string | null;
 }
 
 /**
@@ -124,6 +168,8 @@ export interface Kept {
   summary: { id: string; status: string; runs?: string[]; output?: unknown }[];
   /** The address of the pull request it opened or worked on. */
   pull: string | null;
+  /** When it last began to work, on the fake's clock. */
+  working_since?: number;
   /** The child whose wait the parent has already written a `waiting` event for. */
   told_waiting: string | null;
   rule_id: string | null;
@@ -137,8 +183,27 @@ export interface FakePerson {
   /** A raw word: `admin`, `developer`, `user`, `ops`, `security`. */
   role: string;
   removed: boolean;
+  /** Set for a person of another account than the fake's own: they can sign in, and are in no list here. */
+  account?: string;
 }
 
+/** A key the fake takes, beside the one it was made with: the key the sign-in made for a person. */
+export interface FakeKey {
+  id: string;
+  key: string;
+  person: string;
+  kind: "person";
+  name: string | null;
+  /** When it ends, on the fake's clock. */
+  until: number;
+  /** True: it was switched off, by a newer key of the same grant, on the Keys page, or at sign out. */
+  off: boolean;
+  grant: string | null;
+  /** The project it is for: the account's default when it was made. Null: the account had none. */
+  project: { id: string; name: string; slug: string } | null;
+}
+
+export const ACCOUNT_ID = "00000000-0000-4000-8000-0000000acc01";
 export const USER_ID = "00000000-0000-4000-8000-00000000a11a";
 export const PROJECT_ID = "00000000-0000-4000-8000-0000000b0b0b";
 
@@ -151,6 +216,12 @@ export class World {
   readonly order: string[] = [];
   /** The runs with no parent that have not finished. */
   readonly open = new Set<string>();
+  /**
+   * Every computer is taken. Sensei has four on a host, and a run that
+   * needs one stays queued until one is free, for as long as that takes.
+   * A run with steps holds none.
+   */
+  computers_full = false;
   readonly events = new Map<string, RunEvent[]>();
   readonly pulls = new Map<string, Pull>();
   readonly scripts = new Map<string, StepScript>();
@@ -161,12 +232,23 @@ export class World {
   readonly people: FakePerson[] = [{ id: USER_ID, name: "Ana Lima", role: "admin", removed: false }];
   /** The person who made the key. Null: nobody did. */
   keyMaker: string | null = USER_ID;
+  /** The keys the sign-in made, by their text. */
+  readonly keys = new Map<string, FakeKey>();
+  /** The person whose own key the call at hand came with. Null: it came with the fake's first key. */
+  acting: string | null = null;
+  readonly project = { id: PROJECT_ID, name: "Acme", slug: "acme" };
+  /** The account's default project: the one a key the sign-in makes is for. Null: the account has none. */
+  defaultProject: { id: string; name: string; slug: string } | null = this.project;
   /** Seconds a wait takes to show on a run's timeline. More than none: a question asked at once is refused, as on a slow Sensei. */
   waitShowsAfter_s = 0;
   credits_usd = 212.4;
   pullReads: PullReads = "at_once";
   /** Called when a run that has no parent finishes. */
   onEnd: (kept: Kept) => void = () => undefined;
+  /** Called when a pull request changed on GitHub: its state, its checks, or its head commit (`sensei_head` when Sensei itself pushed). */
+  onPull: (pull: Pull, how: "state" | "checks" | "head" | "sensei_head") => void = () => undefined;
+  /** Called before a run's pull request is said: what Sensei's worker would have found by now is settled. */
+  onRead: (pull: Pull) => void = () => undefined;
   #ids = 0;
   #pullNumbers = new Map<string, number>();
 
@@ -193,8 +275,22 @@ export class World {
     return this.agents.get(name)?.versions.at(-1)?.definition;
   }
 
+  /** Why a person cannot be asked: nobody of this account has the id (or they were removed), or their role answers nothing. Null: they can. */
+  cannotAnswer(id: string): "no_person" | "cannot_answer" | null {
+    const found = this.people.find((one) => one.id.toLowerCase() === id.toLowerCase() && !one.removed && !one.account);
+    if (!found) return "no_person";
+    return found.role === "admin" || found.role === "developer" ? null : "cannot_answer";
+  }
+
   /** What an agent with no script of its own does. The demo sets it, so a line made in it has work to show. */
   unscripted: ((kind: "agent" | "repo" | "steps", issue: number | null) => StepScript) | undefined;
+
+  /**
+   * What a run of a definition sent with the request does: the definition
+   * has no name, so no script is kept under one. Genba sends one such run,
+   * to draft a line from a sentence.
+   */
+  oneOff: (input: Record<string, unknown>) => StepScript = draftScript;
 
   /** The script for a station's agent on an item: the item's own, else the agent's, else nothing set. */
   script(agent: string, issue: number | null, kind: "agent" | "repo" | "steps" = "agent"): StepScript {
@@ -217,10 +313,25 @@ export class World {
       run.item = kept.item;
     }
     if (this.parts.pull_request) run.pull_request = this.#pullOf(kept);
+    if (this.parts.merge) {
+      // The two keys are on a run and on each of its steps. Without a pull request both are null.
+      const pull = kept.pull ? this.pulls.get(kept.pull) : undefined;
+      if (pull) this.onRead(pull);
+      run.merge = pull?.allowance ? this.sayMerge(pull.allowance) : null;
+      run.reverted = pull?.reverted ? { ...pull.reverted } : null;
+    }
+    // A queued run that needs a computer says what it waits on. A run with steps holds none.
+    if (run.status === "queued" && kept.kind !== "steps") run.waiting_on = "computer";
     if (withSteps && kept.kind === "steps") {
       run.steps = Object.values(kept.children).map((id) => this.public(this.runs.get(id) as Kept));
     }
     return run;
+  }
+
+  /** An allowance as Sensei says it. A Sensei from before `because` sends no such key. */
+  sayMerge(merge: Merge): Record<string, unknown> {
+    const { because, ...rest } = merge;
+    return this.parts.merge_because ? { ...rest, because } : rest;
   }
 
   /** A run's pull request as Sensei says it: what it last read, read again when a client reads the run. */

@@ -81,11 +81,11 @@ describe("a line's file", () => {
     expect(problems).toEqual([{ line: 1, sentence: "`repo` is missing. It must be a GitHub repository written as owner/name, such as acme/app." }]);
   });
 
-  it("refuses merging with a way forward", () => {
-    const { problems } = read(GOOD.replace("may: open_pull_requests", "may: merge"));
-    expect(problems).toEqual([
-      { line: 18, sentence: "Merging is not in this version of Genba. Write open_pull_requests: the line opens it and a person merges." },
-    ]);
+  it("takes may: merge, and says the three words when it is none of them", () => {
+    const { line, problems } = read(GOOD.replace("may: open_pull_requests", "may: merge"));
+    expect(problems).toEqual([]);
+    expect(line?.may).toBe("merge");
+    expect(read(GOOD.replace("may: open_pull_requests", "may: auto_merge")).problems).toEqual([{ line: 18, sentence: "`may` must be propose_only, open_pull_requests or merge." }]);
   });
 
   it("wants a person right after a station that changes the repository", () => {

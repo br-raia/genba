@@ -6,7 +6,7 @@
  */
 import { isMap, isScalar, LineCounter, parseDocument, type Document } from "yaml";
 import { z } from "zod";
-import type { AgentStation, Limits, Line, May, Problem, StartsWhen, Station } from "../shared/lines.js";
+import type { AgentStation, Ask, Limits, Line, May, Problem, StartsWhen, Station } from "../shared/lines.js";
 import { isStationId, stationIdFrom } from "./names.js";
 
 type Path = (string | number)[];
@@ -29,6 +29,7 @@ const StationShape = z.strictObject({
   check: z.string().trim().min(1).max(2000).optional(),
   draft: z.boolean().optional(),
   branch: z.string().trim().min(1).max(200).optional(),
+  asks: z.string().trim().min(1).max(120).optional(),
 });
 
 const Money = z.union([z.number(), z.string()]);
@@ -51,7 +52,8 @@ const FileShape = z.strictObject({
       an_item: Money.optional(),
     })
     .optional(),
-  may: z.enum(["propose_only", "open_pull_requests"]).optional(),
+  may: z.enum(["propose_only", "open_pull_requests", "merge"]).optional(),
+  asks: z.string().trim().min(1).max(120).optional(),
 });
 
 type RawFile = z.infer<typeof FileShape>;
@@ -82,12 +84,14 @@ const MUST: Record<string, string> = {
   "stations.*.check": "must be the command that tests a change, on one line",
   "stations.*.draft": "must be true or false",
   "stations.*.branch": "must be the name of a branch",
+  "stations.*.asks": "must be the name of one person of the project on Sensei, or their id",
   limits: "must be a group of keys: at_once, a_day, a_month, an_item",
   "limits.at_once": "must be a whole number from 1 to 20",
   "limits.a_day": "must be an amount in dollars, such as 25 or $25",
   "limits.a_month": "must be an amount in dollars, such as 300 or $300",
   "limits.an_item": "must be an amount in dollars, such as 4 or $4",
-  may: "must be propose_only or open_pull_requests",
+  may: "must be propose_only, open_pull_requests or merge",
+  asks: "must be the name of one person of the project on Sensei, or their id",
 };
 
 export interface ParsedLine {
@@ -116,7 +120,7 @@ export function parseLine(text: string, id: string, file: string): ParsedLine {
     return { line: null, problems: sorted(problems) };
   }
   const problems: Problem[] = [];
-  const line = build(shaped.data, id, file, (path, sentence, key) => problems.push({ line: at(path, key), sentence }));
+  const line = build(shaped.data, id, file, (path, sentence, key) => problems.push({ line: at(path, key), sentence }), at);
   return problems.length > 0 ? { line: null, problems: sorted(problems) } : { line, problems: [] };
 }
 
@@ -129,14 +133,6 @@ function fromIssue(issue: z.core.$ZodIssue, raw: unknown, at: (path: Path, key?:
       line: at(path, key),
       sentence: `Genba does not know \`${key}\` ${path.length === 0 ? "in a line" : `in ${label(path)}`}. Remove it, or check how it is written.`,
     }));
-  }
-  if (path.join(".") === "may" && valueAt(raw, path) === "merge") {
-    return [
-      {
-        line: at(path),
-        sentence: "Merging is not in this version of Genba. Write open_pull_requests: the line opens it and a person merges.",
-      },
-    ];
   }
   const must = MUST[path.map((part) => (typeof part === "number" ? "*" : part)).join(".").replace(/(input|output)\.[^.]+$/, "$1.*")];
   const missing = valueAt(raw, path) === undefined;
@@ -198,11 +194,17 @@ function sorted(problems: Problem[]): Problem[] {
 
 type Report = (path: Path, sentence: string, key?: string) => void;
 
-function build(raw: RawFile, id: string, file: string, report: Report): Line {
+function build(raw: RawFile, id: string, file: string, report: Report, at: (path: Path, key?: string) => number | null): Line {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(raw.repo)) report(["repo"], `\`repo\` ${MUST.repo}.`);
   const starts_when = startsWhen(raw, report);
   const stations = raw.stations.map((station, index) => buildStation(station, index, starts_when, report));
   checkOrder(stations, report);
+  // Who is asked is kept beside the stations: it is not part of what Sensei is sent.
+  const asks: Ask[] = [];
+  if (raw.asks !== undefined) asks.push({ station: null, name: raw.asks, line: at([], "asks") });
+  raw.stations.forEach((station, index) => {
+    if (station.asks !== undefined) asks.push({ station: stations[index].id, name: station.asks, line: at(["stations", index], "asks") });
+  });
   return {
     id,
     file,
@@ -212,6 +214,7 @@ function build(raw: RawFile, id: string, file: string, report: Report): Line {
     stations,
     limits: limits(raw, report),
     may: (raw.may ?? "propose_only") as May,
+    ...(asks.length > 0 ? { asks } : {}),
   };
 }
 

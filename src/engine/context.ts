@@ -3,19 +3,24 @@
  * folder, the sign-in, the client, what Sensei can do, and what it last
  * read from Sensei. The read model and the actions all work on this.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { Schedule } from "@senselab-ai/sensei";
 import type { SignIn } from "../shared/api.js";
+import type { Viewer } from "../shared/team.js";
+import type { LinesSource } from "../lines/git.js";
+import type { Team } from "../team/team.js";
 import type { Line, Problem } from "../shared/lines.js";
 import { DataFolder, type LineRecord } from "../data/state.js";
 import type { KeptPeople } from "../floor/people.js";
 import { FloorStore } from "../floor/store.js";
-import { compile, type Compiled, type StationRef } from "../lines/compile.js";
+import { compile, type Compiled, type CompileFor, type StationRef } from "../lines/compile.js";
 import { LinesFolder } from "../lines/folder.js";
 import { lineAgent } from "../lines/names.js";
-import { notSignedIn } from "../refusal.js";
-import { NOTHING_KNOWN, type Have } from "../sensei/abilities.js";
+import { stepAsks, waitsAt } from "../lines/who.js";
+import { notSignedIn, Refusal } from "../refusal.js";
+import { describe, NOTHING_KNOWN, type Have } from "../sensei/abilities.js";
 import type { SenseiClient } from "../sensei/client.js";
-import type { Agent, Me, Rule, Source } from "../sensei/types.js";
+import type { Agent, Me, Repo, Rule, Source } from "../sensei/types.js";
 import type { Env } from "../signin/config.js";
 import { Telemetry } from "../telemetry/telemetry.js";
 import { Hub } from "./hub.js";
@@ -30,6 +35,8 @@ export interface ContextOptions {
   env: Env;
   home: string;
   now?: () => Date;
+  /** Where the lines are read from, when that is not `dir`: the copy of a lines repository. */
+  linesDir?: string;
 }
 
 /** A line as Genba knows it: its file, what it compiles to, and what Genba keeps of it. */
@@ -61,6 +68,13 @@ export class Context {
   readonly hub = new Hub();
   readonly now: () => Date;
 
+  /** The team, on a server. Null on one machine: there everything is allowed and nobody signs in to Genba. */
+  team: Team | null = null;
+  /** On a server: the person the request at hand is from. Views read it to say "you". */
+  readonly viewer = new AsyncLocalStorage<Viewer>();
+  /** Set when the lines are kept in a git repository the server reads. */
+  repo: LinesSource | null = null;
+
   signIn: SignIn;
   client: SenseiClient | null = null;
   me: Me | null = null;
@@ -74,6 +88,8 @@ export class Context {
     schedules: null,
     sources: null,
   };
+  /** The repositories as Sensei lists them, read for one thing: whether merging is switched on for each. Null: not read. */
+  repos: Repo[] | null = null;
   /** The account's people, as last read. Null: not read, or Sensei has no such list. */
   people: KeptPeople | null = null;
   /** Names Sensei gave for people its list does not hold: the few asked from here beyond the 200 listed. Bounded. */
@@ -88,7 +104,7 @@ export class Context {
   /** For each line: what is being done to it now, so the next thing waits its turn. */
   #turns = new Map<string, Promise<unknown>>();
 
-  #compiled = new Map<string, { text: string; policy: boolean; compiled: Compiled }>();
+  #compiled = new Map<string, { text: string; for: string; compiled: Compiled }>();
 
   constructor(options: ContextOptions) {
     this.dir = options.dir;
@@ -98,7 +114,7 @@ export class Context {
     this.home = options.home;
     this.now = options.now ?? (() => new Date());
     this.data = new DataFolder(options.dataDir);
-    this.folder = new LinesFolder(options.dir);
+    this.folder = new LinesFolder(options.linesDir ?? options.dir);
     this.telemetry = new Telemetry({
       dir: options.dataDir,
       env: options.env,
@@ -137,6 +153,20 @@ export class Context {
   }
 
   /**
+   * Does what a person does to an item on Sensei: answer, say, ask someone,
+   * cancel, say how it turned out, send an item. On one machine that is the
+   * one client. On a server it goes out with the key of the person the
+   * request is from, and with no other: without a person it is refused, so
+   * a person's write can never go out as the server.
+   */
+  write<T>(work: (client: SenseiClient) => Promise<T>): Promise<T> {
+    if (!this.team) return work(this.must());
+    const viewer = this.viewer.getStore();
+    if (!viewer) return Promise.reject(new Refusal("sign_in_again", "Sign in to do this.", 401));
+    return this.team.as(viewer.id, work);
+  }
+
+  /**
    * Lines compile for the Sensei there is. Until Genba has asked, it
    * compiles for one that has the contract: the plan is checked again
    * before anything is pushed.
@@ -145,11 +175,37 @@ export class Context {
     return this.have.step_policy !== false;
   }
 
+  /**
+   * Who Sensei is told to ask at each step of a line, and what to say when
+   * it is not told. Only on a server, for a line that names someone, and
+   * only where Sensei asks by itself. While Genba does not know that, or
+   * has not read the people, what was sent last stands: a line does not
+   * read as changed because Sensei could not be reached.
+   */
+  #asks(id: string, line: Line): { asks: Record<string, string>; note?: string } {
+    if (!this.team || !line.asks?.length) return { asks: {} };
+    const can = this.stepPolicy ? this.have.asks_policy : false;
+    if (can === true && this.people) return { asks: stepAsks(this, line) };
+    const note = can === true ? undefined : describe(this.have).find((one) => one.id === "asks_policy")?.sentence;
+    if (can === false) return { asks: {}, note };
+    const steps = new Set(waitsAt(line).map((one) => one.step));
+    const sent = Object.entries(this.data.line(id).pushed?.asks ?? {}).filter(([step]) => steps.has(step));
+    return { asks: Object.fromEntries(sent), note };
+  }
+
+  /** What a line of this Genba is compiled for: the Sensei there is, and who it asks. */
+  compileFor(id: string, line: Line): CompileFor {
+    const { asks, note } = this.#asks(id, line);
+    return { step_policy: this.stepPolicy, ...(Object.keys(asks).length > 0 ? { asks } : {}), ...(note ? { asks_note: note } : {}) };
+  }
+
   #compile(id: string, text: string, line: Line): Compiled {
     const kept = this.#compiled.get(id);
-    if (kept && kept.text === text && kept.policy === this.stepPolicy) return kept.compiled;
-    const compiled = compile(line, { step_policy: this.stepPolicy });
-    this.#compiled.set(id, { text, policy: this.stepPolicy, compiled });
+    const sensei = this.compileFor(id, line);
+    const key = JSON.stringify(sensei);
+    if (kept && kept.text === text && kept.for === key) return kept.compiled;
+    const compiled = compile(line, sensei);
+    this.#compiled.set(id, { text, for: key, compiled });
     return compiled;
   }
 

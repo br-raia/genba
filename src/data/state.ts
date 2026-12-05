@@ -15,9 +15,9 @@ import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import type { LevelNumbers, PausedBy, TryEstimate } from "../shared/api.js";
 import type { May } from "../shared/lines.js";
-import { LEVELS_KEPT, OFFER_AFTER, OFFER_AFTER_LEAST, OFFER_AFTER_MOST, STOPS_KEPT, type Level } from "../shared/rules.js";
+import { LEVELS_KEPT, OFFER_AFTER, OFFER_AFTER_LEAST, OFFER_AFTER_MOST, REVERTS_KEPT, STOPS_KEPT, type Level } from "../shared/rules.js";
 import type { Compiled, CompiledStart, StationRef } from "../lines/compile.js";
-import { appendLine, readJson, readLines, writeJson } from "./files.js";
+import { appendLine, onlyOwner, OWNER_FILE, OWNER_FOLDER, readJson, readLines, writeJson } from "./files.js";
 
 export interface Pushed {
   at: string;
@@ -35,6 +35,10 @@ export interface Pushed {
   stations: StationRef[];
   request: Compiled["request"];
   takes_issue: boolean;
+  /** Who Sensei asks at each step, as it was sent: by the step's id. Left out when nobody is. */
+  asks?: Record<string, string>;
+  /** The digest with nobody asked. Left out when nobody is: it is the digest then. */
+  base?: string;
 }
 
 /** One time a line stopped itself. */
@@ -58,6 +62,8 @@ export interface StopRecord {
   late: boolean;
   /** Why, in one sentence. */
   why: string;
+  /** On a server: the person the line's file names, who is told it stopped. Their id. */
+  asks?: string | null;
 }
 
 export interface OfferRecord {
@@ -73,8 +79,36 @@ export interface LevelChange {
   at: string;
   from: Level | null;
   to: Level;
-  by: "offer" | "person" | "file";
+  /** `revert`: Genba lowered the line because a change it made was reverted. */
+  by: "offer" | "person" | "file" | "revert";
   numbers: LevelNumbers | null;
+  /** For `revert`: the number of the item whose change was reverted, as `#482` is said. Null when it has none. */
+  item?: string | null;
+}
+
+/** One change of a line that was reverted, as Genba counted it. Each is counted once, by the item's id. */
+export interface RevertRecord {
+  /** The item's run on Sensei. */
+  run: string;
+  /** How the item is named on a page: `#482`. */
+  ref: string;
+  /** When Sensei says it was reverted, and when Genba saw it. */
+  at: string | null;
+  seen_at: string;
+  /** True when this one lowered the line. */
+  lowered: boolean;
+}
+
+/** A line a revert holds below the top step, until a person raises it again. */
+export interface HeldRecord {
+  at: string;
+  /** The item whose change was reverted. */
+  run: string;
+  ref: string;
+  from: Level;
+  to: Level;
+  /** The line's numbers when it was lowered, before the count started again. Left out by an older Genba. */
+  numbers?: LevelNumbers | null;
 }
 
 export interface LineRecord {
@@ -100,6 +134,10 @@ export interface LineRecord {
   offers_made?: number;
   /** What the line was allowed and why, oldest first. */
   levels?: LevelChange[];
+  /** The line's changes that were reverted, oldest first. An id that is here is not counted or acted on again. */
+  reverts?: RevertRecord[];
+  /** Set while a revert holds the line below the top step. A person raising the line again takes it away. */
+  held?: HeldRecord | null;
 }
 
 export interface TryRecord {
@@ -125,11 +163,77 @@ export interface Rules {
   offer_after: number;
 }
 
+/** A person who signed in to a Genba on a server. */
+export interface TeamPerson {
+  id: string;
+  name: string | null;
+  /** The person's Sensei key and refresh token, encrypted. Null: they are asked to sign in again. */
+  kept: string | null;
+  /** When the key ends, as Sensei said it. */
+  key_until: string | null;
+  role: string | null;
+  /** What Sensei last said this person may do. */
+  can: { change: boolean; admin: boolean };
+  /** When Sensei was last asked what they may do. */
+  read_at: string;
+  /** When they first signed in here. */
+  since: string;
+}
+
+export interface TeamSession {
+  person: string;
+  made: string;
+  until: string;
+}
+
+/** A sign-in that Sensei ended. `theirs`: for `project`, the name of the project the key was for, or null for none. */
+export interface TeamEnded {
+  why: "over" | "role" | "project";
+  at: string;
+  theirs?: string | null;
+}
+
+/** What a Genba on a server keeps of its team. A Genba on one machine has none of it. */
+export interface TeamState {
+  /** A word encrypted with the secret, to learn whether the secret is still the same. */
+  check?: string;
+  /** Genba's registration with Sensei. The secret is encrypted. */
+  client?: { id: string; secret: string; redirect: string; sensei: string; scope?: string } | null;
+  people: Record<string, TeamPerson>;
+  /** By a hash of the session id. The id itself is only in the cookie. */
+  sessions: Record<string, TeamSession>;
+  /** The people an admin lowered to seeing only. */
+  lowered: Record<string, { at: string }>;
+  /** The waits a line handed on already: the item's run, and the wait it was. */
+  handed: Record<string, string>;
+  /** Why a session ended that Genba ended itself, by the session's hash: for the one sentence its browser reads next. */
+  ended: Record<string, TeamEnded>;
+  /** What a newer Genba wrote and this one does not know. */
+  [other: string]: unknown;
+}
+
+const record = <T>(value: unknown): Record<string, T> =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, T>) : {};
+
+/** The team as kept, with every part this Genba reads in place. What it does not know stays. */
+function teamOf(kept: unknown): TeamState {
+  const read = record<unknown>(kept);
+  return {
+    ...read,
+    people: record<TeamPerson>(read.people),
+    sessions: record<TeamSession>(read.sessions),
+    lowered: record<{ at: string }>(read.lowered),
+    handed: record<string>(read.handed),
+    ended: record<TeamEnded>(read.ended),
+  } as TeamState;
+}
+
 interface StateFile {
   version: number;
   lines: Record<string, LineRecord>;
   tries: TryRecord[];
   rules?: Partial<Rules>;
+  team?: unknown;
   /** What a newer Genba wrote and this one does not know. */
   [other: string]: unknown;
 }
@@ -159,7 +263,11 @@ export class DataFolder {
 
   constructor(dir: string) {
     this.dir = dir;
-    mkdirSync(dir, { recursive: true });
+    mkdirSync(dir, { recursive: true, mode: OWNER_FOLDER });
+    // On a server the state holds each person's key, encrypted. Only the one who runs Genba reads the folder and the file,
+    // also when an older Genba made them for everyone to read.
+    onlyOwner(dir, OWNER_FOLDER);
+    onlyOwner(join(dir, "state.json"), OWNER_FILE);
     // The folder ignores itself, so it is never committed by accident.
     writeFileSync(join(dir, ".gitignore"), "*\n");
     this.#state = this.#read();
@@ -225,7 +333,7 @@ export class DataFolder {
     try {
       this.#fresh(true);
       const out = work(this.#state);
-      writeJson(this.#stateFile, this.#state);
+      writeJson(this.#stateFile, this.#state, OWNER_FILE);
       this.#stamp = this.#stampNow();
       return out;
     } finally {
@@ -272,6 +380,7 @@ export class DataFolder {
       const next = { ...before, ...change };
       if (next.stops) next.stops = next.stops.slice(-STOPS_KEPT);
       if (next.levels) next.levels = next.levels.slice(-LEVELS_KEPT);
+      if (next.reverts) next.reverts = next.reverts.slice(-REVERTS_KEPT);
       state.lines[id] = next;
       return next;
     });
@@ -312,6 +421,22 @@ export class DataFolder {
       state.rules = { ...state.rules, ...rules };
     });
     return this.rules();
+  }
+
+  /** What is kept of the team. Empty on a Genba that never ran as a server. */
+  team(): TeamState {
+    this.#fresh();
+    return teamOf(this.#state.team);
+  }
+
+  /** Changes what is kept of the team, read fresh from the file first. */
+  changeTeam<T>(work: (team: TeamState) => T): T {
+    return this.#change((state) => {
+      const team = teamOf(state.team);
+      const out = work(team);
+      state.team = team;
+      return out;
+    });
   }
 
   /** Writes down something that happened to a line itself. Only Genba keeps this. */

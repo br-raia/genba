@@ -7,11 +7,11 @@
 import { useState, type CSSProperties } from "react";
 import type { Done, LevelNumbers, LevelView, LineDetail, OfferView } from "../../shared/api.js";
 import { LEVEL_WORDS, LEVELS, STOP_RULE, type Level } from "../../shared/rules.js";
-import { Link, useAct, useApp } from "../ctx.js";
+import { Link, useAct, useApp, useMay } from "../ctx.js";
 import { C, CrateSvg, Glyph } from "../draw.js";
 import { moment } from "../lib/format.js";
 import { to } from "../lib/route.js";
-import { Help, Lacks, ProblemLine } from "../ui.js";
+import { Help, Lacks, ProblemLine, Unable } from "../ui.js";
 import { PlanDialog, type LevelAsk } from "./parts.js";
 
 const enc = encodeURIComponent;
@@ -58,10 +58,11 @@ export function Ladder({ now, offered = null, small = false }: { now: Level; off
 }
 
 /** The line's own numbers, each with its colour and its word. */
-export function NumberChips({ numbers }: { numbers: LevelNumbers }) {
+export function NumberChips({ numbers, about }: { numbers: LevelNumbers; about?: string }) {
   const fates = numbers.merged !== null && numbers.closed !== null && numbers.open !== null;
   return (
-    <p className="nums" data-numbers>
+    <p className="nums" data-numbers={about ? "then" : ""}>
+      {about && <b className="about">{about}</b>}
       <span>
         <b>
           The last {numbers.looked_at} {numbers.looked_at === 1 ? "item" : "items"}
@@ -90,6 +91,12 @@ export function NumberChips({ numbers }: { numbers: LevelNumbers }) {
             <i style={{ background: C.work }} />
             <em>{numbers.open}</em> still open
           </span>
+          {typeof numbers.reverted === "number" && (
+            <span data-reverted>
+              <i style={{ background: C.ask }} />
+              <em>{numbers.reverted}</em> reverted
+            </span>
+          )}
         </span>
       )}
     </p>
@@ -120,13 +127,13 @@ export function ResumeButton({ line, size = "small", words = "Resume" }: { line:
 }
 
 /** The plan dialog of a change to what a line may do. */
-export function levelAsk(name: string, to: Level, how: "accept" | "lower" | "raise", offer?: string): LevelAsk {
+export function levelAsk(name: string, to: Level, how: "accept" | "lower" | "raise" | "again", offer?: string): LevelAsk {
   const words = LEVEL_WORDS[to];
   return {
     to,
     offer,
-    title: how === "accept" ? `Let ${name} do more` : how === "lower" ? `Lower ${name}` : `Step ${name} up`,
-    button: how === "accept" ? "Accept" : how === "lower" ? "Lower it" : "Step up",
+    title: how === "accept" ? `Let ${name} do more` : how === "lower" ? `Lower ${name}` : how === "again" ? `Raise ${name} again` : `Step ${name} up`,
+    button: how === "accept" ? "Accept" : how === "lower" ? "Lower it" : how === "again" ? "Raise it again" : "Step up",
     lead: `${words.name}. ${words.sentence}`,
   };
 }
@@ -145,7 +152,7 @@ export function OfferButtons({ offer, name, big = false }: { offer: OfferView; n
         disabled={act.busy}
         data-do="decline"
         onClick={async () => {
-          const done = await act.run<Done>("POST", `/api/lines/${enc(offer.line)}/offer/decline`, { offer: offer.id });
+          const done = await act.run<Done>("POST", `/api/lines/${enc(offer.line)}/${offer.to === "merge" ? "merge-level/decline" : "offer/decline"}`, { offer: offer.id });
           if (done) say(done.sentence);
         }}
       >
@@ -162,7 +169,16 @@ export function OfferButtons({ offer, name, big = false }: { offer: OfferView; n
 
 function Steps({ line, level }: { line: LineDetail; level: LevelView }) {
   const [ask, setAsk] = useState<LevelAsk | null>(null);
-  const { offer, toward } = level;
+  // What a line may do is written in its text, so it is changed by whoever changes the text, where the text is kept.
+  const may = useMay();
+  const { now } = useApp();
+  const { offer, toward, lowered } = level;
+  // The top step is one a developer may take too, and it writes nothing where the lines are kept in a repository.
+  const top = (id: Level): boolean => id === "merge";
+  const answers = offer ? (top(offer.to) ? may.answer : may.writes) : false;
+  const raises = (id: Level): boolean => (top(id) ? may.answer : may.writes);
+  // Who can do the thing this card asks for now: the top step asks for less.
+  const aboutTop = (offer !== null && top(offer.to)) || lowered !== null;
   return (
     <div className="card" data-level={level.now}>
       <h3>
@@ -170,7 +186,7 @@ function Steps({ line, level }: { line: LineDetail; level: LevelView }) {
         <Help label="How a line gets to do more">
           {level.rule} Genba never raises a line by itself: it offers, and a person says yes or no. A line can be lowered at any time. Change the number in Settings, under Limits.
         </Help>
-        {offer && (
+        {offer && answers && (
           <span className="end">
             <OfferButtons offer={offer} name={line.name} />
           </span>
@@ -180,19 +196,30 @@ function Steps({ line, level }: { line: LineDetail; level: LevelView }) {
       <div className="ladder-do">
         {level.steps.map((step) => (
           <span key={step.id}>
-            {step.can === "lower" && (
+            {may.writes && step.can === "lower" && (
               <button type="button" className="btn small" data-lower={step.id} onClick={() => setAsk(levelAsk(line.name, step.id, "lower"))}>
                 Lower to this
               </button>
             )}
-            {step.can === "raise" && (
-              <button type="button" className="btn small" data-raise={step.id} onClick={() => setAsk(levelAsk(line.name, step.id, "raise"))}>
-                Step up
+            {raises(step.id) && step.can === "raise" && (
+              <button type="button" className={`btn small${lowered && top(step.id) ? " primary" : ""}`} data-raise={step.id} onClick={() => setAsk(levelAsk(line.name, step.id, lowered && top(step.id) ? "again" : "raise"))}>
+                {lowered && top(step.id) ? "Raise it again" : "Step up"}
               </button>
             )}
           </span>
         ))}
       </div>
+      {lowered && (
+        <p className="heldline" data-lowered>
+          <Glyph name="warn" c={C.ask} />
+          <span>
+            <time dateTime={lowered.at}>{moment(lowered.at, now)}</time> {lowered.sentence} {lowered.who}{" "}
+            <Link className="lnk" to={to.item(lowered.item.id)}>
+              See {lowered.item.ref}
+            </Link>
+          </span>
+        </p>
+      )}
       <div className="toward" data-toward={toward ? toward.in_a_row : undefined}>
         {offer && <i className="dot" />}
         {toward && (
@@ -204,12 +231,31 @@ function Steps({ line, level }: { line: LineDetail; level: LevelView }) {
         )}
         <span>{level.sentence}</span>
       </div>
-      <NumberChips numbers={offer?.numbers ?? level.numbers} />
+      {/* Right after a revert lowered it the new count is empty: the numbers it was lowered with say more. */}
+      {(offer !== null || !lowered?.numbers || level.numbers.looked_at > 0) && <NumberChips numbers={offer?.numbers ?? level.numbers} />}
+      {lowered?.numbers && <NumberChips numbers={lowered.numbers} about="When it was lowered" />}
+      {level.reverts > 0 && !lowered?.numbers && (
+        <p className="nums" data-reverts={level.reverts}>
+          <span>
+            <b>Since the line began</b>
+            <span>
+              <i style={{ background: C.ask }} />
+              <em>{level.reverts}</em> {level.reverts === 1 ? "merged change was reverted" : "merged changes were reverted"}
+            </span>
+          </span>
+        </p>
+      )}
       {level.locked && (
         <div style={{ marginTop: 12 }}>
           <Lacks sentence={level.locked} />
         </div>
       )}
+      {level.merge_note && (
+        <div style={{ marginTop: 12 }} data-merge-note>
+          <Lacks sentence={level.merge_note} />
+        </div>
+      )}
+      {aboutTop ? <Unable needs="answer" /> : <Unable needs="change" text />}
       {ask && <PlanDialog line={line.id} name={line.name} level={ask} onClose={() => setAsk(null)} />}
     </div>
   );

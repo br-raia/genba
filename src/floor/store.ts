@@ -7,6 +7,7 @@
 import type { ItemBrief, ItemState } from "../shared/api.js";
 import type { StationRef } from "../lines/compile.js";
 import { RECENT_ITEMS } from "../shared/rules.js";
+import { mergeOf, revertedOf, type Merge, type Reverted } from "../sensei/merge.js";
 import type { PullRequest, Run } from "../sensei/types.js";
 import { codeOf, cut, fateOf, fingerprint, onlyFateMoved, outline, pullOf, type Detail } from "./read.js";
 
@@ -54,6 +55,17 @@ export interface Item {
   why: string | null;
   pr_url: string | null;
   pull: PullRequest | null;
+  /** The latest allowance of a merge, as Sensei says it. Null: none, or this Sensei has no merging. */
+  merge: Merge | null;
+  /**
+   * The latest allowance of the item's own pull request that Genba saw.
+   * Sensei's `merge` turns to the pull request that reverts the change
+   * once that one is allowed, so who allowed the change is kept here.
+   * In memory only: a Genba opened later does not have it.
+   */
+  allowed: Merge | null;
+  /** Whether the change was reverted, as Sensei says it. */
+  reverted: Reverted | null;
   outcome: "success" | "failure" | null;
   outcome_note: string | null;
   outcome_at: string | null;
@@ -91,6 +103,8 @@ export interface Bucket {
   open: number;
   checks_failing: number;
   pr_unknown: number;
+  /** Of those merged: reverted afterwards. */
+  reverted: number;
   pr_usd: number;
   worked_s: number;
   /** Idle seconds of items that asked a person, and of items that did not. */
@@ -133,6 +147,7 @@ const emptyBucket = (): Bucket => ({
   open: 0,
   checks_failing: 0,
   pr_unknown: 0,
+  reverted: 0,
   pr_usd: 0,
   worked_s: 0,
   waited_person_s: 0,
@@ -182,6 +197,8 @@ export class FloorStore {
   readonly #buckets = new Map<string, Map<string, Bucket>>();
   /** For each line: items started before this were let go, and are not taken in again. */
   readonly #letGoBefore = new Map<string, string>();
+  /** Finished items whose pull request is open, or whose change someone proposes to revert: a merge may be theirs to allow. */
+  readonly #open = new Set<string>();
   /** Ids of items with a detail, oldest read first. */
   #detailed: string[] = [];
   #sorted: Item[] | null = null;
@@ -233,6 +250,11 @@ export class FloorStore {
     return out;
   }
 
+  /** Finished items with an open pull request, or with one open that reverts their change. Tries are not among them. */
+  withOpenPull(): Item[] {
+    return [...this.#open].flatMap((id) => this.#items.get(id) ?? []);
+  }
+
   /** Every item, newest first. Sorted once, and again only after something came or went. */
   all(): Item[] {
     this.#sorted ??= [...this.#items.values()].sort((a, b) => b.started_at.localeCompare(a.started_at));
@@ -266,6 +288,8 @@ export class FloorStore {
       state === before?.state && read.station === before.station
         ? before.since
         : run.finished_at ?? (state === "working" ? (run.started_at ?? seenAt) : state === "waiting_to_start" ? run.created_at : seenAt);
+    // A Sensei that leaves the key out of one answer has not said the allowance is gone.
+    const merge = mergeOf(run) ?? ("merge" in run ? null : (before?.merge ?? null));
     const item: Item = {
       id: run.id,
       line,
@@ -293,6 +317,10 @@ export class FloorStore {
       pr_url: read.pr_url ?? before?.pr_url ?? null,
       // A Sensei that leaves the key out of one answer has not said the pull request is gone.
       pull: pullOf(run) ?? ("pull_request" in run ? null : (before?.pull ?? null)),
+      // The same holds for the two keys of merging: left out of one answer is not taken back.
+      merge,
+      allowed: merge === null ? null : merge.of === "change" ? merge : (before?.allowed ?? null),
+      reverted: revertedOf(run) ?? ("reverted" in run ? null : (before?.reverted ?? null)),
       outcome: run.outcome ?? null,
       outcome_note: cut(run.outcome_note, 300),
       outcome_at: run.outcome_at ?? null,
@@ -348,6 +376,22 @@ export class FloorStore {
     return item;
   }
 
+  /**
+   * Keeps what Sensei just answered about an item's merge or its taking
+   * back, so the page shows it before the next round reads the item.
+   */
+  setMerging(id: string, said: { merge?: Merge | null; reverted?: Reverted | null; pull?: PullRequest | null }, stations: StationRef[]): Item | undefined {
+    const item = this.#items.get(id);
+    if (!item) return undefined;
+    if (said.merge !== undefined) item.merge = said.merge;
+    if (said.merge !== undefined && said.merge?.of !== "revert") item.allowed = said.merge;
+    if (said.reverted !== undefined) item.reverted = said.reverted;
+    if (said.pull) item.pull = said.pull;
+    this.#index(item);
+    this.#count(item, stations);
+    return item;
+  }
+
   #index(item: Item): void {
     let live = this.#live.get(item.line);
     if (!live) {
@@ -358,6 +402,10 @@ export class FloorStore {
     const into = item.try ? this.#liveTries : live;
     if (isLive(item)) into.add(item.id);
     else into.delete(item.id);
+    const fate = fateOf(item.pull);
+    const open = item.pr_url !== null && (fate === "open" || fate === "checks_failing");
+    if (!item.try && !isLive(item) && (open || item.reverted?.state === "proposed")) this.#open.add(item.id);
+    else this.#open.delete(item.id);
     if (isLive(item) || item.try || !item.finished_at) return;
     const recent = (this.#recent.get(item.line) ?? []).filter((id) => id !== item.id && this.#items.has(id));
     recent.push(item.id);
@@ -400,6 +448,7 @@ export class FloorStore {
         add.open = 1;
         if (fate === "checks_failing") add.checks_failing = 1;
       } else add.pr_unknown = 1;
+      if (item.reverted?.state === "done") add.reverted = 1;
     }
     add.worked_s = item.worked_s;
     const lasted = (Date.parse(item.finished_at) - Date.parse(item.started_at)) / 1000;
@@ -445,7 +494,7 @@ export class FloorStore {
       // Days come and go in order, so the oldest is the first.
       while (days.size > this.#days) days.delete([...days.keys()].sort()[0]);
     }
-    for (const key of ["items", "out", "sent_back", "stopped", "cancelled", "usd", "prs", "merged", "closed", "open", "checks_failing", "pr_unknown", "pr_usd", "worked_s", "waited_person_s", "waited_other_s"] as const) {
+    for (const key of ["items", "out", "sent_back", "stopped", "cancelled", "usd", "prs", "merged", "closed", "open", "checks_failing", "pr_unknown", "reverted", "pr_usd", "worked_s", "waited_person_s", "waited_other_s"] as const) {
       bucket[key] = Math.max(0, bucket[key] + sign * add[key]);
     }
     for (const [id, count] of Object.entries(add.stations)) {
@@ -471,6 +520,7 @@ export class FloorStore {
     const tooMany = this.#items.size - Math.floor(this.#maxItems * 0.9);
     for (const item of finished.slice(0, tooMany)) {
       this.#items.delete(item.id);
+      this.#open.delete(item.id);
       if (item.started_at > (this.#letGoBefore.get(item.line) ?? "")) this.#letGoBefore.set(item.line, item.started_at);
     }
     this.#detailed = this.#detailed.filter((id) => this.#items.has(id));
@@ -480,7 +530,9 @@ export class FloorStore {
   /** Forgets a line's items and numbers: the line is gone. */
   forget(line: string): void {
     for (const item of [...this.#items.values()]) {
-      if (item.line === line) this.#items.delete(item.id);
+      if (item.line !== line) continue;
+      this.#items.delete(item.id);
+      this.#open.delete(item.id);
     }
     this.#live.delete(line);
     this.#recent.delete(line);

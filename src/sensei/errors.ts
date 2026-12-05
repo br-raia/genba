@@ -3,6 +3,7 @@
  * read. Nothing here carries a stack trace or the key.
  */
 import { SenseiError } from "@senselab-ai/sensei";
+import { MERGE_REFUSALS } from "./merge.js";
 
 /** Sentences for the codes Sensei answers with. The fallback is by status. */
 const BY_CODE: Record<string, string> = {
@@ -48,6 +49,7 @@ const BY_CODE: Record<string, string> = {
   body_too_large: "That is too much for Sensei to take at once. Make it shorter.",
   invalid_json: "Sensei could not read what Genba sent. Try again.",
   rule_cannot_start: "Sensei no longer has what this line's rule starts. Turn the line on again.",
+  ...MERGE_REFUSALS,
 };
 
 export class SenseiProblem extends Error {
@@ -56,12 +58,15 @@ export class SenseiProblem extends Error {
   readonly code: string;
   /** True when it may work on a later try: the network, a busy or broken service. */
   readonly passing: boolean;
+  /** What Sensei said itself, cut, when Genba says a sentence of its own for the code. Other people's text. */
+  readonly said: string | null;
 
-  constructor(status: number, code: string, sentence: string) {
+  constructor(status: number, code: string, sentence: string, said: string | null = null) {
     super(sentence);
     this.name = "SenseiProblem";
     this.status = status;
     this.code = code;
+    this.said = said;
     this.passing = status === 0 || status === 429 || status >= 500;
   }
 
@@ -86,7 +91,7 @@ export function toProblem(thrown: unknown, secret: string): SenseiProblem {
     const code = thrown.code ?? `http_${thrown.status}`;
     const known = thrown.code ? BY_CODE[thrown.code] : undefined;
     // `item_not_found` and the like come with a status that says "try again" on some routes: the code says more.
-    if (known) return new SenseiProblem(thrown.status, code, known);
+    if (known) return new SenseiProblem(thrown.status, code, known, clean(thrown.message, secret) || null);
     if (thrown.status === 401) return new SenseiProblem(401, code, BY_CODE.invalid_api_key);
     if (thrown.status === 404) return new SenseiProblem(404, code, "Sensei does not have this.");
     if (thrown.status === 429) return new SenseiProblem(429, code, "Sensei is busy. Try again in a moment.");

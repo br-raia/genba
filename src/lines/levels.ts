@@ -1,7 +1,8 @@
 /**
  * What a line may do by itself, read from its file and written back to it.
  * There is no key for the level: it is what `may`, the person stations and
- * `draft` already say. `docs/stage-3.md` has the table.
+ * `draft` already say. `docs/stage-3.md` has the table, and
+ * `docs/merging.md` the top step.
  *
  * Nothing here calls Sensei or writes a file.
  */
@@ -21,14 +22,22 @@ export function levelOf(line: Line | null | undefined): Level | null {
   const changes = changing(line);
   if (changes.length === 0) return null;
   if (line.may === "propose_only") return "proposes";
+  // The top step is what `may` says alone: the pull request opens as the stations say, and its merge is offered.
+  if (line.may === "merge") return "merge";
   if (line.stations.some((station) => station.kind === "person")) return "asks";
   return changes[0].draft ? "draft" : "opens";
+}
+
+/** The level a line that may merge falls to when its merges are no longer offered: what the rest of its file says. */
+export function levelBelowMerge(line: Line | null | undefined): Level | null {
+  return line ? levelOf({ ...line, may: line.may === "merge" ? "open_pull_requests" : line.may }) : null;
 }
 
 /**
  * The text of a line's file at another level. Only what the level is made
  * of changes: `may`, the person stations, and `draft` of the first station
- * that changes the repository. Comments and everything else stay.
+ * that changes the repository. Comments and everything else stay. For the
+ * top step only `may` changes.
  */
 export function levelText(text: string, to: Level): string {
   const doc = parseDocument(text);
@@ -39,7 +48,9 @@ export function levelText(text: string, to: Level): string {
   const changes = maps.filter((station) => station.get("changes_repo") === true && !isPerson(station));
   if (changes.length === 0) return text;
 
-  doc.set("may", to === "proposes" ? "propose_only" : "open_pull_requests");
+  doc.set("may", to === "proposes" ? "propose_only" : to === "merge" ? "merge" : "open_pull_requests");
+  // The top step changes one word: the stations stay as they are.
+  if (to === "merge") return doc.toString({ lineWidth: 0 });
   if (to === "draft" || to === "opens") {
     stations.items = stations.items.filter((item) => !(isMap(item) && isPerson(item)));
     changes[0].set("draft", to === "draft");

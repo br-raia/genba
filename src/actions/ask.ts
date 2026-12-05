@@ -16,6 +16,7 @@ import { brief, type Item } from "../floor/store.js";
 import { Refusal } from "../refusal.js";
 import { WITHOUT } from "../sensei/abilities.js";
 import { toProblem, type SenseiProblem } from "../sensei/errors.js";
+import { seesOnly } from "../team/asks.js";
 import { mustItem } from "./items.js";
 
 const NOT_WAITING = "This item is not waiting for an answer any more.";
@@ -72,14 +73,18 @@ export async function askOptions(engine: Engine, id: string): Promise<AskOptions
   const item = await whoNow(engine, kept);
   if (item.state !== "needs_person") throw new Refusal("not_waiting", NOT_WAITING, 409);
   const who = waitsFor(ctx, item);
-  const able = people.all.filter((person) => person.can_answer);
+  const answers = people.all.filter((person) => person.can_answer);
+  // A person an admin set to see only here is left out: Genba would offer them nothing to answer with.
+  const able = answers.filter((person) => !seesOnly(ctx, person.id));
   const marked = marks(able);
+  // On a server "you" is whoever opened the dialog, not the one who made the server's key.
+  const me = youAre(ctx);
   const list: AskPerson[] = able.map((person) => ({
     id: person.id,
     name: person.name,
     label: labelOf(person),
     mark: marked.get(person.id) ?? null,
-    you: person.you,
+    you: person.id === me,
     asked_now: who.person === person.id,
   }));
   const left = Math.max(0, ASK_CAP - who.handed);
@@ -87,7 +92,8 @@ export async function askOptions(engine: Engine, id: string): Promise<AskOptions
     item: brief(item),
     people: list,
     truncated: people.truncated,
-    cannot_answer: people.all.length - able.length,
+    cannot_answer: people.all.length - answers.length,
+    see_only: answers.length - able.length,
     waits_for: waitsView(ctx, item),
     handed: who.handed,
     left,
@@ -97,7 +103,9 @@ export async function askOptions(engine: Engine, id: string): Promise<AskOptions
         : who.name
           ? `It waits for ${who.name} now.`
           : list.length <= 1
-            ? "Nobody else on this account can answer items."
+            ? answers.length > able.length
+              ? "Nobody else can be asked here."
+              : "Nobody else on this account can answer items."
             : "It waits for you now.",
   };
 }
@@ -112,6 +120,9 @@ export function askSomeone(engine: Engine, id: string, request: AskRequest): Pro
     if (item.state !== "needs_person") throw new Refusal("not_waiting", NOT_WAITING, 409);
     const person = request?.person;
     if (!isPersonId(person)) throw new Refusal("missing_person", "Pick who to ask.");
+    if (seesOnly(ctx, person)) {
+      throw new Refusal("sees_only", `${capital(nameOf(ctx, person))} is set to see only here, so Genba does not ask them. An admin can put them back on the Team page.`, 409);
+    }
     if (request.note !== undefined && request.note !== null && typeof request.note !== "string") throw new Refusal("invalid_note", "The note must be text.");
     const note = typeof request.note === "string" ? cleanNote(request.note) : "";
     if (noteLength(note) > NOTE_MAX) throw new Refusal("invalid_note", `The note is too long. Keep it to ${NOTE_MAX} characters.`);
@@ -121,7 +132,7 @@ export function askSomeone(engine: Engine, id: string, request: AskRequest): Pro
     let asked: { id: string; name: string | null };
     let waitingRun: string;
     try {
-      const answer = await ctx.must().ask(id, person, note || undefined);
+      const answer = await ctx.write((client) => client.ask(id, person, note || undefined));
       asked = { id: typeof answer?.asked?.id === "string" ? answer.asked.id : person, name: cut(answer?.asked?.name, 120) };
       waitingRun = typeof answer?.run_id === "string" ? answer.run_id : (item.detail?.waits_for?.run ?? id);
       // Someone the list does not hold (the account has more than Sensei lists): keep the name Sensei gave.
@@ -199,7 +210,8 @@ async function refused(engine: Engine, item: Item, problem: SenseiProblem): Prom
 /** The account's people, for `genba people`: who can be asked, and who cannot. */
 export async function peopleList(engine: Engine): Promise<PeopleList> {
   const people = await peopleNow(engine);
-  const rows: PersonRow[] = people.all.map((person) => ({ id: person.id, label: labelOf(person), can_answer: person.can_answer, you: person.you }));
+  const me = youAre(engine.ctx);
+  const rows: PersonRow[] = people.all.map((person) => ({ id: person.id, label: labelOf(person), can_answer: person.can_answer, you: person.id === me }));
   const able = rows.filter((row) => row.can_answer).length;
   const all = `${count(rows.length, "person", "people")} on this account, and ${able} can be asked.`;
   return { people: rows, truncated: people.truncated, sentence: people.truncated ? `${all} Sensei lists the first ${rows.length}: the account has more.` : all };

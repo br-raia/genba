@@ -7,17 +7,23 @@
  */
 import { isMap, parseDocument } from "yaml";
 import type { Done, LimitsRequest, NewLineRequest, PausedBy, Plan, StopAllResult } from "../shared/api.js";
+import type { Line } from "../shared/lines.js";
+import type { Level } from "../shared/rules.js";
+import type { LineRecord } from "../data/state.js";
 import type { KnownLine } from "../engine/context.js";
 import type { Engine } from "../engine/engine.js";
 import { pausedOf, startOf } from "../floor/lines.js";
 import { isLive } from "../floor/store.js";
 import type { Compiled } from "../lines/compile.js";
-import { levelOf } from "../lines/levels.js";
+import { levelBelowMerge, levelOf } from "../lines/levels.js";
 import { isLineId, lineIdFrom, lineOfAgent, PREFIX } from "../lines/names.js";
 import { look, plan, push, type OnSensei } from "../lines/plan.js";
+import { parseLine } from "../lines/schema.js";
 import { isShapeId, shapeText } from "../lines/shapes.js";
 import { notFound, Refusal } from "../refusal.js";
 import { toProblem } from "../sensei/errors.js";
+import { draftKept } from "./draft.js";
+import { readPeople } from "../floor/people.js";
 
 export function mustLine(engine: Engine, id: string): KnownLine {
   const line = isLineId(id) ? engine.ctx.line(id) : undefined;
@@ -45,21 +51,60 @@ export async function newestOnSensei(engine: Engine, line: KnownLine): Promise<s
 
 export function createLine(engine: Engine, request: NewLineRequest): KnownLine {
   const { ctx } = engine;
+  if (ctx.repo) throw new Refusal("kept_in_git", `The lines are kept in ${ctx.repo.shown}. Add a line with a pull request there.`, 409);
   const name = typeof request?.name === "string" ? request.name.trim() : "";
   if (!isShapeId(request?.shape)) throw new Refusal("bad_shape", "Pick one of the starting shapes.");
   if (!name || name.length > 80) throw new Refusal("bad_name", "Give the line a name of at most 80 characters.");
   if (typeof request.repo !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(request.repo)) {
     throw new Refusal("bad_repo", "Write the repository as owner/name.");
   }
+  // A new line only proposes, or asks before it pushes. More is offered once its work holds up, and merging is never set.
+  if (request.level !== undefined && request.level !== "proposes" && request.level !== "asks") {
+    throw new Refusal("bad_level", "A new line only proposes, or asks a person before it pushes. It is offered more once its work holds up.");
+  }
+  const asks = askedBy(engine, request.asks);
+  const text = shapeText({ ...request, name }, { asks });
+  // The same rules a file written by hand is read with, before anything is written.
+  const problems = parseLine(text, "new", "lines/new.yaml").problems;
+  if (problems.length > 0) throw new Refusal("line_has_problems", problems[0].sentence, 422, problems);
   const base = lineIdFrom(name) || "line";
   let id = base;
   for (let n = 2; ctx.folder.get(id) || ctx.data.line(id).pushed; n++) id = `${base.slice(0, 28)}-${n}`;
-  ctx.folder.write(id, shapeText({ ...request, name }));
+  ctx.folder.write(id, text);
   const line = mustLine(engine, id);
+  if (request.draft !== undefined) draftKept(engine, request.draft, id);
   ctx.telemetry.record("shape.picked", { line: id }, { shape: request.shape });
   ctx.telemetry.record("line.created", { line: id }, { shape: request.shape, stations: line.stations.length, starts: line.line?.starts_when.kind });
   ctx.hub.changed("floor", "settings", `line:${id}`);
   return line;
+}
+
+/**
+ * Makes a line for a page. A line that names who is asked is checked
+ * against the people as Sensei has them now, not as Genba read them last.
+ */
+export async function makeLine(engine: Engine, request: NewLineRequest): Promise<KnownLine> {
+  const { ctx } = engine;
+  // When Sensei cannot be asked, the people read last stand.
+  if (ctx.team && !ctx.repo && request?.asks) await readPeople(ctx).catch(() => undefined);
+  return createLine(engine, request);
+}
+
+/**
+ * Who a new line asks, as its file names them: the person's name when one
+ * person of the project has it, their id otherwise. The person is one of
+ * the project's people who can answer, or the line is not made.
+ */
+function askedBy(engine: Engine, id: unknown): string | undefined {
+  const { ctx } = engine;
+  if (id === undefined || id === null || id === "") return undefined;
+  if (!ctx.team) throw new Refusal("bad_asks", "A line names who is asked only when Genba runs on a server. On this machine it asks you.");
+  const people = ctx.people?.all;
+  const person = typeof id === "string" ? people?.find((one) => one.id === id) : undefined;
+  if (!person) throw new Refusal("bad_asks", "Genba does not have that person among the project's people. Pick who is asked again.");
+  if (!person.can_answer) throw new Refusal("bad_asks", `${person.name ?? "That person"} cannot answer items on Sensei. Pick someone who can.`);
+  const sameName = person.name === null ? 0 : (people ?? []).filter((one) => one.name !== null && one.name.trim().toLowerCase() === (person.name as string).trim().toLowerCase()).length;
+  return sameName === 1 ? (person.name as string) : person.id;
 }
 
 /** Saves the text of a line's file. A text with problems is refused, and says where they are. */
@@ -67,6 +112,8 @@ export function saveFile(engine: Engine, id: string, text: unknown): KnownLine {
   const { ctx } = engine;
   if (typeof text !== "string" || text.length > 200_000) throw new Refusal("bad_text", "Send the file's text.");
   mustLine(engine, id);
+  const elsewhere = keptElsewhere(engine);
+  if (elsewhere) throw elsewhere;
   ctx.folder.write(id, text);
   const line = mustLine(engine, id);
   ctx.telemetry.record("line.changed", { line: id }, { stations: line.stations.length, starts: line.line?.starts_when.kind, problems: 0 });
@@ -78,6 +125,7 @@ export function removeLine(engine: Engine, id: string): Done {
   const { ctx } = engine;
   const line = mustLine(engine, id);
   if (line.record.on) throw new Refusal("line_is_on", "Turn the line off first. Then its file can be removed.", 409);
+  if (ctx.repo && line.file !== null) throw keptElsewhere(engine) as Refusal;
   ctx.folder.remove(id);
   ctx.data.forgetLine(id);
   ctx.store.forget(id);
@@ -95,10 +143,24 @@ interface Prepared {
   plan: Plan;
 }
 
+/**
+ * A line that names who is asked is sent with the people as they are now,
+ * not as they were a minute ago: someone who left since is not sent to
+ * Sensei, and the file says so at its line. Does nothing on one machine,
+ * for a line that names nobody, and on a Sensei that does not ask by itself.
+ */
+export async function freshPeople(engine: Engine, id: string): Promise<void> {
+  const { ctx } = engine;
+  if (!ctx.team || !ctx.line(id)?.line?.asks?.length) return;
+  if (ctx.have.asks_policy === null) await engine.abilities();
+  else if (ctx.have.asks_policy === true) await readPeople(ctx).catch(() => null);
+}
+
 async function prepare(engine: Engine, id: string): Promise<Prepared> {
   const { ctx } = engine;
   const client = ctx.must();
   if (ctx.have.step_policy === null || ctx.have.rules === null) await engine.abilities();
+  await freshPeople(engine, id);
   const line = mustLine(engine, id);
   if (!line.compiled) {
     if (line.file === null) throw new Refusal("no_file", "This line has no file in lines/ any more, so there is nothing to send.", 409);
@@ -111,6 +173,29 @@ async function prepare(engine: Engine, id: string): Promise<Prepared> {
 /** What turning the line on would make or change on Sensei. It changes nothing. */
 export async function planLine(engine: Engine, id: string): Promise<Plan> {
   return (await prepare(engine, id)).plan;
+}
+
+/**
+ * What a line's record says of its level once its file was sent to Sensei:
+ * what the file says. A line a revert lowered stays lowered while its file
+ * still says `merge`: sending the file again is not a person raising it.
+ */
+export function levelSent(kept: LineRecord, file: Line | null | undefined, after: string | null, now: string): { change: Partial<LineRecord>; to_merge: boolean; from: Level | null } {
+  const said = levelOf(file);
+  const before = kept.pushed ? (kept.level ?? null) : null;
+  const held = said === "merge" && kept.held ? kept.held : null;
+  const level = held ? levelBelowMerge(file) : said;
+  // What the line may do is written down each time it changes, also when the file was changed by hand.
+  const moved = level !== null && level !== before;
+  return {
+    change: {
+      level,
+      held,
+      ...(moved ? { level_after: after, offer: null, levels: [...(kept.levels ?? []), { at: now, from: before, to: level, by: "file" as const, numbers: null }] } : {}),
+    },
+    to_merge: moved && level === "merge",
+    from: before,
+  };
 }
 
 /** Does what the plan said, and only if it is still the plan that was shown. */
@@ -128,21 +213,13 @@ export async function turnOn(engine: Engine, id: string, digest: unknown): Promi
   if (pushed.rule_id && ready.sensei.rule?.paused) await client.resumeRule(pushed.rule_id);
   if (pushed.schedule_id && ready.sensei.schedule && !ready.sensei.schedule.enabled) await client.updateSchedule(pushed.schedule_id, { enabled: true });
   const after = await newestOnSensei(engine, ready.line);
-  const level = levelOf(ready.line.line);
   ctx.stopping.delete(id);
+  let sent: ReturnType<typeof levelSent> | null = null;
   ctx.data.changeLine(id, (kept) => {
-    const before = kept.pushed ? (kept.level ?? null) : null;
-    // What the line may do is written down each time it changes, also when the file was changed by hand.
-    const moved = level !== null && level !== before;
-    return {
-      pushed,
-      on: true,
-      paused: null,
-      failures_after: after,
-      level,
-      ...(moved ? { level_after: after, offer: null, levels: [...(kept.levels ?? []), { at: now, from: before, to: level, by: "file" as const, numbers: null }] } : {}),
-    };
+    sent = levelSent(kept, ready.line.line, after, now);
+    return { pushed, on: true, paused: null, failures_after: after, ...sent.change };
   });
+  toldMerge(engine, id, pushed.rule_id, sent);
   const made = (action: string): number => ready.plan.steps.filter((step) => step.action === action).length;
   ctx.data.note(id, "turned_on", "The line was turned on.", now);
   ctx.telemetry.record(
@@ -160,6 +237,62 @@ export async function turnOn(engine: Engine, id: string, digest: unknown): Promi
         ? `It starts ${pushed.start.schedule.when}.`
         : "It starts when you send it an item.";
   return { ok: true, sentence: `The line is on. ${how}` };
+}
+
+/**
+ * On a server whose lines are kept in a repository: a line that is on
+ * follows its file. What changed there is sent to Sensei without asking,
+ * since the change was agreed where the file is kept. A line that is off,
+ * a file with problems and a plan Sensei would not take are left as they
+ * are: what already runs keeps running.
+ */
+export async function followFiles(engine: Engine): Promise<{ sent: number; could_not: number }> {
+  const { ctx } = engine;
+  let sent = 0;
+  let couldNot = 0;
+  if (!ctx.repo || !ctx.client) return { sent, could_not: couldNot };
+  for (const known of ctx.lines()) {
+    if (!known.record.on || !known.record.pushed || !known.compiled || known.compiled.digest === known.record.pushed.digest) continue;
+    try {
+      const done = await ctx.turn(known.id, async () => {
+        const ready = await prepare(engine, known.id);
+        const record = ctx.data.line(known.id);
+        if (!record.on || !record.pushed || record.pushed.digest === ready.compiled.digest || !ready.plan.can_turn_on) return false;
+        const now = ctx.now().toISOString();
+        const pushed = await push(ctx.must(), ready.compiled, ready.sensei, ctx.have, now);
+        const after = await newestOnSensei(engine, ready.line);
+        let sent: ReturnType<typeof levelSent> | null = null;
+        ctx.data.changeLine(known.id, (kept) => {
+          sent = levelSent(kept, ready.line.line, after, now);
+          return { pushed, ...sent.change };
+        });
+        toldMerge(engine, known.id, pushed.rule_id, sent);
+        ctx.data.note(known.id, "followed", `The line was sent to Sensei as ${ctx.repo?.shown ?? "the repository"} has it now.`, now);
+        return true;
+      });
+      if (done) sent += 1;
+      else couldNot += 1;
+    } catch {
+      // Sensei did not take it now. The next reading tries again, and the line runs on as it was.
+      couldNot += 1;
+    }
+  }
+  if (sent > 0) {
+    await engine.watcher.refreshLists();
+    ctx.hub.changed("floor", "settings", "sources");
+  }
+  return { sent, could_not: couldNot };
+}
+
+/** Says, as a usage event, that a line's file set it to offer merges. */
+function toldMerge(engine: Engine, id: string, rule: string | null, sent: ReturnType<typeof levelSent> | null): void {
+  if (sent?.to_merge) engine.ctx.telemetry.record("level.merge_set", { line: id, rule_id: rule }, { from: sent.from, by: "file" });
+}
+
+/** Why a line's file cannot be changed from the pages: it is kept in a repository. Null: it can. */
+export function keptElsewhere(engine: Engine): Refusal | null {
+  const repo = engine.ctx.repo;
+  return repo ? new Refusal("kept_in_git", `This line is kept in ${repo.shown}. Change it with a pull request there.`, 409) : null;
 }
 
 /** Takes away what starts the line. Its saved agents stay, so its items can still be read. */
@@ -334,6 +467,8 @@ export async function changeLimits(engine: Engine, id: string, request: LimitsRe
   const { ctx } = engine;
   const line = mustLine(engine, id);
   const file = ctx.folder.get(id);
+  const elsewhere = keptElsewhere(engine);
+  if (elsewhere) throw elsewhere;
   if (!file || !line.line) throw new Refusal("line_has_problems", "The line's file has problems. Fix them first.", 422, line.problems);
   const inStep = line.record.on && line.record.pushed?.digest === line.compiled?.digest;
   const doc = parseDocument(file.text);

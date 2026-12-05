@@ -6,13 +6,14 @@
 import { useEffect, useState } from "react";
 import type { ChangeText, Done, ItemDetail, ItemDone, ItemStation } from "../../shared/api.js";
 import { typingIn } from "../frame.js";
-import { Link, useAct, useApp, useLacks, useRead } from "../ctx.js";
+import { Link, useAct, useApp, useLacks, useMay, useRead } from "../ctx.js";
 import { C, Glyph } from "../draw.js";
 import { asksWord, count, duration, itemTone, itemWord, moment, money, since, stopTone, waitsTitle } from "../lib/format.js";
 import { needsYouKey } from "../lib/keys.js";
 import { to, type Route } from "../lib/route.js";
-import { Dialog, Loading, PageProblem, ProblemLine, Seg } from "../ui.js";
+import { Cannot, Dialog, Loading, PageProblem, ProblemLine, Seg } from "../ui.js";
 import { AskButton, AskedLine } from "./Ask.js";
+import { ItemMerge } from "./Merge.js";
 import { AnswerButtons, ChangeCard, Checked, FateLine, Journey, QuestionWords, type Pressed } from "./parts.js";
 
 type ItemRoute = Extract<Route, { page: "item" }>;
@@ -78,8 +79,11 @@ function OutcomeBox({ item }: { item: ItemDetail }) {
 /** The third card: the question when it waits for a person, else what the item says and what can be done. */
 function NowCard({ item, pressed, onCancel }: { item: ItemDetail; pressed: Pressed | null; onCancel(): void }) {
   const { now } = useApp();
+  const may = useMay();
   const tone = itemTone(item.state);
   const asked = item.question !== null && item.can.answer;
+  // An item that is still on its way could be answered, told something or cancelled by someone who may.
+  const live = item.state === "needs_person" || item.state === "working" || item.state === "waiting_to_start";
   const waited = since(item.question?.since ?? item.since, now);
   return (
     <div className={`card${asked ? " ask" : item.state === "failed" || item.state === "sent_back" ? " badc" : ""}`} data-now={item.state}>
@@ -110,6 +114,7 @@ function NowCard({ item, pressed, onCancel }: { item: ItemDetail; pressed: Press
           )}
           {item.can.say && <SayBox item={item} />}
           {item.can.say_outcome && <OutcomeBox item={item} />}
+          {!may.answer && live && <Cannot words={may.cannot("answer")} needs="answer" />}
         </>
       )}
       {(item.can.cancel || (asked && item.can.ask)) && (
@@ -327,6 +332,7 @@ export function ItemPage({ route }: { route: ItemRoute }) {
               {found.read_at !== null && <span className="mute end">read {moment(found.read_at, now)}</span>}
             </div>
           </div>
+          <ItemMerge item={found} />
           <div className="three">
             <div className="card">
               <Checked item={found} most={4} />

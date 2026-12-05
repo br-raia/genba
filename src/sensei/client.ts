@@ -9,6 +9,7 @@
 import { Client, type AgentCheck, type FetchLike, type Schedule } from "@senselab-ai/sensei";
 import { toProblem, type SenseiProblem } from "./errors.js";
 import { Limiter } from "./limiter.js";
+import type { MergeAnswer, MergeLook, MergeMethod, MergeOf, RevertAnswer } from "./merge.js";
 import type {
   Agent,
   Asked,
@@ -26,6 +27,7 @@ import type {
   SourceItem,
   SourceItemFull,
   SourceShape,
+  StartOnce,
   StartRun,
   TryResult,
 } from "./types.js";
@@ -166,6 +168,11 @@ export class SenseiClient {
     return this.#write(() => this.#sdk.request<Run>("POST", "/v1/runs", { body }));
   }
 
+  /** Runs a definition once. It is sent whole and has no name, so nothing is saved on Sensei. */
+  startOnce(body: StartOnce): Promise<Run> {
+    return this.#write(() => this.#sdk.request<Run>("POST", "/v1/runs", { body }));
+  }
+
   /** Answer the item's id: Sensei passes the answer to the step that waits. */
   answer(id: string, decision: "approve" | "correct" | "reject", text?: string): Promise<Run> {
     return this.#write(() => this.#sdk.runs.answer(id, decision, text) as Promise<Run>);
@@ -243,6 +250,37 @@ export class SenseiClient {
   tryRule(id: string, items: number[], estimateOnly: boolean): Promise<TryResult> {
     const body = { items, estimate_only: estimateOnly };
     return this.#write(() => this.#sdk.request<TryResult>("POST", `/v1/rules/${seg(id)}/try`, { body }));
+  }
+
+  /**
+   * What allowing a merge would allow at this moment: the pull request as
+   * GitHub has it, for a person to read before they allow. Asked with that
+   * person's key, as Sensei asks GitHub for it. It writes nothing, and a
+   * refusal is the one allowing would get.
+   */
+  lookAtMerge(id: string, of: MergeOf): Promise<MergeLook> {
+    return this.#read(() => this.#sdk.request<MergeLook>("GET", `/v1/runs/${seg(id)}/merge`, { params: of === "revert" ? { of } : {} }));
+  }
+
+  /**
+   * A person allows the merge of an item's pull request, or of the one that
+   * reverts it. Sent once, with that person's key. `sha` is the commit the
+   * person was shown: Sensei allows nothing when the pull request moved
+   * past it. GitHub does the merge when the branch's rules are met.
+   */
+  allowMerge(id: string, of: MergeOf, sha: string | null = null, method: MergeMethod | null = null): Promise<MergeAnswer> {
+    const body = { ...(of === "revert" ? { of } : {}), ...(sha ? { sha } : {}), ...(method ? { method } : {}) };
+    return this.#write(() => this.#sdk.request<MergeAnswer>("POST", `/v1/runs/${seg(id)}/merge`, { body }));
+  }
+
+  /** Takes a waiting allowance back. */
+  takeBackMerge(id: string): Promise<MergeAnswer> {
+    return this.#write(() => this.#sdk.request<MergeAnswer>("DELETE", `/v1/runs/${seg(id)}/merge`));
+  }
+
+  /** Asks Sensei to open the pull request that reverts a merged change. It merges nothing. */
+  askRevert(id: string): Promise<RevertAnswer> {
+    return this.#write(() => this.#sdk.request<RevertAnswer>("POST", `/v1/runs/${seg(id)}/revert`, { body: {} }));
   }
 
   sendEvents(body: ClientEventsBody): Promise<ClientEventsKept> {

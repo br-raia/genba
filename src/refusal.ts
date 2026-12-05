@@ -10,13 +10,16 @@ export class Refusal extends Error {
   /** The HTTP status the API answers with. */
   readonly status: number;
   readonly problems?: Problem[];
+  /** What someone else said about it (Sensei, with GitHub's words), cut. A page shows it apart, as other people's text. */
+  readonly said?: string;
 
-  constructor(code: string, sentence: string, status = 400, problems?: Problem[]) {
+  constructor(code: string, sentence: string, status = 400, problems?: Problem[], said?: string) {
     super(sentence);
     this.name = "Refusal";
     this.code = code;
     this.status = status;
     this.problems = problems;
+    this.said = said;
   }
 }
 
@@ -26,9 +29,9 @@ export const notSignedIn = (): Refusal =>
   new Refusal("not_signed_in", "Genba has no Sensei key yet. Save a key in Settings.", 409);
 
 /** What to tell a person about anything that was thrown. Never a stack trace. */
-export function explain(thrown: unknown): { code: string; sentence: string; status: number; problems?: Problem[] } {
+export function explain(thrown: unknown): { code: string; sentence: string; status: number; problems?: Problem[]; said?: string } {
   if (thrown instanceof Refusal) {
-    return { code: thrown.code, sentence: thrown.message, status: thrown.status, problems: thrown.problems };
+    return { code: thrown.code, sentence: thrown.message, status: thrown.status, problems: thrown.problems, said: thrown.said };
   }
   if (thrown instanceof SenseiProblem) {
     // 502: Genba is fine, the service behind it said no.

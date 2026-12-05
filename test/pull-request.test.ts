@@ -282,7 +282,7 @@ describe("Numbers", () => {
     const said = numbers(stage.engine.ctx, 30, null).pull_requests;
     expect(said).toMatchObject({ known: true, opened: 6, merged: 2, closed: 1, open: 3, checks_failing: 1, not_known: 0, more_lines: 0 });
     expect(said.sentence).toBe("Of 6 pull requests, 2 were merged, 1 closed without merging, and 3 are still open.");
-    expect(said.lines).toEqual([{ id: LINE, name: "Issues to pull requests", opened: 6, merged: 2, closed: 1, open: 3, checks_failing: 1, not_known: 0 }]);
+    expect(said.lines).toEqual([{ id: LINE, name: "Issues to pull requests", opened: 6, merged: 2, closed: 1, open: 3, checks_failing: 1, not_known: 0, reverted: 0 }]);
     expect(numbers(stage.engine.ctx, 30, LINE).pull_requests).toMatchObject({ merged: 2, closed: 1, open: 3 });
   });
 
@@ -296,10 +296,13 @@ describe("Numbers", () => {
     expect(numbers(stage.engine.ctx, 30, null).pull_requests).toMatchObject({ opened: 1, merged: 0, closed: 1, open: 0, checks_failing: 0 });
   });
 
-  it("says nothing of reverts: Sensei does not say them yet", async () => {
-    const stage = await ready();
+  it("counts no reverts on a Sensei that does not say them: the number is not known, and no sentence speaks of one", async () => {
+    const stage = await ready({ fake: { parts: { merge: false } } });
     await comeOut(stage, 1);
-    expect(JSON.stringify(numbers(stage.engine.ctx, 30, null)).toLowerCase()).not.toContain("revert");
+    const said = numbers(stage.engine.ctx, 30, null);
+    expect(said.pull_requests.reverted).toBeNull();
+    expect(JSON.stringify(said).toLowerCase().replaceAll('"reverted":', "")).not.toContain("revert");
+    expect(JSON.stringify(said).toLowerCase()).not.toContain("taken back");
   });
 });
 
@@ -373,11 +376,12 @@ describe("what reading a pull request costs", () => {
     expect(view(stage, old[0].id)?.fate).toBe("merged");
     expect(view(stage, old[1].id)?.fate).toBe("closed");
 
-    // Once each is merged or closed there is nothing left to ask about, except the one still open.
+    // Once each is merged or closed there is nothing left to ask about, except the one still open,
+    // and on a Sensei that merges the merged one, which can still be taken back. Still one read every tenth round.
     const again = fake.seen.length;
     for (let round = 0; round < 40; round++) await engine.watcher.round();
     const still = fake.seen.slice(again).filter((call) => mine.has(call));
-    expect(new Set(still)).toEqual(new Set([`GET /v1/runs/${old[2].id}`]));
+    expect(new Set(still)).toEqual(new Set([`GET /v1/runs/${old[2].id}`, `GET /v1/runs/${old[0].id}`]));
     expect(still.length).toBeLessThanOrEqual(4);
   });
 });

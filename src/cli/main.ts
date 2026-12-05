@@ -6,6 +6,7 @@
  */
 import { spawn } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
+import { createServer } from "node:net";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -18,6 +19,7 @@ import { Engine } from "../engine/engine.js";
 import { floor } from "../floor/lines.js";
 import { explain, Refusal } from "../refusal.js";
 import { GenbaServer } from "../server/server.js";
+import { readServerConfig } from "../team/config.js";
 import type { LineState } from "../shared/api.js";
 import { HELP, parseArgs, type Args, type Command } from "./args.js";
 import { commandCode, lineNamed, runCommand, type Io } from "./commands.js";
@@ -61,18 +63,42 @@ function openBrowser(address: string): void {
   }
 }
 
+/** The first port from `port` on that nothing on this machine listens on. With `fixed`, only that one. */
+async function freePort(port: number, fixed: boolean): Promise<number> {
+  for (let tried = port; tried < port + 50; tried++) {
+    const free = await new Promise<boolean>((done) => {
+      const probe = createServer();
+      probe.once("error", () => done(false));
+      probe.listen(tried, "127.0.0.1", () => probe.close(() => done(true)));
+    });
+    if (free) return tried;
+    if (fixed) throw new Refusal("port_taken", `Port ${tried} is taken. Give another with --port.`);
+  }
+  throw new Refusal("port_taken", `No port from ${port} on is free. Give one with --port.`);
+}
+
 async function serve(args: Args): Promise<void> {
-  const demo = args.demo ? await startDemo({ scene: args.demo, version: VERSION, env: process.env }) : null;
+  // The demo of a server signs people in through its own address, so the port is found before the demo starts.
+  const team = args.demo === "team" ? await freePort(args.port ?? USUAL_PORT, args.port !== null) : null;
+  const demo = args.demo
+    ? await startDemo({
+        scene: args.demo,
+        version: VERSION,
+        env: process.env,
+        ...(team === null ? {} : { address: `http://127.0.0.1:${team}`, kept: process.env.GENBA_DEMO_LINES === "git" ? ("git" as const) : ("folder" as const) }),
+      })
+    : null;
   const engine = demo?.engine ?? engineFor(folderOf(args));
   if (!demo) await engine.connect();
   const server = new GenbaServer(engine, {
     webDir: join(ROOT, "dist", "web"),
     docsDir: join(ROOT, "docs"),
     onProblem: (where, kind) => console.error(`Genba had a problem of its own at ${where} (${kind}).`),
+    demoSensei: demo?.senseiPage,
   });
   let address: string;
   try {
-    address = await server.listen(args.port ?? USUAL_PORT, args.port !== null);
+    address = await server.listen(team ?? args.port ?? USUAL_PORT, team !== null || args.port !== null);
   } catch (thrown) {
     demo?.stop();
     throw thrown;
@@ -100,6 +126,57 @@ async function serve(args: Args): Promise<void> {
   process.once("SIGTERM", stop);
 }
 
+/**
+ * `genba serve`: Genba on a server, for a team. Everything it needs comes
+ * from the environment, and a thing that is missing is one sentence. None of
+ * what it is given is ever printed: not the secret, not the key, not a token.
+ */
+async function serveTeam(args: Args): Promise<void> {
+  const read = readServerConfig(process.env);
+  if ("problem" in read) throw new Refusal("server_config", read.problem);
+  if (!(process.env.SENSEI_API_KEY ?? "").trim()) {
+    throw new Refusal("server_config", "A server needs SENSEI_API_KEY, a key of the project on Sensei that an admin made.");
+  }
+  const dir = folderOf(args);
+  const dataDir = join(dir, ".genba");
+  // The data folder stands in for the home folder: a server never reads a key a person saved on the machine.
+  const engine = new Engine({ dir, dataDir, demo: false, version: VERSION, env: process.env, home: dataDir, server: read.config });
+  await engine.connect();
+  const server = new GenbaServer(engine, {
+    webDir: join(ROOT, "dist", "web"),
+    docsDir: join(ROOT, "docs"),
+    onProblem: (where, kind) => console.error(`Genba had a problem of its own at ${where} (${kind}).`),
+  });
+  const host = args.host ?? "0.0.0.0";
+  const port = args.port ?? USUAL_PORT;
+  await server.listen(port, true, host);
+  const { ctx } = engine;
+  console.log(`Genba is at ${read.config.url}, listening on ${host}:${port}`);
+  console.log(ctx.signIn.sentence);
+  // A Sensei has sign-in on only when its deployment turns it on. Where it is off, that is said here once, and Genba runs.
+  if (await ctx.team?.signInOff()) console.log(ctx.team?.offSentence);
+  if (ctx.team?.notice) console.log(ctx.team.notice);
+  if (ctx.repo) {
+    const lines = await engine.readLines();
+    console.log(lines?.ok ? `Read ${lines.lines} ${lines.lines === 1 ? "line" : "lines"} from ${ctx.repo.shown}.` : (lines?.problem ?? ""));
+  } else {
+    console.log(`Lines are kept in ${join(dir, "lines")}.`);
+  }
+  if (read.config.behindProxy) console.log("It believes the proxy in front of it about https and addresses.");
+  const telemetry = ctx.telemetry.state();
+  console.log(telemetry.on ? `${telemetry.sentence} An admin can turn them off in Settings.` : telemetry.sentence);
+  engine.start();
+
+  const stop = (): void => {
+    void server.close().then(() => {
+      engine.close();
+      process.exit(0);
+    });
+  };
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+}
+
 /** Asks yes or no in the terminal. Anything but y or yes is a no. */
 async function ask(question: string): Promise<boolean> {
   const terminal = createInterface({ input: process.stdin, output: process.stdout });
@@ -118,7 +195,7 @@ const IO: Io = {
   wait: (ms) => new Promise((done) => setTimeout(done, ms)),
 };
 
-async function act(args: Args, command: Exclude<Command, { name: "serve" | "help" | "version" }>): Promise<void> {
+async function act(args: Args, command: Exclude<Command, { name: "serve" | "server" | "help" | "version" }>): Promise<void> {
   const engine = engineFor(folderOf(args));
   let ok = false;
   try {
@@ -177,6 +254,7 @@ async function main(): Promise<void> {
     if (command.name === "help") console.log(HELP);
     else if (command.name === "version") console.log(VERSION);
     else if (command.name === "serve") await serve(args);
+    else if (command.name === "server") await serveTeam(args);
     else await act(args, command);
   } catch (thrown) {
     // A person reads this: one sentence, never a stack trace.

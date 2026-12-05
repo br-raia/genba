@@ -9,6 +9,8 @@ import {
   count,
   cut,
   dayLabel,
+  draftCost,
+  draftNow,
   duration,
   eventData,
   eventWords,
@@ -317,5 +319,34 @@ describe("the palette", () => {
     expect(search(list, "settings zebra")).toEqual([]);
     expect(fit(list[0], "zebra")).toBeNull();
     expect(fit(list[0], "")).toBe(0);
+  });
+});
+
+describe("the draft a page shows while Sensei makes it", () => {
+  const held = { id: "d1", state: "working", sentence: "Sensei is drafting the line.", said: "Fix the bugs" };
+
+  it("says the newest of what Genba says while the draft is at work: it waits for a computer, it is being stopped", () => {
+    expect(draftNow(held, { ...held, sentence: "Sensei has no computer free yet. The draft starts when one is." })?.sentence).toBe("Sensei has no computer free yet. The draft starts when one is.");
+    expect(draftNow(held, { ...held, sentence: "Genba is stopping the draft." })?.sentence).toBe("Genba is stopping the draft.");
+    // Nothing new: the same draft, so nothing is drawn again.
+    expect(draftNow(held, { ...held })).toBe(held);
+    expect(draftNow(held, null)).toBe(held);
+    expect(draftNow(null, held)).toBeNull();
+  });
+
+  it("says what a draft that came to nothing cost only when it cost something", () => {
+    expect(draftCost({ cost_usd: 0.3333 })).toBe(0.3333);
+    // A draft that never got a computer, and one Sensei has not priced yet.
+    expect(draftCost({ cost_usd: 0 })).toBeNull();
+    expect(draftCost({ cost_usd: null })).toBeNull();
+  });
+
+  it("leaves a draft that came back, another draft's reading, and what the person changed since alone", () => {
+    const back = { ...held, state: "drafted", sentence: "Nothing is saved yet. Try the line, or change any part." };
+    // The page takes a draft that is back whole, in its own time: a reading of it is not mixed into the one at work.
+    expect(draftNow(held, back)).toBe(held);
+    expect(draftNow(back, { ...held, sentence: "Genba is stopping the draft." })).toBe(back);
+    expect(draftNow(held, { ...held, id: "d0", sentence: "Genba is stopping the draft." })).toBe(held);
+    expect(draftNow({ ...held, said: "Changed" }, { ...held, sentence: "Genba is stopping the draft." })).toEqual({ ...held, said: "Changed", sentence: "Genba is stopping the draft." });
   });
 });

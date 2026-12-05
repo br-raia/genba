@@ -5,11 +5,12 @@ import { answerItem } from "../src/actions/items.js";
 import { resumeLine } from "../src/actions/lines.js";
 import { startDemo, todayOf, type Demo } from "../src/demo/demo.js";
 import { sceneOf } from "../src/demo/scenes.js";
+import { itemDetail } from "../src/floor/items.js";
 import { floor } from "../src/floor/lines.js";
 import { lineDetail, needsYou, numbers } from "../src/floor/pages.js";
 import { fateOf } from "../src/floor/read.js";
 import { GenbaServer } from "../src/server/server.js";
-import { session, settings } from "../src/server/views.js";
+import { session, settings, teamView } from "../src/server/views.js";
 import { tempDir } from "./help.js";
 
 let demos: Demo[] = [];
@@ -38,12 +39,12 @@ async function demo(scene: "floor" | "many", env: Record<string, string> = {}): 
 }
 
 describe("the demo", () => {
-  it("shows the three lines of the floor: one needs a person, one flows, one stopped itself", async () => {
+  it("shows the four lines of the floor: one needs a person, two flow, one stopped itself", async () => {
     const { engine } = await demo("floor");
     const shown = floor(engine.ctx, { limit: 50, cursor: 0 });
     expect(shown.demo).toBe(true);
-    expect(shown.counts).toMatchObject({ all: 3, needs_person: 1, flowing: 1, stopped: 1 });
-    const [issues, checks, bugs] = shown.items;
+    expect(shown.counts).toMatchObject({ all: 4, needs_person: 1, flowing: 2, stopped: 1 });
+    const [issues, checks, bugs, updates] = shown.items;
 
     expect(issues).toMatchObject({ id: "issues-to-prs", name: "Issues to pull requests", repo: "acme/app", state: "needs_person", source: { kind: "github", label: "genba" }, week: [2, 3, 3, 5, 4, 6, 7] });
     expect(issues.sentence).toBe("#482 waits for you at Review, and 1 more waits.");
@@ -54,6 +55,96 @@ describe("the demo", () => {
     expect(checks).toMatchObject({ id: "fix-failing-checks", state: "stopped", paused: { by: "itself" }, week: [3, 4, 2, 3, 1, 0, 0] });
     expect(checks.sentence).toBe("This line stopped itself: Fix failed the same way three times. Look at the last item, then resume the line.");
     expect(checks.stations.map((station) => station.name)).toEqual(["Read it", "Fix", "Review"]);
+
+    // The fourth may merge: it has no person station, and what waits on it is a merge to allow.
+    expect(updates).toMatchObject({ id: "dependency-updates", name: "Dependency updates", state: "flowing", may: "merge", week: [1, 2, 1, 2, 2, 3, 4], source: { label: "deps" }, lowered: null });
+    expect(updates.stations.map((station) => station.name)).toEqual(["Find", "Update"]);
+    expect(updates.merges).toMatchObject({ to_allow: 6, sentence: "6 pull requests wait for a person to allow their merge." });
+    // The three lines before it say nothing of merging.
+    for (const line of [issues, checks, bugs]) expect([line.merges, line.lowered], line.id).toEqual([null, null]);
+  });
+
+  it("has a line that may merge, with merges in every state and one change being reverted", async () => {
+    const { engine, fake } = await demo("floor");
+    const { ctx } = engine;
+    expect(lineDetail(ctx, ctx.line("dependency-updates")!).level).toMatchObject({ now: "merge", lowered: null, merge_note: null, reverts: 0, numbers: { merged: 9, closed: 0, open: 6, reverted: 0 } });
+    const items = ctx.store.recent("dependency-updates").filter((item) => item.pr_url);
+    const views = items.map((item) => itemDetail(ctx, item));
+    const states = views.map((view) => view.merge?.state);
+    expect(new Set(states)).toEqual(new Set(["none", "waiting", "refused", "lapsed", "merged"]));
+    expect(states.filter((state) => state === "merged")).toHaveLength(9);
+
+    // Nothing merged by itself: each merged one was allowed by a person, and the merge commit names them.
+    for (const view of views.filter((one) => one.merge?.state === "merged")) {
+      expect(view.merge?.allowed_by, view.ref).toEqual(expect.any(String));
+      expect(fake.world.pulls.get(view.pull_request!.url)?.message, view.ref).toBe(`Allowed by ${view.merge?.allowed_by} through Sensei`);
+    }
+    // The one in front of the demo allowed some, and other people the rest.
+    expect(views.some((view) => view.merge?.by_you === true)).toBe(true);
+    expect(new Set(views.flatMap((view) => (view.merge?.allowed_at && !view.merge.by_you ? [view.merge.allowed_by] : []))).size).toBeGreaterThan(1);
+
+    const waiting = views.find((view) => view.merge?.state === "waiting");
+    expect(waiting?.merge).toMatchObject({ by_you: false, pull: { checks: "pending", checks_words: "Its checks are running." }, can: { allow: false, take_back: true } });
+    // Twelve minutes ago, so it ends in a little under 24 hours.
+    expect(Date.parse(waiting!.merge!.ends_at!) - Date.now()).toBe((24 * 60 - 12) * 60_000);
+    const refused = views.find((view) => view.merge?.state === "refused");
+    expect(refused?.merge).toMatchObject({ by_you: true, can: { allow: true } });
+    // GitHub's words are long: they are cut on the page, and all of them can be read.
+    expect(refused!.merge!.why!.length).toBeLessThanOrEqual(160);
+    expect(refused!.merge!.why_whole!.length).toBeGreaterThan(160);
+    // Sensei keeps 300 characters of them. The demo's are whole within that.
+    expect(refused!.merge!.why_whole!.length).toBeLessThanOrEqual(300);
+    expect(refused!.merge).toMatchObject({ because: "github", sentence: "GitHub would not merge it." });
+    expect(views.find((view) => view.merge?.state === "lapsed")?.merge).toMatchObject({
+      because: "head_moved",
+      sentence: "The pull request got a new commit, so the allowance ended. Look at the new commit, then allow the merge again.",
+      why: null,
+      why_whole: null,
+      can: { allow: true },
+    });
+    expect(views.filter((view) => view.merge?.state === "none").map((view) => view.merge?.pull.checks).sort()).toEqual(["failing", "passed", "passed"]);
+
+    // One merged change is being reverted: someone asked through Sensei, and its pull request waits to be allowed.
+    const back = views.filter((view) => view.revert?.state === "proposed");
+    expect(back).toHaveLength(1);
+    expect(back[0].revert).toMatchObject({ word: "Revert open", asked_by: "Dara Okafor", merge: { of: "revert", state: "none", can: { allow: true } } });
+    // A revert that is only proposed lowers nothing.
+    expect(ctx.data.line("dependency-updates").held ?? null).toBeNull();
+
+    const merges = needsYou(ctx, 50, 0).items.filter((need) => need.kind === "merge");
+    expect(merges.map((need) => need.id.split(":")[0]).sort()).toEqual(["merge", "merge", "merge", "merge", "merge", "revert"]);
+    expect(merges.every((need) => need.line === "dependency-updates")).toBe(true);
+    // The one that waits for its checks is not among them: nothing about it waits for a person.
+    expect(merges.some((need) => need.kind === "merge" && need.merge.state === "waiting")).toBe(false);
+    expect(session(ctx, "http://127.0.0.1:1", "t").needs_you).toBe(9);
+  });
+
+  it("has, among many lines, one that may merge, one a revert lowered, and one on its way to the offer", async () => {
+    const { engine } = await demo("many");
+    const { ctx } = engine;
+    const all = floor(ctx, { limit: 200, cursor: 0 }).items;
+    expect(all.filter((line) => line.merges !== null).map((line) => [line.id, line.merges?.to_allow])).toEqual([["billing-dependency-updates", 6]]);
+
+    // One change of Translations was reverted before the demo opens, so Genba lowered it when it read that.
+    const lowered = all.filter((line) => line.lowered !== null);
+    expect(lowered.map((line) => line.id)).toEqual(["web-translations"]);
+    const level = lineDetail(ctx, ctx.line("web-translations")!).level;
+    expect(level).toMatchObject({ now: "opens", reverts: 1, lowered: { who: "You can raise it again." }, merge_note: null });
+    expect(level?.lowered?.sentence).toMatch(/^The change of #\d+ was reverted, so Genba lowered this line\. It opens a pull request, and its merges are no longer offered\.$/);
+    expect(level?.steps.find((step) => step.id === "merge")?.can).toBe("raise");
+    expect(level?.history[0]).toMatchObject({ from: "merge", to: "opens", by: "revert" });
+    // Its file still says merge: only what Genba keeps was lowered, and its open pull requests are not offered.
+    expect(ctx.line("web-translations")?.line?.may).toBe("merge");
+    expect(needsYou(ctx, 100, 0).items.filter((need) => need.kind === "merge").every((need) => need.line === "billing-dependency-updates")).toBe(true);
+    expect(numbers(ctx, 30, null).pull_requests.reverted).toBe(1);
+
+    // Missing tests opens pull requests that people merged, none reverted: it counts toward the offer of the top step.
+    const tests = lineDetail(ctx, ctx.line("billing-missing-tests")!).level;
+    expect(tests).toMatchObject({ now: "opens", offer: null, toward: { next: "merge", needed: 20 } });
+    expect(tests?.toward?.in_a_row).toBeGreaterThanOrEqual(10);
+    expect(tests?.sentence).toBe(`${tests?.toward?.in_a_row} of 20 pull requests in a row were merged by a person, with none reverted.`);
+    // Merging is switched on for two of the four repositories: a line that opens pull requests elsewhere is not counted toward it.
+    expect(lineDetail(ctx, ctx.line("app-release-train")!).level?.toward?.next).not.toBe("merge");
   });
 
   it("has a few made-up people and one question already handed to one of them, at any hour", async () => {
@@ -147,13 +238,16 @@ describe("the demo", () => {
     const { engine, fake } = await demo("floor");
     const needs = needsYou(engine.ctx, 50, 0);
     expect(needs.demo).toBe(true);
-    expect(needs.items.map((need) => need.kind).sort()).toEqual(["item", "item", "line", "offer"]);
+    expect(needs.items.map((need) => need.kind).sort()).toEqual(["item", "item", "line", "merge", "merge", "merge", "merge", "merge", "merge", "offer"]);
+    // What holds an item up comes first, then offers and merges, then what waits for someone else.
+    expect(needs.items.slice(0, 2).map((need) => need.kind).sort()).toEqual(["item", "line"]);
+    expect(needs).toMatchObject({ total: 10, for_you: 9, for_others: 1 });
     const asked = needs.items.find((need) => need.kind === "item" && need.item.ref === "#485");
     expect(asked).toMatchObject({ question: { station: "triage" } });
 
     const week = numbers(engine.ctx, 7, null);
-    expect(week.out_each_day.map((day) => day.out)).toEqual([6, 9, 9, 11, 9, 11, 12]);
-    expect(week.where_items_go.came_out).toBe(67);
+    expect(week.out_each_day.map((day) => day.out)).toEqual([7, 11, 10, 13, 11, 14, 16]);
+    expect(week.where_items_go.came_out).toBe(82);
 
     const waits = needs.items.find((need) => need.kind === "item" && need.item.ref === "#482");
     await answerItem(engine, waits!.id, { decision: "approve" });
@@ -185,6 +279,62 @@ describe("the demo", () => {
     expect(last.next).toBeNull();
     expect(floor(engine.ctx, { limit: 50, cursor: 0, state: "quiet" }).total).toBe(2);
     expect(floor(engine.ctx, { limit: 50, cursor: 0, q: "billing" }).items.map((line) => line.repo)).toEqual(["acme/billing", "acme/billing", "acme/billing", "acme/billing"]);
+  });
+
+  it("shows a server with made-up people at each level, a line that names who is asked, and its own made-up Sensei to sign in at", async () => {
+    const started = await startDemo({ scene: "team", version: "0.1.0", env: { SENSEI_API_KEY: "amfs_a_real_looking_key_that_must_not_be_used_0000" }, feed: false, address: "http://127.0.0.1:4801" });
+    demos.push(started);
+    const { engine, fake } = started;
+    const team = engine.ctx.team;
+    expect(team?.config).toMatchObject({ url: "http://127.0.0.1:4801", https: false, repo: null });
+    expect(engine.ctx.demo).toBe(true);
+    const view = teamView(engine.ctx, team!, null);
+    const people = Object.fromEntries(view.people.map((one) => [one.label, [one.level, one.signed, one.lowered]]));
+    expect(people).toEqual({
+      "Ana Lima": ["change", "never", false],
+      "Dara Okafor": ["answer", "in", false],
+      "Kofi Mensah": ["answer", "never", false],
+      // Her role on Sensei answers nothing, so Sensei does not let her sign in here: she is not shown as signed in.
+      "Noor Haddad": ["see", "cannot", false],
+      "Sam Reed": ["see", "in", true],
+    });
+    expect(view.counts).toEqual({ see: 2, answer: 2, change: 1, signed_in: 2 });
+    // Lines name who is asked, on the line and on a station, and each name is someone the made-up Sensei has.
+    expect(view.asks.length).toBeGreaterThanOrEqual(2);
+    for (const line of view.asks) for (const ask of line.asks) expect(ask.problem, ask.said).toBeNull();
+    expect(view.asks.flatMap((line) => line.asks.map((ask) => ask.station === null)).sort()).toContain(false);
+    expect(view.server).toMatchObject({ address: "http://127.0.0.1:4801", project: "Acme", lines: { kept: "folder" }, key: { ok: true } });
+    // The made-up Sensei's own page lists who to sign in as, also someone of another account, who is refused.
+    const started2 = await team!.begin("/");
+    const to = new URL(started2.location);
+    expect(to.origin + to.pathname).toBe("http://127.0.0.1:4801/demo-sensei/authorize");
+    // As on Sensei, the browser is sent on to the consent page, kept under Genba's own address here.
+    const sent = started.senseiPage?.("GET", "/authorize", to.searchParams);
+    expect(sent?.status).toBe(302);
+    const consent = new URL(sent?.location ?? "", "http://127.0.0.1:4801");
+    expect(consent.pathname).toBe("/demo-sensei/oauth/consent");
+    const page = started.senseiPage?.("GET", "/oauth/consent", consent.searchParams);
+    expect(page?.status).toBe(200);
+    for (const name of ["Ana Lima", "Dara Okafor", "Sam Reed", "Noor Haddad", "Lee Park"]) expect(page?.html).toContain(name);
+    expect(page?.html).toContain("data-fake-sensei");
+    // Picking someone whose role cannot connect stays on the made-up Sensei's page, as on Sensei.
+    const noor = fake.world.people.find((one) => one.name === "Noor Haddad")!;
+    const stays = started.senseiPage?.("GET", "/oauth/consent/decide", new URLSearchParams({ request: consent.searchParams.get("request") ?? "", decision: "approve", person: noor.id }));
+    expect(stays).toMatchObject({ status: 403 });
+    expect(stays?.location).toBeUndefined();
+    expect(stays?.html).toContain("Your role can read runs but not start them. Ask an admin to connect this.");
+    const lee = fake.world.people.find((one) => one.name === "Lee Park")!;
+    const refused = await team!.finish(new URL(fake.oauth.approve(started2.location, lee.id)).searchParams, started2.flow).then(
+      () => null,
+      (problem: { code: string }) => problem.code,
+    );
+    expect(refused).toBe("other_account");
+    // Kept in a made-up repository when asked to.
+    const git = await startDemo({ scene: "team", version: "0.1.0", env: {}, feed: false, address: "http://127.0.0.1:4802", kept: "git" });
+    demos.push(git);
+    expect(git.engine.ctx.repo?.shown).toBe("github.com/acme/lines");
+    expect(git.engine.ctx.lines().length).toBe(engine.ctx.lines().length);
+    expect(teamView(git.engine.ctx, git.engine.ctx.team!, null).server.lines).toMatchObject({ kept: "git", where: "github.com/acme/lines", problem: null });
   });
 
   it("is marked as a demo everywhere, takes no key, and looks for none", async () => {

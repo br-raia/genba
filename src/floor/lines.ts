@@ -20,8 +20,10 @@ import type {
 import type { Context, KnownLine } from "../engine/context.js";
 import type { CompiledStart } from "../lines/compile.js";
 import { drift } from "../lines/plan.js";
-import { openOffer, stopView } from "./levels.js";
-import { waitsFor, whoWord } from "./people.js";
+import { baseOf } from "../lines/compile.js";
+import { levelNow, openOffer, stopView } from "./levels.js";
+import { mergeForOther, mergeNeedsCount, mergeWaits, type MergeWaits } from "./merges.js";
+import { forOther, mayAnswer, nameOf, waitsFor, whoWord } from "./people.js";
 import { brief, dayOf, type Item } from "./store.js";
 
 const BOXES = 4;
@@ -188,23 +190,37 @@ function stationsOf(ctx: Context, line: KnownLine, live: Item[], stoppedAt: stri
 }
 
 /** The stop a line is in now, when it stopped itself. */
-function stoppedOf(line: KnownLine, paused: FloorLine["paused"], lastFailed: Item | undefined): StopView | null {
+function stoppedOf(ctx: Context, line: KnownLine, paused: FloorLine["paused"], lastFailed: Item | undefined): StopView | null {
   const kept = line.record.paused;
   if (!kept || kept.by !== "itself" || paused?.by !== "itself") return null;
   const stop = line.record.stops?.at(-1);
-  if (stop && stop.at === kept.at) return stopView(stop);
+  if (stop && stop.at === kept.at) return stopView(stop, ctx.team && stop.asks ? nameOf(ctx, stop.asks) : null);
   // A stop written down before Genba kept each one: what is known of it is the sentence and the item that failed last.
   return { at: kept.at, station: lastFailed?.station ?? null, sentence: kept.why, count: 3, code: null, late: false, items: lastFailed ? [{ id: lastFailed.id, ref: brief(lastFailed).ref }] : [] };
 }
 
-export function floorLine(ctx: Context, line: KnownLine): FloorLine {
+/** What a line says of the merges that wait on it. */
+function mergesOf(ctx: Context, waits: MergeWaits | undefined): FloorLine["merges"] {
+  if (!waits) return null;
+  const other = mergeForOther(ctx);
+  return {
+    to_allow: waits.count,
+    first: waits.first,
+    since: waits.since || null,
+    sentence: waits.count === 1 ? "1 pull request waits for a person to allow its merge." : `${waits.count} pull requests wait for a person to allow their merge.`,
+    ...(other ? { for_other: other } : {}),
+  };
+}
+
+/** `waits`: the merges that wait, by line, when the caller counted them once for many lines. */
+export function floorLine(ctx: Context, line: KnownLine, waits: Map<string, MergeWaits> = mergeWaits(ctx)): FloorLine {
   const store = ctx.store;
   const now = ctx.now();
   const pushed = line.record.pushed;
   const live = store.live(line.id).flatMap((id) => store.get(id) ?? []);
   const paused = pushed ? pausedOf(ctx, line) : null;
   const lastFailed = paused?.by === "itself" ? store.recent(line.id).find((item) => item.state === "failed") : undefined;
-  const stopped = stoppedOf(line, paused, lastFailed);
+  const stopped = stoppedOf(ctx, line, paused, lastFailed);
   const stoppedAt = stopped?.station ?? lastFailed?.station ?? null;
   const stations = stationsOf(ctx, line, live, stoppedAt);
   const stopping = pushed && line.record.on && !paused ? ctx.stopping.get(line.id) : undefined;
@@ -217,6 +233,7 @@ export function floorLine(ctx: Context, line: KnownLine): FloorLine {
   const firstWho = first ? (whos.get(first) ?? null) : null;
   const firstStation = first ? (line.stations.find((station) => station.id === first.station)?.name ?? "a station") : null;
   const days = lastDays(now, 7);
+  const held = line.record.held ?? null;
 
   let state: LineState;
   let sentence: string;
@@ -270,7 +287,7 @@ export function floorLine(ctx: Context, line: KnownLine): FloorLine {
     out_today: store.bucket(line.id, days[6])?.out ?? 0,
     week: days.map((day) => store.bucket(line.id, day)?.out ?? 0),
     limits,
-    sync: drift(pushed, line.compiled?.digest ?? null, ctx.lists, line.record.on, line.parent),
+    sync: drift(pushed, line.compiled?.digest ?? null, ctx.lists, line.record.on, line.parent, line.compiled ? baseOf(line.compiled) : null),
     may: line.line?.may ?? pushed?.may ?? null,
     paused,
     stopped,
@@ -288,6 +305,8 @@ export function floorLine(ctx: Context, line: KnownLine): FloorLine {
         ? { item: null, station: stoppedAt, since: paused.since, sentence: paused.sentence, for_you: true }
         : null,
     problems: line.problems,
+    merges: mergesOf(ctx, waits.get(line.id)),
+    lowered: held && levelNow(line) !== "merge" ? `The change of ${held.ref} was reverted, so this line opens pull requests again and its merges are not offered.` : null,
   };
 }
 
@@ -301,9 +320,24 @@ export function dotsOf(stations: FloorStation[]): Dot[] {
  * a person stopping them, and offers. An item that waits for someone else
  * is not counted. When Sensei does not say who you are, every item counts.
  */
-export function needsCount(ctx: Context, lines: FloorLine[]): number {
+export function needsCount(ctx: Context, lines: FloorLine[], waits: Map<string, MergeWaits> = mergeWaits(ctx)): number {
   const items = ctx.store.allLive().filter((item) => item.state === "needs_person" && !item.try && waitsFor(ctx, item).you).length;
-  return items + lines.filter((line) => line.needs !== null && line.needs.item === null).length + lines.filter((line) => line.offer !== null).length;
+  const toldOf = (line: FloorLine): string | null => ctx.line(line.id)?.record.stops?.at(-1)?.asks ?? null;
+  // On a server a stopped line counts for the person it names, else for who can resume it. An offer counts for who can say yes.
+  const stopped = lines.filter((line) => line.needs !== null && line.needs.item === null && forOther(ctx, line.stopped ? toldOf(line) : null) === null).length;
+  // The offer of the last step counts for a developer too, and so does each merge that waits to be allowed.
+  const offers = lines.filter((line) => line.offer !== null && (line.offer.to === "merge" ? mayAnswer(ctx) : forOther(ctx, null) === null)).length;
+  return items + stopped + offers + mergeNeedsCount(ctx, waits);
+}
+
+/** The same, for every line there is: the number beside Needs you. */
+export function needsYouCount(ctx: Context): number {
+  const waits = mergeWaits(ctx);
+  return needsCount(
+    ctx,
+    ctx.lines().map((line) => floorLine(ctx, line, waits)),
+    waits,
+  );
 }
 
 export interface FloorQuery {
@@ -317,7 +351,9 @@ export interface FloorQuery {
 const ORDER: LineState[] = ["needs_person", "stopped", "flowing", "quiet", "not_pushed", "off"];
 
 export function floor(ctx: Context, query: FloorQuery): FloorResponse {
-  const all = ctx.lines().map((line) => floorLine(ctx, line));
+  // The merges that wait are counted once for all the lines.
+  const waits = mergeWaits(ctx);
+  const all = ctx.lines().map((line) => floorLine(ctx, line, waits));
   const counts: FloorCounts = { all: all.length, flowing: 0, needs_person: 0, stopped: 0, quiet: 0, off: 0, not_pushed: 0 };
   for (const line of all) counts[line.state] += 1;
   const q = query.q?.trim().toLowerCase();
@@ -331,7 +367,7 @@ export function floor(ctx: Context, query: FloorQuery): FloorResponse {
     total: found.length,
     demo: ctx.demo,
     counts,
-    needs_you: needsCount(ctx, all),
+    needs_you: needsCount(ctx, all, waits),
     read_at: ctx.read_at,
     stale: ctx.stale,
   };

@@ -30,6 +30,11 @@ export interface StepPolicy {
   pr?: PolicyValue;
   approve_before_push?: PolicyValue;
   open_pr?: PolicyValue;
+  /**
+   * The person Sensei asks itself when the step waits: their id written
+   * out, never an expression. Only on a Sensei that has the key.
+   */
+  asks?: string;
 }
 
 export interface LineStep extends Omit<SdkStep, "agent"> {
@@ -73,9 +78,14 @@ export interface PullRequest {
 
 export interface Run extends Omit<SdkRun, "steps"> {
   started_by?: string | null;
+  /** On a queued run that needs a computer: `computer`, or `computer_starting` while a host is started for it. */
+  waiting_on?: string;
   rule_id?: string | null;
   item?: RunItem | null;
   pull_request?: PullRequest | null;
+  /** The latest allowance to merge, and whether the change was reverted. `merge.ts` reads them. A Sensei without merging has neither key. */
+  merge?: unknown;
+  reverted?: unknown;
   steps?: Run[];
 }
 
@@ -83,6 +93,9 @@ export interface Repo extends SdkRepo {
   provider?: string;
   connection?: "token" | "github_app" | "runner" | (string & {});
   error?: string | null;
+  /** On a Sensei with merging: whether an admin switched merging on for it and the connection can merge, and why not. */
+  can?: { merge?: boolean } | null;
+  merge_why?: string | null;
 }
 
 /** Contract part B1. */
@@ -151,6 +164,8 @@ export interface Rule extends Omit<RuleSpec, "name" | "start"> {
   start: { agent: string } | null;
   draft?: boolean;
   paused: boolean;
+  /** The person the rule's runs ask when they wait. Null: nobody named. The key is missing on a Sensei that cannot ask by itself. */
+  asks?: string | null;
   /** `by a person`, or `its source lapsed`. */
   paused_why: string | null;
   today: { started: number; live: number; waiting: number; spent_usd: number };
@@ -185,6 +200,17 @@ export interface StartRun {
   input: Record<string, unknown>;
   budget?: { usd?: number };
   policy?: { dry_run?: boolean; approve_before_push?: boolean };
+}
+
+/**
+ * The body of `POST /v1/runs` for a definition that is run once. It has no
+ * `agent` name, so Sensei saves nothing. Genba sends one such run: the draft
+ * of a line from a sentence.
+ */
+export interface StartOnce {
+  definition: Definition;
+  input: Record<string, unknown>;
+  budget: { usd: number; minutes: number; steps: number };
 }
 
 /** Contract part D. */

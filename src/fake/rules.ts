@@ -5,6 +5,8 @@
  */
 import type { Rule, RuleSpec, RunItem, Source, SourceItem, SourceItemFull, TryResult } from "../sensei/types.js";
 import { isFinished, ISSUE_NOTE } from "../sensei/types.js";
+import { isPersonId } from "../shared/ask.js";
+import { ASKS_IS } from "./definitions.js";
 import type { Runs } from "./runs.js";
 import { Refused } from "./runs.js";
 import type { Issue, Kept, World } from "./world.js";
@@ -15,6 +17,8 @@ interface RuleRecord extends Omit<RuleSpec, "name" | "start"> {
   /** Null: the plain run on the source's repository, which Genba never asks for and the fake does not run. */
   start: { agent: string } | null;
   draft: boolean;
+  /** The person the rule's runs ask when they wait. Null: nobody named. */
+  asks: string | null;
   paused: boolean;
   paused_why: string | null;
   created_at: string;
@@ -31,7 +35,8 @@ const DAY = 86_400_000;
 const MOST_RULES = 20;
 /** The most one run may spend. */
 const MOST_AN_ITEM = 50;
-const RULE_KEYS = ["name", "source_id", "when", "start", "at_once", "a_day_usd", "a_month_usd", "an_item_usd", "draft"] as const;
+/** In the order Sensei lists them to whoever sent another. `asks` only on a Sensei that has it. */
+const RULE_KEYS = ["source_id", "when", "name", "start", "at_once", "a_day_usd", "a_month_usd", "an_item_usd", "draft", "asks"] as const;
 
 export class Rules {
   readonly rules = new Map<string, RuleRecord>();
@@ -196,6 +201,8 @@ export class Rules {
       a_month_usd: rule.a_month_usd,
       an_item_usd: rule.an_item_usd,
       draft: rule.draft,
+      // On every rule of a Sensei that asks by itself, null on the ones that name nobody. Not there at all on one that does not.
+      ...(this.world.parts.asks_policy ? { asks: rule.asks } : {}),
       paused: rule.paused,
       paused_why: rule.paused_why,
       created_at: rule.created_at,
@@ -217,15 +224,16 @@ export class Rules {
     return rule;
   }
 
-  #check(body: Record<string, unknown>, self?: string): Partial<RuleSpec> & { draft?: boolean } {
+  #check(body: Record<string, unknown>, self?: string): Partial<RuleSpec> & { draft?: boolean; asks?: string | null } {
     const bad = (message: string): never => {
       throw new Refused(400, "invalid_rule", message);
     };
+    const keys = RULE_KEYS.filter((key) => key !== "asks" || this.world.parts.asks_policy);
     for (const key of Object.keys(body)) {
       // `paused` is not a key: pause and resume are routes.
-      if (!(RULE_KEYS as readonly string[]).includes(key)) bad(`A rule has no key "${key}".`);
+      if (!(keys as readonly string[]).includes(key)) bad(`Unknown key '${key}'. A rule takes: ${keys.join(", ")}.`);
     }
-    const sent = body as Partial<RuleSpec> & { draft?: boolean };
+    const sent = body as Partial<RuleSpec> & { draft?: boolean; asks?: string | null };
     if (sent.when !== undefined) {
       const label = (sent.when as { label?: unknown } | null)?.label;
       if (typeof label !== "string" || !label || label.length > 50) bad("when is a label of at most 50 characters.");
@@ -259,6 +267,15 @@ export class Rules {
         throw new Refused(409, "label_taken", "Another rule of the project on that source has the label.");
       }
     }
+    if (sent.asks !== undefined && sent.asks !== null) {
+      // The person the rule's runs ask when they wait: an id, never taken at its word.
+      if (!isPersonId(typeof sent.asks === "string" ? sent.asks.trim() : sent.asks)) bad(`${ASKS_IS} Send null for the person each run is started for.`);
+      const who = (sent.asks as string).trim().toLowerCase();
+      const why = this.world.cannotAnswer(who);
+      if (why === "no_person") throw new Refused(404, "person_not_found", "No such person in this account. GET /v1/people lists them.");
+      if (why) throw new Refused(409, "person_cannot_answer", "That person can read runs and not answer them. Ask someone who can, or have an admin change their role under Team.");
+      sent.asks = who;
+    }
     return sent;
   }
 
@@ -279,6 +296,7 @@ export class Rules {
       a_month_usd: cents(sent.a_month_usd),
       an_item_usd: cents(sent.an_item_usd),
       draft: sent.draft ?? true,
+      asks: sent.asks ?? null,
       paused: false,
       paused_why: null,
       created_at: now,
@@ -394,7 +412,9 @@ export class Rules {
       rule_id: rule.id,
       item,
       budget: rule.an_item_usd !== null ? { usd: rule.an_item_usd } : undefined,
-      policy: dry ? { dry_run: true } : {},
+      // A try is the caller's own and asks nobody the rule names. A person who left, or can no longer answer, is left off:
+      // sent on, the run would be refused, and every run of the rule after it.
+      policy: dry ? { dry_run: true } : rule.asks !== null && this.world.parts.asks_policy && this.world.cannotAnswer(rule.asks) === null ? { asks: rule.asks } : {},
     });
     rule.runs.push(kept.run.id);
     return kept;
