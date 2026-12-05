@@ -622,6 +622,31 @@ A line that stopped itself has `paused.by` of `itself` and `stopped`: when, at w
 }
 ```
 
+`merges` is set on a line that has merges a person can allow: how many (`to_allow`), the id of the one that waited longest as Needs you lists it (`first`), since when, and a sentence. `for_other` is who can allow them when this person cannot. It is `null` when none wait. `lowered` is one sentence while a revert holds the line below the top step, and `null` otherwise.
+
+```json
+{
+  "id": "dependency-updates",
+  "state": "flowing",
+  "merges": {
+    "to_allow": 3,
+    "first": "merge:00000000-0000-4000-8000-00000000001a",
+    "since": "2026-12-04T10:18:35.600Z",
+    "sentence": "3 pull requests wait for a person to allow their merge."
+  },
+  "lowered": null
+}
+```
+
+```json
+{
+  "id": "translations",
+  "state": "flowing",
+  "merges": null,
+  "lowered": "The change of #228 was taken back, so this line opens pull requests again and its merges are not offered."
+}
+```
+
 `offer` is the open offer to let the line do more, with the line's numbers at the time it was made. `merged`, `closed` and `open` are `null` when this Sensei does not say what became of a pull request.
 
 ```json
@@ -1056,7 +1081,7 @@ GET /api/lines/bugs-reproduced-first
 }
 ```
 
-A line that was set to `merge` and that a revert lowered says so. Its top step has `"can": "raise"` for an admin or a developer, and its history has an entry with `"by": "revert"`:
+A line that was set to `merge` and that a revert lowered says so. Its top step has `"can": "raise"` for an admin or a developer, and its history has an entry with `"by": "revert"`. `lowered.numbers` are the line's numbers when it was lowered, since the count toward the next offer starts again there (`null` for a line an older Genba lowered):
 
 ```json
 {
@@ -1069,6 +1094,16 @@ A line that was set to `merge` and that a revert lowered says so. Its top step h
       "item": {
         "id": "00000000-0000-4000-8000-00000000000b",
         "ref": "#1"
+      },
+      "numbers": {
+        "in_a_row": 0,
+        "looked_at": 3,
+        "out": 3,
+        "corrected": 0,
+        "merged": 2,
+        "closed": 0,
+        "open": 1,
+        "reverted": 1
       }
     },
     "merge_note": null,
@@ -2305,6 +2340,8 @@ GET /api/items/00000000-0000-4000-8000-000000000006
 
 On a line that may merge, an item with a pull request carries `merge`. `state` is `none` (nobody allowed it), `waiting`, `merged`, `refused`, `lapsed`, `taken_back`, or `not_known` when Sensei says a word this Genba does not know. `word` goes beside its picture. `will` is what allowing does, as short lines, and is empty for someone who cannot allow it. `can.allow` and `can.take_back` say what this person can do now. `not_possible` says why nobody can allow it here, and `for_other` who can when this person cannot.
 
+`ends_at` is when a waiting allowance ends, 24 hours after `allowed_at`, and `null` in every other state.
+
 `why` holds GitHub's words when it refused, or why the allowance lapsed. It is other people's text, put on one line and cut to 160 characters. `why_whole` is all of it (2,000 characters at most) when `why` was cut, and `null` when it was not.
 
 ```json
@@ -2324,6 +2361,7 @@ On a line that may merge, an item with a pull request carries `merge`. `state` i
     "allowed_by": "Dara Okafor",
     "by_you": true,
     "allowed_at": "2026-12-04T10:26:43.000Z",
+    "ends_at": null,
     "merged_at": null,
     "why": "Changes were requested by a reviewer.",
     "why_whole": null,
@@ -2340,6 +2378,8 @@ On a line that may merge, an item with a pull request carries `merge`. `state` i
   }
 }
 ```
+
+Once Sensei speaks of the pull request that takes the change back, `merge` goes on saying who allowed the change where this Genba saw it, and is `null` where it did not (a Genba opened later).
 
 An item whose change was merged carries `taken_back`. `state` is `none` (it stands), `proposed` (a pull request that takes it back is open, and `merge` inside is the merge of that one) or `done`. `asked_by` is the name of whoever asked through Sensei, and `null` when Sensei only saw it on GitHub. `can.ask` is true when this person can ask Sensei to open the pull request that takes it back.
 
@@ -2692,6 +2732,7 @@ POST /api/items/00000000-0000-4000-8000-00000000001a/merge
     "allowed_by": "Dara Okafor",
     "by_you": true,
     "allowed_at": "2026-12-04T10:26:43.000Z",
+    "ends_at": "2026-12-05T10:26:43.000Z",
     "merged_at": null,
     "why": null,
     "why_whole": null,
@@ -2793,6 +2834,7 @@ POST /api/items/00000000-0000-4000-8000-00000000000b/revert
       "allowed_by": null,
       "by_you": false,
       "allowed_at": null,
+      "ends_at": null,
       "merged_at": null,
       "why": null,
       "why_whole": null,
@@ -2825,7 +2867,7 @@ Everything that waits for a person: items with a question and lines that stopped
 
 An item says who it waits for in `waits_for`, and `can_ask` is true when its question can be handed to someone else. `for_you` and `for_others` split `total`: what waits for someone else stays in the list, since it can still be answered here, and is not counted in `needs_you` of the session and the floor. On a Sensei that does not say who you are, everything is for you.
 
-A line that may merge adds a third kind, `merge`: an item whose pull request is open and whose merge nobody has allowed, or whose allowance was refused, lapsed or was taken back, and a pull request that takes a change back (`id` then starts with `revert:`). One that is allowed and waits for its checks is not listed: it is on the item. They sort with the offers, oldest first. What nobody can allow here (`merge.not_possible` says why) and what is not this person's to allow (`for_other`) comes last and is not counted.
+A line that may merge adds a third kind, `merge`: an item whose pull request is open and whose merge nobody has allowed, or whose allowance was refused, lapsed or was taken back, and a pull request that takes a change back (`id` then starts with `revert:`). One that is allowed and waits for its checks is not listed: it is on the item. They sort with the offers, oldest first. The `dots` of a merge are one `done` for each station and a last one for the merge: `asks`, or `stopped` when GitHub refused. What nobody can allow here (`merge.not_possible` says why) and what is not this person's to allow (`for_other`) comes last and is not counted.
 
 ```json
 {
@@ -2836,8 +2878,9 @@ A line that may merge adds a third kind, `merge`: an item whose pull request is 
   "since": "2026-12-04T10:18:35.600Z",
   "sentence": "#6 came out as pull request #26. It waits for a person to allow its merge.",
   "dots": [
-    "idle",
-    "idle"
+    "done",
+    "done",
+    "asks"
   ],
   "item": {
     "id": "00000000-0000-4000-8000-00000000001a",
@@ -2867,6 +2910,7 @@ A line that may merge adds a third kind, `merge`: an item whose pull request is 
     "allowed_by": null,
     "by_you": false,
     "allowed_at": null,
+    "ends_at": null,
     "merged_at": null,
     "why": null,
     "why_whole": null,

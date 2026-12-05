@@ -36,7 +36,7 @@ const WORK_KNOWN_S = 245;
 /** The credit the demo's account shows once its past is made. */
 const CREDIT_SHOWN_USD = 212.4;
 /** A line that may merge gets no new issue while this many of its pull requests are open. */
-const OPEN_AT_MOST = 8;
+const OPEN_AT_MOST = 6;
 /** How often the demo looks whether a line wants a new issue. */
 const FEED_EVERY = 10 * SECOND;
 

@@ -136,6 +136,25 @@ counted for them.
 shows the card with the reason and no button, sorts last, and is counted
 for nobody.
 
+**How it is drawn.** A merge is a path of three stops, each with a word
+beside it: a person allows it, its checks pass, GitHub merges it. Under the
+path are labelled lines (the pull request, its checks, its branch, who
+allowed it and when, and how long the allowance still holds), then what
+will happen, then one sentence and one button. Allowing has no dialog in
+front of it: the card already says what will happen, and an allowance can
+be taken back. In the list of Needs you a merge is drawn as an item that
+went through every station, with a last dot that asks, or one that stopped
+when GitHub refused, and under its name the line and the state in a word.
+
+**On the item's page** the same card sits under the journey, side by side
+so its button is in view. It says who allowed the merge, also after the
+change was taken back.
+
+**On the floor** a line says how many of its merges wait for a person
+("3 pull requests wait for a person to allow their merge."), with one
+button to the one that waited longest. With many lines its tile says
+"3 merges to allow".
+
 ## Refusals
 
 Every code of the contract has its own sentence. Genba says its own, so a
@@ -209,6 +228,12 @@ still seen.
 One that is kept is not counted and not acted on again, however often it is
 read, by however many Genbas on the same folder. A revert Sensei dates
 before the line was last set to its step is counted and lowers nothing.
+
+**Where it shows.** The line's page, under "What it may do", says when and
+why in one line above the numbers, with the numbers the line had when it
+was lowered (the count toward the next offer starts again, so those would
+read zero). The floor says it at the line, and a tile says "lowered by a
+revert", until a person raises the line again or lowers it further.
 
 **Raising it again.** A person raises the line again from its page ("Raise
 it again"), with no offer to wait for, or by a new offer: the count starts
@@ -291,6 +316,37 @@ say, so Genba does not read them.
 - **Usage events for merged, refused and lapsed** are recorded when Genba
   sees the state move in front of it, not for what it finds already so when
   it opens.
+- **When an allowance ends** is worked out here: 24 hours after
+  `allowed_at`. Sensei gives no time for it. It is shown only while the
+  allowance waits ("ends in 21 h"), and Sensei's `lapsed` is what ends it.
+- **Who allowed a change, once it is being taken back.** Sensei's `merge`
+  is the latest allowance, so it turns to the pull request that takes the
+  change back when that one is allowed. Genba keeps the change's own
+  allowance it saw, in memory.
+- **The numbers at a lowering** are kept with it, since the count toward
+  the next offer starts again there.
+- **Allowing has no dialog, taking a change back has one.** An allowance
+  can be taken back until GitHub merges. A revert opens a pull request.
+- **On the floor a lowered line says so before its merges.** A line a
+  revert holds offers no merges of its own. A pull request that takes a
+  change back still shows in Needs you.
+
+## The demo and the pictures
+
+`--demo` has a fourth line, Dependency updates, that may merge. Its pull
+requests wait to be allowed, wait for their checks, have failing checks,
+were refused with long words from GitHub, or lapsed. Some were merged with
+a name in the commit, and one merged change has a pull request open that
+takes it back. `--demo=many` has one line that may merge, one a revert
+lowered, and one on its way to the offer. A line that may merge gets no new
+issue while six of its pull requests are open, so what waits stays what a
+person saw until they allow some. The made-up GitHub merges an allowed pull
+request twenty seconds after its checks pass.
+
+`node scripts/shots-merging.mjs` (after `npm run build`) takes the pictures
+of every state at 1280 by 800 and 1024 by 640, against the fake Sensei, and
+ends with an error when a page scrolls sideways. `npm run e2e` walks one
+merge: allowed in Needs you, merged, and its change asked to be taken back.
 
 ## Pressure tests
 
@@ -333,6 +389,11 @@ the thirty days a merged pull request is read again, a revert can go unseen.
 
 A revert Sensei gives no date for lowers the line also when it happened
 before the step was set: Genba cannot tell.
+
+Who allowed a change is kept in memory once Sensei speaks of the pull
+request that takes it back. A Genba opened after that shows the change as
+merged, and the card of its merge is left out: it does not say who allowed
+it, and does not say nobody did.
 
 Whether the base branch has required checks is known only when a merge is
 asked for. A line can be on the step with every card refused by

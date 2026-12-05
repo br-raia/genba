@@ -144,10 +144,10 @@ async function atWork(browser) {
   try {
     const page = await open(browser);
 
-    await step("Floor: three lines drawn as lanes, with the count of what needs you", async () => {
+    await step("Floor: four lines drawn as lanes, with the count of what needs you", async () => {
       await page.goto(address + "/");
       await page.waitForSelector(".lane[data-line]");
-      assert.equal(await page.locator(".lane[data-line]").count(), 3);
+      assert.equal(await page.locator(".lane[data-line]").count(), 4);
       assert.equal((await countShown(page, address)) >= 2, true);
       await fits(page, "The floor");
     });
@@ -340,9 +340,11 @@ async function atWork(browser) {
       await page.waitForFunction((was) => document.querySelector(".nqd[data-need]")?.getAttribute("data-need") !== was, first);
       await page.keyboard.press("k");
       await page.waitForFunction((was) => document.querySelector(".nqd[data-need]")?.getAttribute("data-need") === was, first);
-      // What holds work up comes first, an offer last of what waits for you.
+      // What holds work up comes first. An offer and a merge to allow hold nothing up, so they come after.
       const kinds = await page.locator(MINE).evaluateAll((all) => all.map((one) => one.getAttribute("data-kind")));
-      assert.equal(kinds.at(-1), "offer", "the offer is the last of what waits for you");
+      const after = kinds.slice(kinds.findIndex((kind) => kind === "offer" || kind === "merge"));
+      assert.equal(kinds.includes("offer") && kinds.includes("merge"), true, "an offer and a merge wait for you");
+      assert.deepEqual(after.filter((kind) => kind !== "offer" && kind !== "merge"), [], "offers and merges are the last of what waits for you");
       await page.locator("a.nq[data-kind=item]").first().click();
       await page.waitForSelector(".nqd [data-answer]");
       assert.equal(await page.locator(".nqd [data-answer]").count(), 3, "approve, say what to change, reject");
@@ -363,7 +365,7 @@ async function atWork(browser) {
       assert.equal(await page.locator(".nqd .rung.offered").getAttribute("data-level"), "draft", "the step that is offered");
       assert.match(await page.locator(".nqd [data-numbers]").innerText(), /came out/);
       assert.match(await page.locator(".nqd").innerText(), /Nothing changes until you accept\./);
-      assert.equal((await page.locator("body").innerText()).toLowerCase().includes("merge it"), false, "no page offers to merge");
+      assert.equal(await page.locator(".nqd [data-do=allow-merge]").count(), 0, "an offer of a step allows no merge");
       assert.equal((await lineOf(OFFERED)).level.now, "asks");
       await fits(page, "An offer in Needs you");
     });
@@ -386,7 +388,7 @@ async function atWork(browser) {
       await page.goto(`${address}/lines/${OFFERED}?tab=may`);
       await page.waitForSelector(".may .ladder");
       assert.equal(await page.locator(".may .rung[data-at=now]").getAttribute("data-level"), "draft");
-      assert.equal(await page.locator(".may .rung").count(), 4, "four steps, and merging is not one");
+      assert.equal(await page.locator(".may .rung").count(), 5, "five steps, and the top one offers the merge");
       assert.equal(await page.locator(".may [data-by=offer]").count(), 1, "the accepted offer is written down");
       assert.equal(await page.locator(".may [data-do=accept]").count(), 0, "nothing is offered now");
       await page.click(".may [data-lower=asks]");
@@ -435,6 +437,35 @@ async function atWork(browser) {
       await fits(page, "An item with its pull request");
     });
 
+    await step("a merge: a person allows it in Needs you, GitHub merges it, and taking the change back asks first", async () => {
+      const waits = (await api(address, "/api/needs-you?limit=100")).items.filter((one) => one.kind === "merge" && one.id.startsWith("merge:") && one.merge.state === "none" && one.merge.pull.checks === "passed");
+      assert.equal(waits.length >= 1, true, "a merge waits to be allowed");
+      const [need] = waits;
+      const item = () => api(address, `/api/items/${need.item.id}`);
+      await page.goto(`${address}/needs-you?at=${encodeURIComponent(need.id)}`);
+      await page.waitForSelector(`.nqd[data-need="${need.id}"] [data-do=allow-merge]`);
+      const before = await countShown(page, address);
+      assert.equal(await page.locator(".nqd [data-will] li").count(), 3, "what will happen, in three lines");
+      assert.equal((await item()).merge.state, "none", "reading the card allows nothing");
+      await page.click(".nqd [data-do=allow-merge]");
+      // Allowed: nothing about it waits for a person, so it leaves Needs you.
+      await page.waitForFunction(([was, mine]) => document.querySelectorAll(mine).length === was - 1, [before, MINE], { timeout: 30_000 });
+      assert.equal(["waiting", "merged"].includes((await item()).merge.state), true);
+      await page.goto(`${address}/items/${need.item.id}`);
+      await page.waitForSelector("[data-merge=merged]", { timeout: 90_000 });
+      assert.match(await page.locator("[data-merge=merged]").innerText(), /Allowed by you/);
+      await fits(page, "An item's merge");
+      // Taking it back asks first, and nothing is asked of Sensei until yes.
+      await page.click("[data-do=revert]");
+      await page.waitForSelector("[data-dialog=revert]");
+      assert.equal((await item()).taken_back.state, "none", "asking takes nothing back");
+      await page.click("[data-dialog=revert] [data-do=revert-yes]");
+      await page.waitForSelector("[data-revert=proposed] [data-do=allow-merge]");
+      const now = (await api(address, "/api/needs-you?limit=100")).items;
+      assert.equal(now.some((one) => one.id === `revert:${need.item.id}`), true, "the pull request that takes it back waits in Needs you");
+      assert.equal((await api(address, "/api/lines/dependency-updates")).level.now, "merge", "nothing is lowered until the change is gone");
+    });
+
     await step("Numbers: pull requests merged, closed without merging and still open, and the same for each line", async () => {
       await page.goto(address + "/numbers");
       await page.waitForSelector("[data-chart=fates] .fbar");
@@ -443,8 +474,9 @@ async function atWork(browser) {
       assert.equal(await shown("merged"), said.merged);
       assert.equal(await shown("closed"), said.closed);
       assert.equal(await shown("open"), said.open);
-      assert.equal(await page.locator("[data-chart=fates] .fl[data-line]").count(), 3, "one bar for each line");
-      assert.equal((await page.locator("main").innerText()).toLowerCase().includes("revert"), false, "reverts are not counted yet, so no page names them");
+      assert.equal(await page.locator("[data-chart=fates] .fl[data-line]").count(), 4, "one bar for each line");
+      assert.equal(said.reverted, 0);
+      assert.equal(await page.locator("[data-chart=fates] [data-reverted]").count(), 0, "no change was taken back yet, so the page does not count any");
       await fits(page, "Numbers");
     });
 
@@ -471,7 +503,7 @@ async function atWork(browser) {
       await page.click("[data-dialog=stop-all] [data-first]");
       await page.waitForSelector("[data-dialog=stop-all-done] .results li");
       const after = await pausedNow();
-      assert.equal(after, 3, "every line is paused");
+      assert.equal(after, 4, "every line is paused");
       assert.equal(after > before, true);
       assert.equal(await page.locator("[data-dialog=stop-all-done] .results li").count() >= after - before, true, "each one it paused is named");
       await page.click("[data-dialog=stop-all-done] [data-first]");

@@ -3,9 +3,14 @@
 Four things, built on Stage 1. Everything here is tested against the fake
 Sensei in `src/fake/`. None of it has run against a real Sensei.
 
-Not in this piece: merging, reverts, Jira and Linear, a line drafted from a
-sentence, a team server. "Reverts counted" waits for Sensei: a run does not
-say yet that its pull request was reverted, so Genba does not count it.
+Not in this piece: Jira and Linear, a line drafted from a sentence, a team
+server.
+
+Built after it, and written in `docs/merging.md`: merging and reverts. A
+line can be set so that the merge of each pull request is offered to a
+person in Needs you, a merged change can be taken back, and reverts are
+counted. What is said below about the four levels holds; the fifth is in
+that document.
 
 The rules and their numbers are in one file, `src/shared/rules.ts`.
 
@@ -85,8 +90,11 @@ says, so there is no new key.
 Of the three keys of Sensei's step policy, Genba writes two:
 `approve_before_push` and `draft`. It never writes `open_pr`, so Sensei opens
 the pull request as it does by default on every level above the lowest.
-Merging is not a level. A line with no station that changes a repository has
-no levels. A level word in the data file that this Genba does not know, from
+Above these four is `merge`, written in `docs/merging.md`. It means the merge
+of each pull request is offered to a person in Needs you, never that the line
+merges by itself. Toward Sensei it is a line that opens pull requests: the
+step lives in Genba's line. A line with no station that changes a repository
+has no levels. A level word in the data file that this Genba does not know, from
 a newer one, is not shown: the page goes by the line's file.
 
 **The offer.** Genba offers the next level when the line's newest finished
@@ -100,7 +108,9 @@ back are skipped. Only items made after the line reached its level count.
 
 No offer is made while the line is off, paused, out of step with Sensei (the
 file changed, or someone changed the line there), from `proposes`, at the top,
-or on a Sensei that cannot take a station's own rules. On a Sensei that does
+or on a Sensei that cannot take a station's own rules. The offer of `merge`
+has its own row to count: pull requests in a row that a person merged, with
+none taken back. On a Sensei that does
 not say how often a person was asked, nothing can be counted, and the page
 says so.
 
