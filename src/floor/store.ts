@@ -57,6 +57,13 @@ export interface Item {
   pull: PullRequest | null;
   /** The latest allowance of a merge, as Sensei says it. Null: none, or this Sensei has no merging. */
   merge: Merge | null;
+  /**
+   * The latest allowance of the item's own pull request that Genba saw.
+   * Sensei's `merge` turns to the pull request that takes the change back
+   * once that one is allowed, so who allowed the change is kept here.
+   * In memory only: a Genba opened later does not have it.
+   */
+  allowed: Merge | null;
   /** Whether the change was taken back, as Sensei says it. */
   reverted: Reverted | null;
   outcome: "success" | "failure" | null;
@@ -281,6 +288,8 @@ export class FloorStore {
       state === before?.state && read.station === before.station
         ? before.since
         : run.finished_at ?? (state === "working" ? (run.started_at ?? seenAt) : state === "waiting_to_start" ? run.created_at : seenAt);
+    // A Sensei that leaves the key out of one answer has not said the allowance is gone.
+    const merge = mergeOf(run) ?? ("merge" in run ? null : (before?.merge ?? null));
     const item: Item = {
       id: run.id,
       line,
@@ -309,7 +318,8 @@ export class FloorStore {
       // A Sensei that leaves the key out of one answer has not said the pull request is gone.
       pull: pullOf(run) ?? ("pull_request" in run ? null : (before?.pull ?? null)),
       // The same holds for the two keys of merging: left out of one answer is not taken back.
-      merge: mergeOf(run) ?? ("merge" in run ? null : (before?.merge ?? null)),
+      merge,
+      allowed: merge === null ? null : merge.of === "change" ? merge : (before?.allowed ?? null),
       reverted: revertedOf(run) ?? ("reverted" in run ? null : (before?.reverted ?? null)),
       outcome: run.outcome ?? null,
       outcome_note: cut(run.outcome_note, 300),
@@ -374,6 +384,7 @@ export class FloorStore {
     const item = this.#items.get(id);
     if (!item) return undefined;
     if (said.merge !== undefined) item.merge = said.merge;
+    if (said.merge !== undefined && said.merge?.of !== "revert") item.allowed = said.merge;
     if (said.reverted !== undefined) item.reverted = said.reverted;
     if (said.pull) item.pull = said.pull;
     this.#index(item);

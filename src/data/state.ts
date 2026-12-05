@@ -103,6 +103,8 @@ export interface HeldRecord {
   ref: string;
   from: Level;
   to: Level;
+  /** The line's numbers when it was lowered, before the count started again. Left out by an older Genba. */
+  numbers?: LevelNumbers | null;
 }
 
 export interface LineRecord {

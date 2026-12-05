@@ -260,6 +260,7 @@ export function levelView(ctx: Context, line: KnownLine): LevelView | null {
           sentence: `The change of ${held.ref} was taken back, so Genba lowered this line. It ${does(now)}, and its merges are no longer offered.`,
           who,
           item: { id: held.run, ref: held.ref },
+          numbers: held.numbers ?? null,
         }
       : null,
     // Said only where merging is what the line is set to.

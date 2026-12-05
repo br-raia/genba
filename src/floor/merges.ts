@@ -85,7 +85,8 @@ export function mergeView(ctx: Context, item: Item, of: MergeOf, offered: boolea
   const own = pullRequestView(item.pr_url, ctx.have.pull_request_fate === true ? (item.pull ?? undefined) : undefined, item.outcome);
   const other = item.reverted?.pull_request ?? null;
   if (of === "change" ? !own : !other) return null;
-  const allowance = item.merge && item.merge.of === of ? item.merge : null;
+  // Once Sensei's `merge` is about the pull request that takes it back, the change's own allowance is what Genba saw of it.
+  const allowance = item.merge && item.merge.of === of ? item.merge : of === "change" ? item.allowed : null;
   const said = stateOf(allowance);
   // What GitHub says of the pull request comes first: one merged or closed by hand is that, whatever was allowed.
   const merged = of === "change" ? own?.state === "merged" : item.reverted?.state === "done";
@@ -219,7 +220,10 @@ export function mergeOfItem(ctx: Context, item: Item): Pick<ItemDetail, "merge" 
   if (item.try || isLive(item)) return { merge: null, taken_back: null };
   const offered = offersMerge(ctx, ctx.line(item.line));
   // Shown where the merge is offered, and wherever someone allowed one: what was allowed stays said after a line is lowered.
-  const view = offered || (item.merge !== null && item.merge.of === "change") ? mergeView(ctx, item, "change", offered) : null;
+  const about = item.merge?.of === "change" ? item.merge : item.allowed;
+  // Sensei now speaks of the pull request that takes it back, and this Genba did not see who allowed the change: it says nothing rather than "nobody".
+  const unseen = item.merge?.of === "revert" && about === null;
+  const view = !unseen && (offered || about !== null) ? mergeView(ctx, item, "change", offered) : null;
   return { merge: view, taken_back: revertView(ctx, item) };
 }
 
@@ -252,7 +256,8 @@ export function mergeNeeds(ctx: Context, lineOf: (id: string) => { id: string; n
       line_name: line.name,
       since: revert ? (item.reverted?.at ?? item.finished_at) : item.finished_at,
       sentence: revert ? `Pull request${number} takes ${ref} back. It waits for a person to allow its merge.${again}` : `${ref} came out as pull request${number}. It waits for a person to allow its merge.${again}`,
-      dots: line.dots,
+      // Its item went through every station. What waits is after the line: the merge.
+      dots: [...line.dots.map((): Dot => "done"), view.state === "refused" ? "stopped" : "asks"],
       item: brief(item),
       merge: view,
       ...(view.for_other ? { for_other: view.for_other } : {}),

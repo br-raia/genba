@@ -599,8 +599,8 @@ export interface LevelView {
   locked: string | null;
   /** What the line was allowed and why, newest first. */
   history: LevelChangeView[];
-  /** Set while a revert holds the line below the top step: when, why, and who can raise it again. */
-  lowered: { at: string; sentence: string; who: string; item: { id: string; ref: string } } | null;
+  /** Set while a revert holds the line below the top step: when, why, who can raise it again, and the line's numbers when it was lowered. */
+  lowered: { at: string; sentence: string; who: string; item: { id: string; ref: string }; numbers: LevelNumbers | null } | null;
   /** One line about merging on this line, where there is something to say: this Sensei cannot merge, or the repository is not switched on. */
   merge_note: string | null;
   /** How many of this line's changes were taken back, of those Genba counted. */

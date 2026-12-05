@@ -15,7 +15,7 @@ import { isLevel, type Level } from "../shared/rules.js";
 import { REVERTS_KEPT } from "../shared/rules.js";
 import type { HeldRecord, LineRecord, RevertRecord } from "../data/state.js";
 import type { Engine } from "../engine/engine.js";
-import { does, levelNow } from "../floor/levels.js";
+import { does, levelNow, standing } from "../floor/levels.js";
 import { mergeOfItem } from "../floor/merges.js";
 import { capital, NO_NAME, youAre } from "../floor/people.js";
 import { pullOf } from "../floor/read.js";
@@ -228,6 +228,8 @@ export function seeRevert(engine: Engine, item: Item): void {
   const now = ctx.now().toISOString();
   const ref = brief(item).ref;
   let lowered: { from: Level; to: Level } | null = null;
+  // The line's numbers as they stand with this change taken back, before the count starts again.
+  const numbers = standing(ctx, line).numbers;
   const changed = ctx.data.changeLine(line.id, (kept) => {
     // Another Genba on this folder may have counted it a moment ago.
     if (counted(kept, item.id, reverted.at)) return null;
@@ -240,7 +242,7 @@ export function seeRevert(engine: Engine, item: Item): void {
     const reverts = [...(kept.reverts ?? []), record].sort((a, b) => (a.at ?? a.seen_at).localeCompare(b.at ?? b.seen_at));
     if (!lowers) return { reverts };
     lowered = { from: "merge", to: below };
-    const held: HeldRecord = { at: now, run: item.id, ref, from: "merge", to: below };
+    const held: HeldRecord = { at: now, run: item.id, ref, from: "merge", to: below, numbers };
     return {
       reverts,
       level: below,
@@ -248,7 +250,7 @@ export function seeRevert(engine: Engine, item: Item): void {
       // The count toward the next offer starts again from here.
       level_after: ctx.store.newest(line.id) || (kept.level_after ?? null),
       offer: null,
-      levels: [...(kept.levels ?? []), { at: now, from: "merge" as const, to: below, by: "revert" as const, numbers: null, item: ref }],
+      levels: [...(kept.levels ?? []), { at: now, from: "merge" as const, to: below, by: "revert" as const, numbers, item: ref }],
     };
   });
   if (!changed) return;
