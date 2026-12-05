@@ -18,9 +18,12 @@ import type { Compiled } from "../lines/compile.js";
 import { levelBelowMerge, levelOf } from "../lines/levels.js";
 import { isLineId, lineIdFrom, lineOfAgent, PREFIX } from "../lines/names.js";
 import { look, plan, push, type OnSensei } from "../lines/plan.js";
+import { parseLine } from "../lines/schema.js";
 import { isShapeId, shapeText } from "../lines/shapes.js";
 import { notFound, Refusal } from "../refusal.js";
 import { toProblem } from "../sensei/errors.js";
+import { draftKept } from "./draft.js";
+import { readPeople } from "../floor/people.js";
 
 export function mustLine(engine: Engine, id: string): KnownLine {
   const line = isLineId(id) ? engine.ctx.line(id) : undefined;
@@ -55,15 +58,53 @@ export function createLine(engine: Engine, request: NewLineRequest): KnownLine {
   if (typeof request.repo !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(request.repo)) {
     throw new Refusal("bad_repo", "Write the repository as owner/name.");
   }
+  // A new line only proposes, or asks before it pushes. More is offered once its work holds up, and merging is never set.
+  if (request.level !== undefined && request.level !== "proposes" && request.level !== "asks") {
+    throw new Refusal("bad_level", "A new line only proposes, or asks a person before it pushes. It is offered more once its work holds up.");
+  }
+  const asks = askedBy(engine, request.asks);
+  const text = shapeText({ ...request, name }, { asks });
+  // The same rules a file written by hand is read with, before anything is written.
+  const problems = parseLine(text, "new", "lines/new.yaml").problems;
+  if (problems.length > 0) throw new Refusal("line_has_problems", problems[0].sentence, 422, problems);
   const base = lineIdFrom(name) || "line";
   let id = base;
   for (let n = 2; ctx.folder.get(id) || ctx.data.line(id).pushed; n++) id = `${base.slice(0, 28)}-${n}`;
-  ctx.folder.write(id, shapeText({ ...request, name }));
+  ctx.folder.write(id, text);
   const line = mustLine(engine, id);
+  if (request.draft !== undefined) draftKept(engine, request.draft, id);
   ctx.telemetry.record("shape.picked", { line: id }, { shape: request.shape });
   ctx.telemetry.record("line.created", { line: id }, { shape: request.shape, stations: line.stations.length, starts: line.line?.starts_when.kind });
   ctx.hub.changed("floor", "settings", `line:${id}`);
   return line;
+}
+
+/**
+ * Makes a line for a page. A line that names who is asked is checked
+ * against the people as Sensei has them now, not as Genba read them last.
+ */
+export async function makeLine(engine: Engine, request: NewLineRequest): Promise<KnownLine> {
+  const { ctx } = engine;
+  // When Sensei cannot be asked, the people read last stand.
+  if (ctx.team && !ctx.repo && request?.asks) await readPeople(ctx).catch(() => undefined);
+  return createLine(engine, request);
+}
+
+/**
+ * Who a new line asks, as its file names them: the person's name when one
+ * person of the project has it, their id otherwise. The person is one of
+ * the project's people who can answer, or the line is not made.
+ */
+function askedBy(engine: Engine, id: unknown): string | undefined {
+  const { ctx } = engine;
+  if (id === undefined || id === null || id === "") return undefined;
+  if (!ctx.team) throw new Refusal("bad_asks", "A line names who is asked only when Genba runs on a server. On this machine it asks you.");
+  const people = ctx.people?.all;
+  const person = typeof id === "string" ? people?.find((one) => one.id === id) : undefined;
+  if (!person) throw new Refusal("bad_asks", "Genba does not have that person among the project's people. Pick who is asked again.");
+  if (!person.can_answer) throw new Refusal("bad_asks", `${person.name ?? "That person"} cannot answer items on Sensei. Pick someone who can.`);
+  const sameName = person.name === null ? 0 : (people ?? []).filter((one) => one.name !== null && one.name.trim().toLowerCase() === (person.name as string).trim().toLowerCase()).length;
+  return sameName === 1 ? (person.name as string) : person.id;
 }
 
 /** Saves the text of a line's file. A text with problems is refused, and says where they are. */
@@ -102,10 +143,24 @@ interface Prepared {
   plan: Plan;
 }
 
+/**
+ * A line that names who is asked is sent with the people as they are now,
+ * not as they were a minute ago: someone who left since is not sent to
+ * Sensei, and the file says so at its line. Does nothing on one machine,
+ * for a line that names nobody, and on a Sensei that does not ask by itself.
+ */
+export async function freshPeople(engine: Engine, id: string): Promise<void> {
+  const { ctx } = engine;
+  if (!ctx.team || !ctx.line(id)?.line?.asks?.length) return;
+  if (ctx.have.asks_policy === null) await engine.abilities();
+  else if (ctx.have.asks_policy === true) await readPeople(ctx).catch(() => null);
+}
+
 async function prepare(engine: Engine, id: string): Promise<Prepared> {
   const { ctx } = engine;
   const client = ctx.must();
   if (ctx.have.step_policy === null || ctx.have.rules === null) await engine.abilities();
+  await freshPeople(engine, id);
   const line = mustLine(engine, id);
   if (!line.compiled) {
     if (line.file === null) throw new Refusal("no_file", "This line has no file in lines/ any more, so there is nothing to send.", 409);

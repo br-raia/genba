@@ -66,7 +66,7 @@ Genba reads a person's role again every five minutes while they use it, before a
 
 **Lines kept in a repository.** With `GENBA_LINES_REPO` the pages do not change a line's text. `POST /api/lines`, `PUT /api/lines/:line/file`, `DELETE /api/lines/:line`, `PATCH /api/lines/:line/limits` and `POST /api/lines/:line/level` answer 409 `kept_in_git` (so does `POST /api/lines/:line/merge-level`, unless the file there says `may: merge` already and the line is raised again after a revert), and `GET /api/lines/:line/file` carries `kept_in`, the sentence that says where to change it.
 
-**Who a line asks.** A line's file can name who is asked, with `asks:` on the line or on a station. On a server `GET /api/lines/:line/file` carries `asks` (who was found) and a name that cannot be found is one of its `problems`, at its line of the file. On one machine `asks:` does nothing, and the same answer says so under `notes`.
+**Who a line asks.** A line's file can name who is asked, with `asks:` on the line or on a station. On a server `GET /api/lines/:line/file` carries `asks` (who was found) and a name that cannot be found is one of its `problems`, at its line of the file. On one machine `asks:` does nothing, and the same answer says so under `notes`. Where Sensei asks a person by itself (the ability `asks_policy`), the person's id is sent with the line when it is turned on, and Sensei asks them when an item starts to wait. A plan (`GET /api/lines/:line/plan`) says under `notes` when this Sensei cannot, and a line whose file names someone else than Sensei was told reads `file_changed` with "Sensei does not have who this line asks as it is now. Turn it on again to send it." [ask.md](ask.md) has every case.
 
 ### Lists
 
@@ -128,12 +128,12 @@ The status is 422.
 
 | Status | Means | Codes |
 | --- | --- | --- |
-| 400 | The request is not right. | `bad_request`, `bad_level`, `not_https`, `bad_limit`, `bad_cursor`, `bad_days`, `bad_decision`, `bad_issue`, `bad_items`, `bad_key`, `bad_url`, `bad_name`, `bad_repo`, `bad_shape`, `bad_text`, `bad_outcome`, `bad_line_name`, `missing_text`, `text_too_long`, `not_json`, `key_refused` |
+| 400 | The request is not right. | `bad_request`, `bad_level`, `bad_asks`, `bad_sentence`, `not_https`, `bad_limit`, `bad_cursor`, `bad_days`, `bad_decision`, `bad_issue`, `bad_items`, `bad_key`, `bad_url`, `bad_name`, `bad_repo`, `bad_shape`, `bad_text`, `bad_outcome`, `bad_line_name`, `missing_text`, `text_too_long`, `not_json`, `key_refused` |
 | 401 | On a server: nobody is signed in, or the sign-in to Sensei is over. | `signed_out`, `sign_in_again` |
-| 403 | The request is not from Genba's own page. On a server also: the person's level is too low. | `wrong_host`, `other_site`, `no_token`, `level_too_low` |
+| 403 | The request is not from Genba's own page. On a server also: the person's level is too low. | `wrong_host`, `other_site`, `no_token`, `level_too_low`, `role_cannot_start` |
 | 404 | Genba has nothing of that name. | `not_found`, `not_on_a_server`, `not_a_server` |
 | 405 | The address does not take that kind of request. | `not_allowed` |
-| 409 | Not now: something else must happen first. | `not_signed_in`, `demo`, `plan_changed`, `cannot_turn_on`, `line_is_on`, `line_is_off`, `line_is_paused`, `line_is_full`, `line_changed`, `limit_reached`, `may_not_start`, `no_file`, `no_sources`, `not_on_sensei`, `nothing_to_try_on`, `try_not_started`, `already_known`, `no_merge`, `line_may_not_merge`, the codes of a merge Sensei refused (see `POST /api/items/:id/merge`), `off_by_environment`, `kept_in_git`, `not_in_git`, `admin_stays`, `already_sees` |
+| 409 | Not now: something else must happen first. | `not_signed_in`, `demo`, `plan_changed`, `cannot_turn_on`, `line_is_on`, `line_is_off`, `line_is_paused`, `line_is_full`, `line_changed`, `limit_reached`, `may_not_start`, `no_file`, `no_sources`, `not_on_sensei`, `nothing_to_try_on`, `try_not_started`, `already_known`, `no_merge`, `line_may_not_merge`, the codes of a merge Sensei refused (see `POST /api/items/:id/merge`), `off_by_environment`, `kept_in_git`, `not_in_git`, `admin_stays`, `already_sees`, `draft_working`, `cannot_ask` |
 | 413 | The body is too large. | `too_large` |
 | 415 | A write that is not JSON. | `not_json` |
 | 422 | The line's file has problems. | `line_has_problems` |
@@ -154,6 +154,10 @@ The status is 422.
 | `GET /api/shapes` | The three starting shapes for a new line. |
 | `GET /api/shapes/:shape/estimate` | What a try would cost at most on a line of that shape, before the line is made. |
 | `POST /api/lines` | Makes a line's file from a starting shape. |
+| `GET /api/drafts` | Whether a line can be drafted from a sentence, where Sensei stops a draft, and the draft asked for last. |
+| `POST /api/drafts` | Asks Sensei to draft a line from one sentence. |
+| `GET /api/drafts/:id` | One draft: still being made, drafted, or why there is none. |
+| `DELETE /api/drafts/:id` | Drops a draft. |
 | `GET /api/lines/:line` | One line: the floor's view of it, what its file says, and its history. |
 | `DELETE /api/lines/:line` | Removes the file of a line that is off. |
 | `GET /api/lines/:line/file` | The text of the line's file. |
@@ -424,7 +428,8 @@ GET /api/abilities
       "sentence": "Genba will know whether this Sensei says what became of a pull request once a line has an item."
     },
     {"id": "usage_events", "have": true, "sentence": ""},
-    {"id": "ask_someone", "have": true, "sentence": ""}
+    {"id": "ask_someone", "have": true, "sentence": ""},
+    {"id": "asks_policy", "have": true, "sentence": ""}
   ]
 }
 ```
@@ -457,6 +462,11 @@ GET /api/abilities?again=1
       "id": "ask_someone",
       "have": false,
       "sentence": "This Sensei cannot hand a waiting item's question to someone else yet."
+    },
+    {
+      "id": "asks_policy",
+      "have": false,
+      "sentence": "This Sensei cannot ask the person a line names by itself yet, so Genba asks them, which it does only while it runs."
     }
   ]
 }
@@ -753,6 +763,14 @@ GET /api/shapes/fix-it/estimate?items=3
 
 Makes `lines/<id>.yaml` from a starting shape. The id is made from the name. Nothing is sent to Sensei. `starts_when` is `{"issue_labeled": "<label>"}`, `{"schedule": "<when, in words>", "timezone": "<zone>"}` or `{"by_hand": true}`. `limits` may be given too.
 
+Three more fields may be given, and a line that came from a draft gives them:
+
+- `level`: `proposes` or `asks`, what the line may do from the start. Left out, the line is as its shape has it. Any other level is refused with 400 `bad_level`: a line is offered more once its work holds up, and merging is not a level.
+- `asks`: on a server, the id of the person who is asked. They must be one of the project's people who can answer, read from Sensei at that moment, or the request is refused with 400 `bad_asks`. The file names them by name, or by id when two people have the name. On one machine it is refused: there the line asks whoever sits at it.
+- `draft`: the id of the draft the line came from. It is used for the usage event and to let go of the draft, and for nothing else: the line is made from what the request holds. An id Genba does not hold is ignored.
+
+The file is read with the rules a file written by hand is read with before it is written. One that would not read is refused with 422 `line_has_problems`.
+
 Answers with the line, as `GET /api/lines/:line` does. Refused with 400 `bad_shape`, `bad_name` or `bad_repo`.
 
 ```
@@ -843,6 +861,169 @@ POST /api/lines
     "may": "open_pull_requests"
   },
   "history": []
+}
+```
+
+### GET /api/drafts
+
+Whether a line can be drafted from a sentence for the one who asks, where Sensei stops a draft (`at_most_usd`: Sensei looks at the limit between two turns of the model, so a draft can end a little past it), the longest sentence taken, and the draft they asked for last, when Genba still holds it. It asks Sensei for nothing. [sentence.md](sentence.md) has how a draft is made and checked.
+
+```
+GET /api/drafts
+```
+
+```json
+{
+  "can": true,
+  "sentence": "Sensei stops a draft at $0.25.",
+  "at_most_usd": 0.25,
+  "longest": 500,
+  "draft": null
+}
+```
+
+When no line can be drafted, `can` is false and `sentence` says why: the role on Sensei cannot start work, nobody is signed in, or the lines are kept in a repository.
+
+```json
+{
+  "can": false,
+  "sentence": "Your role on Sensei cannot start work, so Genba cannot draft a line for you. Pick a starting point below.",
+  "at_most_usd": 0.25,
+  "longest": 500,
+  "draft": null
+}
+```
+
+### POST /api/drafts
+
+Send `{"sentence": "<one sentence>"}`, 1 to 500 characters. Genba starts one small run on Sensei with the key of the person who asks, with a limit of `at_most_usd`, and answers at once with the draft at work. Nothing is saved, here or on Sensei. A person has one draft: a new one takes the place of the one before it.
+
+```
+POST /api/drafts
+{"sentence": "Fix issues labelled bug in acme/app and ask Ana before a pull request is opened"}
+```
+
+```json
+{
+  "id": "14995f86-3e85-489a-b625-98f45fa55562",
+  "state": "working",
+  "sentence": "Sensei is drafting the line.",
+  "said": "Fix issues labelled bug in acme/app and ask Ana before a pull request is opened",
+  "cost_usd": null,
+  "line": null,
+  "people": null
+}
+```
+
+Refused before Sensei is asked for anything: 400 `bad_sentence` for no sentence or one that is too long, 409 `draft_working` while a draft is being made for the same person, 403 `role_cannot_start` on one machine when the role on Sensei cannot start work, 409 `kept_in_git` where the lines are kept in a repository.
+
+```json
+{"error": {"code": "bad_sentence", "sentence": "That is too long for one sentence. Keep it to 500 characters."}}
+```
+
+When Sensei does not take the run the answer is 503 `sensei_unreachable` or 502 `sensei_<code>`, with one sentence that ends with what there is instead, and no draft is held.
+
+```json
+{"error": {"code": "sensei_unreachable", "sentence": "Genba cannot reach Sensei, so it cannot draft a line now. Pick a starting point below."}}
+```
+
+### GET /api/drafts/:id
+
+The draft of the one who asks. While `state` is `working`, Genba asks Sensei how the run is doing, at most once a second, so a page reads this every second or two until the state changes. After 90 seconds Genba stops the run, and the draft stays `working` with "Genba is stopping the draft." until Sensei says the run has stopped, for 10 seconds at most. A run that waits for a computer for more than 10 seconds says so in `sentence`. Anyone else's draft, and one Genba no longer holds, is 404 `not_found`.
+
+`state` is `working`, `drafted`, `refused` (the sentence is not about a line) or `failed` (Sensei could not draft it, stopped it at its limit, had no computer free, took too long, or handed back something Genba could not read). `sentence` says which, in one sentence. `cost_usd` is what the run cost, once it ended.
+
+`line` is there when `state` is `drafted`. Every value in it passed Genba's checks: `repo` is connected and a line can start from it, or it is null. `label` is the label that starts the line, or null for by hand. `asks` is a person of the project who can answer, or null. `level` is `proposes` or `asks`, or null for a shape that changes no repository. `limits` are never above what a new line of that shape starts with. `filled` lists the parts the sentence filled in, and `notes` what Genba could not work out, one sentence for a part. The parts are `repo`, `starts`, `does`, `asks`, `may` and `limits`.
+
+```
+GET /api/drafts/14995f86-3e85-489a-b625-98f45fa55562
+```
+
+```json
+{
+  "id": "14995f86-3e85-489a-b625-98f45fa55562",
+  "state": "drafted",
+  "sentence": "Nothing is saved yet. Look at what is marked before you try it.",
+  "said": "Fix issues labelled bug in acme/app and ask Ana before a pull request is opened",
+  "cost_usd": 0.02,
+  "line": {
+    "shape": "fix-it",
+    "name": "Issues to pull requests",
+    "repo": "acme/app",
+    "label": "bug",
+    "asks": null,
+    "level": "asks",
+    "limits": {"at_once": 3, "a_day": 25, "a_month": null, "an_item": 4},
+    "filled": ["repo", "starts", "does", "may"],
+    "notes": [
+      {"part": "asks", "sentence": "On this machine the line asks you. A name counts when Genba runs on a server."}
+    ]
+  },
+  "people": null
+}
+```
+
+On a server `people` lists who can be asked, so a page can offer someone else than the draft named. Here the sentence asked to merge and gave a limit below the usual one.
+
+```json
+{
+  "id": "578a8c62-68e2-4b20-b507-99c8f97b5714",
+  "state": "drafted",
+  "sentence": "Nothing is saved yet. Look at what is marked before you try it.",
+  "said": "Reproduce bugs labelled bug in acme/app, ask Dara, merge them, at most $10 a day",
+  "cost_usd": 0.02,
+  "line": {
+    "shape": "reproduce-first",
+    "name": "Bugs reproduced first",
+    "repo": "acme/app",
+    "label": "bug",
+    "asks": {"id": "00000000-0000-4000-8000-000000000002", "name": "Dara Okafor"},
+    "level": "asks",
+    "limits": {"at_once": 3, "a_day": 10, "a_month": null, "an_item": 4},
+    "filled": ["repo", "starts", "does", "asks", "limits"],
+    "notes": [
+      {"part": "may", "sentence": "Merging is not in this version of Genba. The line asks a person, and a person merges."}
+    ]
+  },
+  "people": [
+    {"id": "00000000-0000-4000-8000-00000000a11a", "name": "Ana Lima"},
+    {"id": "00000000-0000-4000-8000-000000000002", "name": "Dara Okafor"},
+    {"id": "00000000-0000-4000-8000-000000000003", "name": "Sam Reed"}
+  ]
+}
+```
+
+A sentence that is not about a line:
+
+```json
+{
+  "id": "0b0c6a55-6f0e-4f4b-9d0f-3a1d0a7a2c11",
+  "state": "refused",
+  "sentence": "That does not read as a line of work. Say where the work comes from and what to do with it.",
+  "said": "What is the weather in Lisbon tomorrow?",
+  "cost_usd": 0.02,
+  "line": null,
+  "people": null
+}
+```
+
+A line is made from a draft with `POST /api/lines`, with the parts as the person left them and the draft's id in `draft`.
+
+### DELETE /api/drafts/:id
+
+Drops the draft of the one who asks. A run still at work on it is stopped. Answers as `GET /api/drafts` does, with no draft.
+
+```
+DELETE /api/drafts/14995f86-3e85-489a-b625-98f45fa55562
+```
+
+```json
+{
+  "can": true,
+  "sentence": "Sensei stops a draft at $0.25.",
+  "at_most_usd": 0.25,
+  "longest": 500,
+  "draft": null
 }
 ```
 
@@ -1492,7 +1673,7 @@ POST /api/lines/issues-to-pull-requests/on
 
 The status is 409.
 
-Also refused with 409 `cannot_turn_on` and the first blocker of the plan, and with 422 `line_has_problems`.
+Also refused with 409 `cannot_turn_on` and the first blocker of the plan, and with 422 `line_has_problems`. A line that names who is asked is refused with 409 `cannot_ask` when Sensei cannot ask that person any more and Genba had not seen it yet: "Sensei cannot ask someone this line names: they left the project, or their role can no longer answer. The line on Sensei is as it was. Look at the plan again."
 
 ### POST /api/lines/:line/off
 

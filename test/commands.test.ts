@@ -102,8 +102,8 @@ describe("reading the new commands", () => {
     [["may", "a-line", "lower", "merges"], "Say which level to lower it to: proposes, asks, draft, opens, merge."],
     [["may", "a-line", "lower", "asks", "now"], "Say which level to lower it to: proposes, asks, draft, opens, merge."],
     [["may", "a-line", "--yes"], "genba may <line> only looks. --yes goes with accept, lower and raise."],
-    [["status", "--yes"], "--yes goes with genba push, genba try and genba may."],
-    [["resume", "a-line", "--yes"], "--yes goes with genba push, genba try and genba may."],
+    [["status", "--yes"], "--yes goes with genba push, genba try, genba may and genba draft."],
+    [["resume", "a-line", "--yes"], "--yes goes with genba push, genba try, genba may and genba draft."],
     [["may", "a-line", "accept", "--demo"], "A demo has nothing on Sensei to act on. Leave out --demo."],
   ])("says in one sentence what it could not read in %j", (typed, problem) => {
     expect(parseArgs(typed)).toEqual({ problem });

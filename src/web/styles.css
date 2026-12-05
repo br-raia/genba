@@ -376,6 +376,35 @@ button.tp:hover { border-color: #bfbfd0; }
 /* The bar with the page's action stays in view while the steps above it scroll. */
 .trybar.stick { position: sticky; bottom: 12px; z-index: 5; box-shadow: 0 8px 28px rgba(31, 32, 48, .14); }
 .state-said { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+/* A line from a sentence: the box, then the draft as a line with its parts under it. */
+.saying { margin-bottom: 16px; padding: 16px 18px; }
+.saying > h3 { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.say-key { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 550; color: var(--mute); }
+.from { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--work); flex: none; }
+.say-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: start; }
+.say-row textarea { resize: none; min-height: 58px; line-height: 1.45; }
+.say-do { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.say-do [data-cost] { display: inline-flex; align-items: center; gap: 5px; }
+.saying .problem, .saying .lacks { margin: 10px 0 0; }
+.say-state { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 12px 0 0; font-weight: 550; }
+.say-turn { display: inline-grid; place-items: center; width: 16px; height: 16px; }
+.say-state .lnk { margin-left: auto; font-weight: 550; }
+.say-state .mute { font-weight: 400; }
+.say-pic { margin-top: 10px; border: 1px solid #ececf1; border-radius: 14px; background: #fcfcfe; overflow: hidden; min-width: 0; }
+.say-pic svg { display: block; }
+.parts { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr) minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1.3fr) minmax(0, 1.15fr); gap: 10px; margin-top: 12px; align-items: start; }
+.part { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.part .pw { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 650; color: var(--soft); }
+.part .input { width: 100%; min-width: 0; font-size: 13.5px; padding: 7px 10px; }
+.part[data-from] .input { border-color: var(--work-edge); background: #f7f6ff; }
+.part.noted .input { border-color: var(--ask-edge); }
+.part em { font-style: normal; font-size: 11.5px; line-height: 1.4; color: var(--ask-ink); }
+.amts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.amt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.amt .input { padding-left: 6px; padding-right: 4px; text-align: center; }
+.amt span { font-size: 10.5px; color: var(--mute); text-align: center; white-space: nowrap; }
+@media (max-width: 1140px) { .parts { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
 @media (max-width: 1140px) { .steps { gap: 12px; } .stp { padding: 14px 14px 12px; } }
 
 /* ------------------------------------------------ 5 the try */

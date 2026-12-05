@@ -27,7 +27,7 @@ describe("what this Sensei can do", () => {
   it("finds every ability on a Sensei that has them all", async () => {
     const fake = fakeWith();
     const have = await detect(clientFor(fake));
-    expect(have).toEqual({ step_policy: true, sources: true, rules: true, whoami: true, pull_request_fate: null, usage_events: true, ask_someone: true, merge: null });
+    expect(have).toEqual({ step_policy: true, sources: true, rules: true, whoami: true, pull_request_fate: null, usage_events: true, ask_someone: true, merge: null, asks_policy: true });
   });
 
   it.each([
@@ -42,7 +42,9 @@ describe("what this Sensei can do", () => {
     const engine = engineFor(fake);
     await engine.connect();
     const missing = abilities(engine.ctx).abilities.filter((ability) => ability.have === false);
-    expect(missing).toEqual([{ id, have: false, sentence }]);
+    // A step's policy is where a line's `asks` goes: a Sensei without the one has not got the other.
+    const too = id === "step_policy" ? [{ id: "asks_policy", have: false, sentence: "This Sensei cannot ask the person a line names by itself yet, so Genba asks them, which it does only while it runs." }] : [];
+    expect(missing).toEqual([{ id, have: false, sentence }, ...too]);
     expect(abilities(engine.ctx).abilities.filter((ability) => ability.have === true).every((ability) => ability.sentence === "")).toBe(true);
   });
 
@@ -64,7 +66,7 @@ describe("what this Sensei can do", () => {
     const fake = fakeWith();
     fake.down = true;
     const have = await detect(clientFor(fake));
-    expect(describeAbilities(have).map((ability) => ability.have)).toEqual([null, null, null, null, null, null, null, null]);
+    expect(describeAbilities(have).map((ability) => ability.have)).toEqual([null, null, null, null, null, null, null, null, null]);
     expect(describeAbilities(have)[1].sentence).toBe("Genba could not check whether this Sensei shows what waits in a repository.");
   });
 });

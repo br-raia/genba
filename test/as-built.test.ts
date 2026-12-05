@@ -82,9 +82,9 @@ describe("a step's policy, as built", () => {
     expect(await check({ policy: { draft: true, closes: "$input.issue.number" } })).toBeUndefined();
     expect(await check({ policy: { pr: 12, branch: "x" } })).toBe('steps[0].policy: with "pr" there is no "branch", because a run on a pull request pushes to its branch.');
     expect(await check({ policy: { branch: 12 as unknown as string } })).toBe('steps[0].policy: "branch" must be text.');
-    expect(await check({ policy: { dry_run: true } as never })).toBe("steps[0].policy: dry_run is the request's to say, not a step's.");
+    expect(await check({ policy: { dry_run: true } as never })).toBe("steps[0].policy: unknown key 'dry_run'. Known: draft, closes, branch, pr, approve_before_push, open_pr, asks");
     expect(await check({ policy: { closes: "$later.output.n" } })).toMatch(/^steps\[0\]\.policy: /);
-    expect(await check({ agent: "reads", policy: { draft: true } })).toBe("steps[0].policy: only a step whose agent changes a repository takes a policy.");
+    expect(await check({ agent: "reads", policy: { draft: true } })).toBe("steps[0].policy: policy says how a change to a repository is handed over: it goes on a step whose agent has a repo");
   });
 
   it("leaves out a key whose value resolves to nothing, and does not fail the step", async () => {

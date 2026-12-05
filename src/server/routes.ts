@@ -4,10 +4,11 @@
  */
 import type { Engine } from "../engine/engine.js";
 import { askOptions, askSomeone } from "../actions/ask.js";
+import { draftState, draftsView, dropDraft, startDraft } from "../actions/draft.js";
 import { answerItem, cancelItem, mustItem, sayOutcome, sayToItem, sendItem } from "../actions/items.js";
 import {
   changeLimits,
-  createLine,
+  makeLine,
   mustLine,
   pauseLine,
   planLine,
@@ -170,9 +171,14 @@ export const ROUTES: Route[] = [
   }),
 
   route("GET", "/api/floor", "see", ({ engine, query }) => floor(engine.ctx, { ...page(query), state: text(query, "state"), q: text(query, "q") })),
+  // A line drafted from a sentence. Only who may make a line has one drafted, and a draft is shown to nobody else.
+  route("GET", "/api/drafts", "change", ({ engine }) => draftsView(engine)),
+  route("POST", "/api/drafts", "change", ({ engine, body }) => startDraft(engine, body as never)),
+  route("GET", "/api/drafts/:id", "change", ({ engine, params }) => draftState(engine, params[0])),
+  route("DELETE", "/api/drafts/:id", "change", ({ engine, params }) => dropDraft(engine, params[0])),
   route("GET", "/api/shapes", "see", () => SHAPES),
   route("GET", "/api/shapes/:shape/estimate", "see", ({ params, query }) => shapeEstimate(params[0], Number(query.get("items") ?? 1))),
-  route("POST", "/api/lines", "change", ({ engine, body }) => lineDetail(engine.ctx, createLine(engine, body as never))),
+  route("POST", "/api/lines", "change", async ({ engine, body }) => lineDetail(engine.ctx, await makeLine(engine, body as never))),
   route("GET", "/api/lines/:line", "see", ({ engine, params }) => lineDetail(engine.ctx, mustLine(engine, params[0]))),
   route("DELETE", "/api/lines/:line", "change", ({ engine, params }) => removeLine(engine, params[0])),
   route("GET", "/api/lines/:line/file", "see", ({ engine, params }) => lineFile(engine.ctx, mustLine(engine, params[0]).id)),

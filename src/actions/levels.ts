@@ -19,7 +19,7 @@ import { look, plan, push, type OnSensei } from "../lines/plan.js";
 import { parseLine } from "../lines/schema.js";
 import { Refusal } from "../refusal.js";
 import { WITHOUT } from "../sensei/abilities.js";
-import { mustLine, newestOnSensei } from "./lines.js";
+import { freshPeople, mustLine, newestOnSensei } from "./lines.js";
 
 const ANSWERED = "This offer was answered already, or taken back. Look at the line again.";
 
@@ -89,6 +89,7 @@ async function prepare(engine: Engine, id: string, to: unknown): Promise<Ready> 
   const { ctx } = engine;
   const client = ctx.must();
   if (ctx.have.step_policy === null || ctx.have.rules === null) await engine.abilities();
+  await freshPeople(engine, id);
   const line = mustLine(engine, id);
   const from = levelNow(line);
   if (!from) throw new Refusal("no_levels", "This line changes no repository, so there is nothing to allow it.", 409);
@@ -110,7 +111,7 @@ async function prepare(engine: Engine, id: string, to: unknown): Promise<Ready> 
   if (!parsed.line || levelOf(parsed.line) !== to) {
     throw new Refusal("level_not_written", "Genba could not write this level into the line's file. Change the file by hand.", 422, parsed.problems);
   }
-  const compiled = compile(parsed.line, { step_policy: ctx.stepPolicy });
+  const compiled = compile(parsed.line, ctx.compileFor(id, parsed.line));
   const sensei = await look(client, compiled, ctx.have);
   const made = plan(compiled, sensei, ctx.have);
   return {

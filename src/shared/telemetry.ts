@@ -28,6 +28,7 @@ export const EVENT_KINDS = [
   "revert.seen",
   "command.used",
   "line.tried",
+  "line.drafted",
   "item.sent",
   "item.answered",
   "item.asked",

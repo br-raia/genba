@@ -9,6 +9,7 @@ import type { Definition, PullRequest, Repo, Run, RunEvent, RunItem } from "../s
 import { isFinished } from "../sensei/types.js";
 import { createHash } from "node:crypto";
 import { Clock } from "./clock.js";
+import { draftScript } from "./draft.js";
 
 /** A commit in full, as GitHub names one: forty letters of hex that begin with the short name a run gives. */
 export function fullSha(short: string): string {
@@ -36,6 +37,8 @@ export interface Parts {
   merge: boolean;
   /** `because` on `merge`: why an allowance lapsed or was refused, as a code. Off: a Sensei from before that key. */
   merge_because: boolean;
+  /** `asks` in a run's policy, on a rule and on a step: Sensei asks that person itself when the run waits. */
+  asks_policy: boolean;
 }
 
 export const ALL_PARTS: Parts = {
@@ -48,6 +51,7 @@ export const ALL_PARTS: Parts = {
   people: true,
   merge: true,
   merge_because: true,
+  asks_policy: true,
 };
 
 export interface ScriptFile {
@@ -72,6 +76,19 @@ export interface StepScript {
   summary?: string;
   /** Fields of the output, by name. */
   output?: Record<string, unknown>;
+  /**
+   * What the model hands in, whatever shape the definition asks for. Sensei
+   * holds it against the shape: one that does not fit is sent back to the
+   * model, and a model that never hands in one that fits uses up its steps,
+   * so the run fails with `budget_steps` and has no output.
+   */
+  raw?: unknown;
+  /**
+   * With `raw`: the output is handed back as it is, unchecked. The Sensei
+   * Genba was held against never does this. It is here so that Genba's own
+   * check of what comes back is tested too.
+   */
+  unchecked?: boolean;
   evidence?: string[];
   not_sure?: string[];
   files?: ScriptFile[];
@@ -151,6 +168,8 @@ export interface Kept {
   summary: { id: string; status: string; runs?: string[]; output?: unknown }[];
   /** The address of the pull request it opened or worked on. */
   pull: string | null;
+  /** When it last began to work, on the fake's clock. */
+  working_since?: number;
   /** The child whose wait the parent has already written a `waiting` event for. */
   told_waiting: string | null;
   rule_id: string | null;
@@ -197,6 +216,12 @@ export class World {
   readonly order: string[] = [];
   /** The runs with no parent that have not finished. */
   readonly open = new Set<string>();
+  /**
+   * Every computer is taken. Sensei has four on a host, and a run that
+   * needs one stays queued until one is free, for as long as that takes.
+   * A run with steps holds none.
+   */
+  computers_full = false;
   readonly events = new Map<string, RunEvent[]>();
   readonly pulls = new Map<string, Pull>();
   readonly scripts = new Map<string, StepScript>();
@@ -250,8 +275,22 @@ export class World {
     return this.agents.get(name)?.versions.at(-1)?.definition;
   }
 
+  /** Why a person cannot be asked: nobody of this account has the id (or they were removed), or their role answers nothing. Null: they can. */
+  cannotAnswer(id: string): "no_person" | "cannot_answer" | null {
+    const found = this.people.find((one) => one.id.toLowerCase() === id.toLowerCase() && !one.removed && !one.account);
+    if (!found) return "no_person";
+    return found.role === "admin" || found.role === "developer" ? null : "cannot_answer";
+  }
+
   /** What an agent with no script of its own does. The demo sets it, so a line made in it has work to show. */
   unscripted: ((kind: "agent" | "repo" | "steps", issue: number | null) => StepScript) | undefined;
+
+  /**
+   * What a run of a definition sent with the request does: the definition
+   * has no name, so no script is kept under one. Genba sends one such run,
+   * to draft a line from a sentence.
+   */
+  oneOff: (input: Record<string, unknown>) => StepScript = draftScript;
 
   /** The script for a station's agent on an item: the item's own, else the agent's, else nothing set. */
   script(agent: string, issue: number | null, kind: "agent" | "repo" | "steps" = "agent"): StepScript {
@@ -281,6 +320,8 @@ export class World {
       run.merge = pull?.allowance ? this.sayMerge(pull.allowance) : null;
       run.reverted = pull?.reverted ? { ...pull.reverted } : null;
     }
+    // A queued run that needs a computer says what it waits on. A run with steps holds none.
+    if (run.status === "queued" && kept.kind !== "steps") run.waiting_on = "computer";
     if (withSteps && kept.kind === "steps") {
       run.steps = Object.values(kept.children).map((id) => this.public(this.runs.get(id) as Kept));
     }

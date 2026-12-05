@@ -35,6 +35,10 @@ export interface Pushed {
   stations: StationRef[];
   request: Compiled["request"];
   takes_issue: boolean;
+  /** Who Sensei asks at each step, as it was sent: by the step's id. Left out when nobody is. */
+  asks?: Record<string, string>;
+  /** The digest with nobody asked. Left out when nobody is: it is the digest then. */
+  base?: string;
 }
 
 /** One time a line stopped itself. */

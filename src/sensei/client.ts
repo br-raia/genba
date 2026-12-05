@@ -27,6 +27,7 @@ import type {
   SourceItem,
   SourceItemFull,
   SourceShape,
+  StartOnce,
   StartRun,
   TryResult,
 } from "./types.js";
@@ -164,6 +165,11 @@ export class SenseiClient {
   // ---------------------------------------------------------------- writes
 
   start(body: StartRun): Promise<Run> {
+    return this.#write(() => this.#sdk.request<Run>("POST", "/v1/runs", { body }));
+  }
+
+  /** Runs a definition once. It is sent whole and has no name, so nothing is saved on Sensei. */
+  startOnce(body: StartOnce): Promise<Run> {
     return this.#write(() => this.#sdk.request<Run>("POST", "/v1/runs", { body }));
   }
 

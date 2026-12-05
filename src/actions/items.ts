@@ -143,7 +143,10 @@ export async function cancelItem(engine: Engine, id: string): Promise<ItemDone> 
   const run = await ctx.write((client) => client.cancel(id));
   ctx.telemetry.record("item.cancelled", { line: item.line, run_id: id, station: item.station });
   const now = (await refreshed(engine, id, run)) ?? item;
-  return { ok: true, item: brief(now), sentence: now.state === "cancelled" ? "The item was cancelled." : "The item had already finished." };
+  // Sensei cancels at once what is queued, waits, or is between two steps. What is at work it only tells to stop:
+  // the run stays `running` with this error until its next step, and is cancelled then.
+  const stopping = run.status === "running" && run.error === "cancel_requested";
+  return { ok: true, item: brief(now), sentence: now.state === "cancelled" ? "The item was cancelled." : stopping ? "Sensei is stopping the item." : "The item had already finished." };
 }
 
 /** A person says what became of an item's pull request. Only for when Sensei cannot say. */

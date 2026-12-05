@@ -9,12 +9,14 @@ import type { KnownLine } from "../engine/context.js";
 import type { Engine } from "../engine/engine.js";
 import { count, money } from "../floor/lines.js";
 import { tryView } from "../floor/pages.js";
+import type { Pushed } from "../data/state.js";
+import { baseOf, type Compiled } from "../lines/compile.js";
 import { look, push } from "../lines/plan.js";
 import { SHAPES } from "../lines/shapes.js";
 import { notFound, Refusal } from "../refusal.js";
 import { toProblem } from "../sensei/errors.js";
 import { issueInput } from "./items.js";
-import { mustLine } from "./lines.js";
+import { freshPeople, mustLine } from "./lines.js";
 
 /** Sensei's own limit for an item when a line sets none. */
 const SENSEI_ITEM_USD = 5;
@@ -49,6 +51,12 @@ export function shapeEstimate(shape: string, items: unknown): TryEstimate {
   return ceiling(items, found.limits.an_item ?? SENSEI_ITEM_USD, null);
 }
 
+/** Why a line that is on cannot be tried: what Sensei has of it is not what would be saved now. */
+function changed(pushed: Pushed | null | undefined, compiled: Compiled): Refusal {
+  const asksOnly = pushed !== null && pushed !== undefined && baseOf(compiled) === baseOf(pushed);
+  return new Refusal("line_changed", asksOnly ? "Sensei does not have who this line asks as it is now. Turn it on again or turn it off, then try it." : "The file changed since the line was turned on. Turn it on again or turn it off, then try it.", 409);
+}
+
 export async function tryLine(engine: Engine, id: string, request: TryRequest): Promise<TryStarted> {
   const { ctx } = engine;
   const client = ctx.must();
@@ -65,11 +73,13 @@ export async function tryLine(engine: Engine, id: string, request: TryRequest): 
   if (request.estimate_only === true) return { estimate: cost, try_id: null, sentence: cost.sentence };
 
   // A try saves the stations on Sensei. On a line that is on, that would change what the line does.
-  if (line.record.on && line.record.pushed?.digest !== line.compiled.digest) {
-    throw new Refusal("line_changed", "The file changed since the line was turned on. Turn it on again or turn it off, then try it.", 409);
-  }
+  if (line.record.on && line.record.pushed?.digest !== line.compiled.digest) throw changed(line.record.pushed, line.compiled);
   if (ctx.have.step_policy === null) await engine.abilities();
+  // The stations are saved with the people the line names as they are now. A try itself asks none of them:
+  // it pushes nothing, so no change of it waits for anyone.
+  await freshPeople(engine, id);
   const compiled = mustLine(engine, id).compiled ?? line.compiled;
+  if (line.record.on && line.record.pushed?.digest !== compiled.digest) throw changed(line.record.pushed, compiled);
   const now = ctx.now().toISOString();
   const sensei = await look(client, compiled, ctx.have);
   const saved = await push(client, compiled, sensei, ctx.have, now, false);

@@ -103,7 +103,7 @@ export interface SignedIn extends Done {
 
 // ---------------------------------------------------------------- abilities
 
-export type AbilityId = "step_policy" | "sources" | "rules" | "whoami" | "pull_request_fate" | "usage_events" | "ask_someone" | "merge";
+export type AbilityId = "step_policy" | "sources" | "rules" | "whoami" | "pull_request_fate" | "usage_events" | "ask_someone" | "merge" | "asks_policy";
 
 export interface Ability {
   id: AbilityId;
@@ -808,6 +808,76 @@ export interface NewLineRequest {
   repo: string;
   starts_when: { issue_labeled: string } | { schedule: string; timezone?: string } | { by_hand: true };
   limits?: Partial<{ at_once: number; a_day: number | null; a_month: number | null; an_item: number | null }>;
+  /**
+   * What the line may do when it is made. Left out: what the shape says.
+   * A new line is never made above `asks`: more is offered once its work holds up.
+   */
+  level?: "proposes" | "asks";
+  /** Who the line asks: a person's id on Sensei. Only on a server. */
+  asks?: string | null;
+  /** The draft this line is kept from, so Genba can note that it was kept. Nothing is read from the draft. */
+  draft?: string;
+}
+
+// ---------------------------------------------------------------- a line drafted from a sentence
+
+/** A part of a drafted line. */
+export type DraftPart = "repo" | "starts" | "does" | "asks" | "may" | "limits";
+
+export type DraftState = "working" | "drafted" | "refused" | "failed";
+
+/** The line a draft came to. Every value passed Genba's own checks: none is the model's word alone. */
+export interface DraftLine {
+  shape: ShapeId;
+  name: string;
+  /** Null when the sentence names no repository this Genba has. */
+  repo: string | null;
+  /** The label that starts the line. Null: it starts by hand. */
+  label: string | null;
+  /** Who is asked. Null: nobody is named. */
+  asks: { id: string; name: string } | null;
+  /** Null for a line that changes no repository: there is nothing to allow. */
+  level: "proposes" | "asks" | null;
+  limits: Limits;
+  /** The parts the sentence filled in. The others are what a line starts with. */
+  filled: DraftPart[];
+  /** What Genba could not work out, or left out: one sentence beside the part it is about. */
+  notes: { part: DraftPart; sentence: string }[];
+}
+
+/** `POST /api/drafts` and `GET /api/drafts/:id` */
+export interface DraftView {
+  id: string;
+  state: DraftState;
+  /** One sentence for the state: what is missing, why there is no draft, or that nothing is saved yet. */
+  sentence: string;
+  /** What the person typed. Only they are shown it. */
+  said: string;
+  /** What the draft cost on Sensei. Null until Sensei says. */
+  cost_usd: number | null;
+  /** Null unless `state` is "drafted". */
+  line: DraftLine | null;
+  /** On a server, beside a drafted line: the people of the project who can be asked. Null on one machine. */
+  people: { id: string; name: string }[] | null;
+}
+
+/** `GET /api/drafts` */
+export interface DraftsView {
+  /** False when a line cannot be drafted for this person. `sentence` says why. */
+  can: boolean;
+  /** What a draft costs, or why there is none. */
+  sentence: string;
+  /** Sensei stops a draft at this much, in dollars. */
+  at_most_usd: number;
+  /** The longest sentence taken, in characters. */
+  longest: number;
+  /** The draft this person asked for last, while Genba holds it. */
+  draft: DraftView | null;
+}
+
+/** `POST /api/drafts` */
+export interface DraftRequest {
+  sentence: string;
 }
 
 export interface PlanStep {

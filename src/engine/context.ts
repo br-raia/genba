@@ -13,11 +13,12 @@ import type { Line, Problem } from "../shared/lines.js";
 import { DataFolder, type LineRecord } from "../data/state.js";
 import type { KeptPeople } from "../floor/people.js";
 import { FloorStore } from "../floor/store.js";
-import { compile, type Compiled, type StationRef } from "../lines/compile.js";
+import { compile, type Compiled, type CompileFor, type StationRef } from "../lines/compile.js";
 import { LinesFolder } from "../lines/folder.js";
 import { lineAgent } from "../lines/names.js";
+import { stepAsks, waitsAt } from "../lines/who.js";
 import { notSignedIn, Refusal } from "../refusal.js";
-import { NOTHING_KNOWN, type Have } from "../sensei/abilities.js";
+import { describe, NOTHING_KNOWN, type Have } from "../sensei/abilities.js";
 import type { SenseiClient } from "../sensei/client.js";
 import type { Agent, Me, Repo, Rule, Source } from "../sensei/types.js";
 import type { Env } from "../signin/config.js";
@@ -103,7 +104,7 @@ export class Context {
   /** For each line: what is being done to it now, so the next thing waits its turn. */
   #turns = new Map<string, Promise<unknown>>();
 
-  #compiled = new Map<string, { text: string; policy: boolean; compiled: Compiled }>();
+  #compiled = new Map<string, { text: string; for: string; compiled: Compiled }>();
 
   constructor(options: ContextOptions) {
     this.dir = options.dir;
@@ -174,11 +175,37 @@ export class Context {
     return this.have.step_policy !== false;
   }
 
+  /**
+   * Who Sensei is told to ask at each step of a line, and what to say when
+   * it is not told. Only on a server, for a line that names someone, and
+   * only where Sensei asks by itself. While Genba does not know that, or
+   * has not read the people, what was sent last stands: a line does not
+   * read as changed because Sensei could not be reached.
+   */
+  #asks(id: string, line: Line): { asks: Record<string, string>; note?: string } {
+    if (!this.team || !line.asks?.length) return { asks: {} };
+    const can = this.stepPolicy ? this.have.asks_policy : false;
+    if (can === true && this.people) return { asks: stepAsks(this, line) };
+    const note = can === true ? undefined : describe(this.have).find((one) => one.id === "asks_policy")?.sentence;
+    if (can === false) return { asks: {}, note };
+    const steps = new Set(waitsAt(line).map((one) => one.step));
+    const sent = Object.entries(this.data.line(id).pushed?.asks ?? {}).filter(([step]) => steps.has(step));
+    return { asks: Object.fromEntries(sent), note };
+  }
+
+  /** What a line of this Genba is compiled for: the Sensei there is, and who it asks. */
+  compileFor(id: string, line: Line): CompileFor {
+    const { asks, note } = this.#asks(id, line);
+    return { step_policy: this.stepPolicy, ...(Object.keys(asks).length > 0 ? { asks } : {}), ...(note ? { asks_note: note } : {}) };
+  }
+
   #compile(id: string, text: string, line: Line): Compiled {
     const kept = this.#compiled.get(id);
-    if (kept && kept.text === text && kept.policy === this.stepPolicy) return kept.compiled;
-    const compiled = compile(line, { step_policy: this.stepPolicy });
-    this.#compiled.set(id, { text, policy: this.stepPolicy, compiled });
+    const sensei = this.compileFor(id, line);
+    const key = JSON.stringify(sensei);
+    if (kept && kept.text === text && kept.for === key) return kept.compiled;
+    const compiled = compile(line, sensei);
+    this.#compiled.set(id, { text, for: key, compiled });
     return compiled;
   }
 

@@ -10,6 +10,7 @@ import type { LevelChange, OfferRecord, StopRecord } from "../data/state.js";
 import type { Context, KnownLine } from "../engine/context.js";
 import { levelOf } from "../lines/levels.js";
 import { drift } from "../lines/plan.js";
+import { baseOf } from "../lines/compile.js";
 import { WITHOUT } from "../sensei/abilities.js";
 import { repoCanMerge } from "../sensei/merge.js";
 import { fateOf } from "./read.js";
@@ -149,7 +150,7 @@ export function mayOffer(ctx: Context, line: KnownLine, stand: Standing): boolea
     // Offered only where a merge could be allowed: this Sensei merges, says what became of pull requests, and the repository is not switched off.
     if (!stand.countable || ctx.have.merge !== true || mergingOf(ctx, line).can === false) return false;
   } else if (ctx.have.step_policy !== true) return false;
-  const sync = drift(line.record.pushed, line.compiled?.digest ?? null, ctx.lists, line.record.on, line.parent);
+  const sync = drift(line.record.pushed, line.compiled?.digest ?? null, ctx.lists, line.record.on, line.parent, line.compiled ? baseOf(line.compiled) : null);
   return sync.state === "in_sync" && stand.numbers.in_a_row >= stand.after;
 }
 

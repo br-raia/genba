@@ -1,26 +1,46 @@
 /**
  * Start a line: what Genba found, where the work comes from, what the line
  * does, then a try on up to five real issues before anything is turned on.
+ *
+ * A sentence is one more way in: Genba drafts the line from it, and the
+ * draft fills in the same steps. The line is made the same way either way.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { LineDetail, NewLineRequest, Page, Shape, SourceItem, SourceShape, SourcesResponse, SourceView, TryEstimate, TryStarted } from "../../shared/api.js";
-import { withQuery } from "../api.js";
+import type {
+  DraftLine,
+  DraftPart,
+  DraftsView,
+  DraftView,
+  LineDetail,
+  NewLineRequest,
+  Page,
+  Shape,
+  SourceItem,
+  SourceShape,
+  SourcesResponse,
+  SourceView,
+  TryEstimate,
+  TryStarted,
+} from "../../shared/api.js";
+import { LINE_NAMES } from "../../shared/draft.js";
+import { withQuery, write } from "../api.js";
 import { useAct, useApp, useLacks, useRead, useWidth } from "../ctx.js";
 import { C, Glyph, MarkSvg, MiniLine } from "../draw.js";
-import { count, money } from "../lib/format.js";
+import { count, draftNow, money } from "../lib/format.js";
 import { to } from "../lib/route.js";
 import { Help, Lacks, Loading, Pager, ProblemLine } from "../ui.js";
 import { Head, PlanDialog } from "./parts.js";
+import { extraForShape, marksLeft, repoOfDraft, requestOfDraft, type DraftExtra } from "../lib/draft.js";
+import { DraftCard, type Drafted } from "./StartDraft.js";
 
 const enc = encodeURIComponent;
 const MOST = 5;
 const PAGE = 20;
+/** How often the page asks how a draft is doing while Sensei makes it. */
+const DRAFT_EVERY_MS = 1500;
 
-const NAMES: Record<string, string> = {
-  "fix-it": "Issues to pull requests",
-  "reproduce-first": "Bugs reproduced first",
-  "only-sort": "Issues sorted",
-};
+const NAMES: Record<string, string> = LINE_NAMES;
+
 
 function Ok() {
   return (
@@ -118,8 +138,22 @@ export function StartPage() {
   const made = useRef<{ key: string; id: string } | null>(null);
   const act = useAct();
 
+  // A line from a sentence: what was typed, the draft, and the parts of it the steps have no field for.
+  const drafts = useRead<DraftsView>("/api/drafts", []);
+  const [typed, setTyped] = useState("");
+  const [draft, setDraft] = useState<DraftView | null>(null);
+  const [extra, setExtra] = useState<DraftExtra | null>(null);
+  /** True when a draft named no repository this Genba has: none is picked until the person picks one. */
+  const [unpicked, setUnpicked] = useState(false);
+  /** The parts the person changed since the draft: they are theirs now, and are not marked. */
+  const [touched, setTouched] = useState<ReadonlySet<DraftPart>>(new Set());
+  /** The name of the line made from the draft, once one was. */
+  const [saved, setSaved] = useState<string | null>(null);
+  const drafting = useAct();
+  const going = useRead<DraftView>(draft?.state === "working" ? `/api/drafts/${enc(draft.id)}` : null, []);
+
   const usable = useMemo(() => (sources.data?.sources ?? []).filter((one) => one.can.start), [sources.data]);
-  const source = (sources.data?.sources ?? []).find((one) => one.id === sourceId) ?? usable[0] ?? null;
+  const source = unpicked ? null : ((sources.data?.sources ?? []).find((one) => one.id === sourceId) ?? usable[0] ?? null);
   const shape = (shapes.data ?? []).find((one) => one.id === shapeId) ?? shapes.data?.[0] ?? null;
   const labels = useRead<SourceShape>(source ? `/api/sources/${enc(source.id)}/shape` : null, ["sources"]);
   const have = sources.data?.have !== false;
@@ -133,18 +167,111 @@ export function StartPage() {
   // Issues picked in one repository are not issues of another.
   useEffect(() => setPicked([]), [source?.id]);
 
+  /** Puts a drafted line into the steps. Every value in it passed Genba's checks on the way here. */
+  const take = (found: DraftView): void => {
+    setDraft(found);
+    const line: DraftLine | null = found.state === "drafted" ? found.line : null;
+    if (!line) return;
+    setSaved(null);
+    setTouched(new Set());
+    setShapeId(line.shape);
+    setName(null);
+    setLabel(line.label ?? "");
+    const repo = repoOfDraft(line, sources.data?.have === false ? null : (sources.data?.sources ?? []));
+    if (repo.source) setSourceId(repo.source);
+    setRepoTyped(repo.typed);
+    setUnpicked(repo.unpicked);
+    setExtra({ draft: found.id, asks: line.asks?.id ?? null, level: line.level, limits: line.limits });
+  };
+
+  // The draft this person asked for last is still theirs after the page is loaded again.
+  const kept = drafts.data?.draft;
+  const restored = useRef(false);
+  useEffect(() => {
+    // Once, and never over what the person did since: a draft they dropped stays dropped.
+    if (!kept || draft || !sources.data || restored.current) return;
+    restored.current = true;
+    setTyped(kept.said);
+    take(kept);
+    // Only when the page first reads it: after that the page holds the draft itself.
+  }, [kept, sources.data]);
+
+  // While Sensei makes the draft, the page asks how it is doing.
+  const { reload: lookAgain } = going;
+  useEffect(() => {
+    if (draft?.state !== "working") return;
+    const timer = window.setInterval(lookAgain, DRAFT_EVERY_MS);
+    return () => window.clearInterval(timer);
+  }, [draft?.state, lookAgain]);
+  useEffect(() => {
+    if (going.data && going.data.state !== "working" && going.data.id === draft?.id && draft.state === "working") take(going.data);
+  }, [going.data]);
+
+  const draftIt = async (): Promise<void> => {
+    // A new draft takes the place of the one before it. What the steps hold stays.
+    restored.current = true;
+    setDraft(null);
+    setExtra(null);
+    setSaved(null);
+    setTouched(new Set());
+    setUnpicked(false);
+    const started = await drafting.run<DraftView>("POST", "/api/drafts", { sentence: typed });
+    if (started) take(started);
+  };
+
+  /** The draft is put away: the steps are as they were before it, and Genba forgets it. */
+  const dropIt = (): void => {
+    // Genba may have forgotten it already. Either way it is gone from here.
+    if (draft) write("DELETE", `/api/drafts/${enc(draft.id)}`).catch(() => undefined);
+    drafting.clear();
+    restored.current = true;
+    setDraft(null);
+    setExtra(null);
+    setSaved(null);
+    setTouched(new Set());
+    setUnpicked(false);
+    setTyped("");
+    setShapeId("fix-it");
+    setLabel(null);
+    setName(null);
+    setRepoTyped("");
+  };
+
+  /** A part of the drafted line was changed by the person: it is theirs now. */
+  const touch = (part: DraftPart): void => setTouched((now) => new Set(now).add(part));
+  const pickShape = (id: string): void => {
+    setShapeId(id);
+    const next = (shapes.data ?? []).find((one) => one.id === id);
+    if (extra && next && next.id !== shape?.id) setExtra(extraForShape(extra, next));
+    if (extra) touch("does");
+  };
+  const pickSource = (id: string): void => {
+    setSourceId(id);
+    setUnpicked(false);
+    if (extra) touch("repo");
+  };
+
   const toggle = (item: SourceItem): void =>
     setPicked((now) => (now.some((one) => one.number === item.number) ? now.filter((one) => one.number !== item.number) : now.length >= MOST ? now : [...now, item]));
 
   /** Makes the line as chosen, once: pressing again with the same choices uses the line already made. */
   const makeLine = async (): Promise<{ id: string; name: string } | null> => {
     if (!shape) return null;
-    const request: NewLineRequest = { shape: shape.id, name: theName, repo, starts_when: theLabel ? { issue_labeled: theLabel } : { by_hand: true } };
+    const request: NewLineRequest = {
+      shape: shape.id,
+      name: theName,
+      repo,
+      starts_when: theLabel ? { issue_labeled: theLabel } : { by_hand: true },
+      // A line that came from a draft keeps what the draft said, as the person left it.
+      ...requestOfDraft(extra),
+    };
     const key = JSON.stringify(request);
     if (made.current?.key === key) return { id: made.current.id, name: theName };
     const line = await act.run<LineDetail>("POST", "/api/lines", request);
     if (!line) return null;
     made.current = { key, id: line.id };
+    // The line is saved now, so the draft no longer says that nothing is.
+    if (extra) setSaved(line.name);
     return { id: line.id, name: line.name };
   };
   const tryIt = async (): Promise<void> => {
@@ -166,10 +293,39 @@ export function StartPage() {
   }
   const ready = shape !== null && theName !== "" && /^[\w.-]+\/[\w.-]+$/.test(repo);
   const person = session.person?.name;
+  const line: Drafted | null =
+    draft?.state === "drafted" && draft.line && extra && shape
+      ? {
+          shapes: shapes.data,
+          shape,
+          sources: have ? sources.data.sources : null,
+          source,
+          repoTyped,
+          label: label ?? shape.label,
+          labels: (labels.data?.labels ?? []).map((one) => one.name),
+          people: draft.people,
+          asks: extra.asks,
+          level: extra.level,
+          limits: extra.limits,
+          ...marksLeft(draft.line, touched),
+          saved,
+          change: (part, to) => {
+            touch(part);
+            if (to.source !== undefined) pickSource(to.source);
+            if (to.repoTyped !== undefined) setRepoTyped(to.repoTyped);
+            if (to.label !== undefined) setLabel(to.label);
+            if (to.shape !== undefined) pickShape(to.shape);
+            if (to.asks !== undefined) setExtra({ ...extra, asks: to.asks });
+            if (to.level !== undefined) setExtra({ ...extra, level: to.level });
+            if (to.limits !== undefined) setExtra({ ...extra, limits: to.limits });
+          },
+        }
+      : null;
 
   return (
     <>
       <Head title="Start a line" sub="Try it on real issues before it is turned on." />
+      <DraftCard about={drafts.data} typed={typed} setTyped={setTyped} busy={drafting.busy} problem={drafting.problem ?? (draft?.state === "working" ? going.problem : null)} draft={draftNow(draft, going.data)} line={line} onDraft={() => void draftIt()} onDrop={dropIt} />
       <div className="steps">
         <section className="stp" aria-label="Step 1: where the work comes from">
           <h3>
@@ -190,7 +346,7 @@ export function StartPage() {
                   disabled={!one.can.start}
                   title={one.can.start ? undefined : (one.why ?? undefined)}
                   data-source={one.where}
-                  onClick={() => setSourceId(one.id)}
+                  onClick={() => pickSource(one.id)}
                 >
                   <MarkSvg kind="github" s={30} />
                   <div>
@@ -211,7 +367,15 @@ export function StartPage() {
               <Lacks sentence={noSources ?? sources.data.sentence} />
               <label className="field">
                 <span>The repository, as owner/name</span>
-                <input className="input" value={repoTyped} placeholder="acme/app" onChange={(event) => setRepoTyped(event.target.value)} />
+                <input
+                  className="input"
+                  value={repoTyped}
+                  placeholder="acme/app"
+                  onChange={(event) => {
+                    setRepoTyped(event.target.value);
+                    if (extra) touch("repo");
+                  }}
+                />
               </label>
             </>
           )}
@@ -230,7 +394,16 @@ export function StartPage() {
               Start when an issue gets this label
               <Help>Leave it empty and the line starts only when someone sends it an issue by hand.</Help>
             </span>
-            <input className="input" list="start-labels" value={label ?? shape?.label ?? ""} placeholder="no label: by hand" onChange={(event) => setLabel(event.target.value)} />
+            <input
+              className="input"
+              list="start-labels"
+              value={label ?? shape?.label ?? ""}
+              placeholder="no label: by hand"
+              onChange={(event) => {
+                setLabel(event.target.value);
+                if (extra) touch("starts");
+              }}
+            />
             <datalist id="start-labels">
               {(labels.data?.labels ?? []).map((one) => (
                 <option key={one.name} value={one.name} />
@@ -245,7 +418,7 @@ export function StartPage() {
             <span className="num">2</span> What the line does
           </h3>
           {shapes.data.map((one) => (
-            <ShapeTile key={one.id} shape={one} on={shape?.id === one.id} pick={() => setShapeId(one.id)} />
+            <ShapeTile key={one.id} shape={one} on={shape?.id === one.id} pick={() => pickShape(one.id)} />
           ))}
           <div className="grow" />
           <label className="field">
@@ -260,6 +433,8 @@ export function StartPage() {
           </h3>
           {source ? (
             <IssuePicker source={source} picked={picked} toggle={toggle} />
+          ) : unpicked ? (
+            <p className="nothing">Pick a repository first.</p>
           ) : (
             <label className="field">
               <span>The numbers of up to {MOST} issues</span>

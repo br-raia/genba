@@ -14,6 +14,15 @@ import { lineAgent, stationAgent } from "./names.js";
 export interface CompileFor {
   /** Whether a step can carry `policy` (contract part A). */
   step_policy: boolean;
+  /**
+   * By a step's id, the id of the person Sensei asks itself when that step
+   * waits. Only for a Sensei that has `asks` in a step's policy, and only
+   * for steps that change the repository. Left out: nothing is said, and
+   * the line compiles to exactly what it did before there was such a key.
+   */
+  asks?: Readonly<Record<string, string>>;
+  /** What a person should know about who is asked, when Sensei does not do the asking. */
+  asks_note?: string;
 }
 
 /** A station as the read model needs it: which step on Sensei it is. */
@@ -47,7 +56,14 @@ export interface Compiled {
   notes: string[];
   /** Changes when anything that would be pushed changes. */
   digest: string;
+  /** Who Sensei asks at each step, as it is sent: by the step's id. Left out when nobody is, as on every line before there was such a thing. */
+  asks?: Record<string, string>;
+  /** The digest with nobody asked. Left out when nobody is: it is the digest then. See `baseOf`. */
+  base?: string;
 }
+
+/** The digest of a line with nobody asked. When only this is as it was sent, the file is the same and who is asked moved. */
+export const baseOf = (compiled: { digest: string; base?: string }): string => compiled.base ?? compiled.digest;
 
 /** What a line is given. Sensei adds `note` to an issue a rule hands over, so the shape allows it. */
 const ISSUE_SHAPE = {
@@ -104,6 +120,7 @@ export function compile(line: Line, sensei: CompileFor): Compiled {
   if (changes.length > 1 && line.may === "propose_only") {
     notes.push(`While this line may only propose, ${changes[1].name} starts from the repository as it is, not from what ${changes[0].name} changed.`);
   }
+  if (sensei.asks_note) notes.push(sensei.asks_note);
 
   if (line.may === "merge" && changes.length > 0) {
     notes.push("The merge of each pull request is offered in Needs you. A person allows it, and GitHub merges it once its checks pass. Sensei is told nothing new: the line opens pull requests as before.");
@@ -115,11 +132,17 @@ export function compile(line: Line, sensei: CompileFor): Compiled {
     approve_before_push: asksPerson && !sensei.step_policy,
     budget_usd: line.limits.an_item,
   };
-  const digest = createHash("sha256")
-    // `may: merge` changes nothing on Sensei, and is still a change to the line: the digest tells the two apart.
-    .update(JSON.stringify({ agents: [...agents, definition], start, request, ...(line.may === "merge" ? { may: "merge" } : {}) }))
-    .digest("hex")
-    .slice(0, 16);
+  // `may: merge` changes nothing on Sensei, and is still a change to the line: the digest tells the two apart.
+  const mayMerge = line.may === "merge" ? { may: "merge" } : {};
+  const digestOf = (of: Definition): string =>
+    createHash("sha256")
+      .update(JSON.stringify({ agents: [...agents, of], start, request, ...mayMerge }))
+      .digest("hex")
+      .slice(0, 16);
+  const digest = digestOf(definition);
+  const asks: Record<string, string> = {};
+  for (const one of steps) if (one.policy?.asks !== undefined) asks[one.id] = one.policy.asks;
+  const asked = Object.keys(asks).length > 0;
 
   return {
     line: line.id,
@@ -132,7 +155,17 @@ export function compile(line: Line, sensei: CompileFor): Compiled {
     stations: line.stations.map((station, index) => ref(station, line.stations[index - 1])),
     notes,
     digest,
+    // The same line with nobody asked.
+    ...(asked ? { asks, base: digestOf({ ...definition, steps: steps.map(unasked) }) } : {}),
   };
+}
+
+/** A step as it is with nobody asked. */
+function unasked(step: LineStep): LineStep {
+  if (step.policy?.asks === undefined) return step;
+  const { asks: _asks, ...policy } = step.policy;
+  const { policy: _policy, ...rest } = step;
+  return Object.keys(policy).length > 0 ? { ...rest, policy } : rest;
 }
 
 function ref(station: Station, before: Station | undefined): StationRef {
@@ -261,6 +294,9 @@ function step(
   // everything before it: one station that does not pass stops the rest.
   const conditions = worked.slice(0, index).map(passed).filter((one): one is string => one !== null);
   const policy = sensei.step_policy && station.changes_repo ? policyOf(line, station, worked, takesIssue) : null;
+  // The person Sensei asks itself when this step waits. Last, so a step that asks nobody reads as it always did.
+  const who = policy ? sensei.asks?.[station.id] : undefined;
+  if (policy && who) policy.asks = who;
   // A later change works on the first one's pull request. Where the first opened none
   // (a try, or nothing to change), `pr` would be left out and the step would open its own: it is skipped instead.
   if (typeof policy?.pr === "string") conditions.push(`${policy.pr} != null`);
