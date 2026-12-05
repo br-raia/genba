@@ -7,12 +7,13 @@ import { mkdirSync, statSync, writeFileSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 import type { FetchLike } from "@senselab-ai/sensei";
 import { afterEach, describe, expect, it } from "vitest";
+import { askOptions, askSomeone } from "../src/actions/ask.js";
 import { DataFolder } from "../src/data/state.js";
 import type { FakeSensei } from "../src/fake/sensei.js";
 import * as oauth from "../src/signin/oauth.js";
 import { readServerConfig, senseiUrlProblem } from "../src/team/config.js";
 import { FOUND_FOR_MS, MINT_AGAIN_MS, OFF_FOR_MS, ROLE_EVERY_MS } from "../src/team/team.js";
-import { stepOf } from "./asking.js";
+import { stepOf, waiting } from "./asking.js";
 import { cookiesSet, fakeWith, tempDir, TEAM_SECRET, type Seated } from "./help.js";
 import { events, LINE, pass, send } from "./stage3.js";
 import { askingLine, closeAll, levelOf, stateOf, team } from "./teaming.js";
@@ -816,12 +817,33 @@ describe("Genba's sign-in, lined up with Sensei as it is built", () => {
     const other = await genba.signIn(sam);
     await other.api("POST", "/api/session/sign-out");
     expect(await people()).toMatchObject({ "Sam Reed": ["answer", "again"] });
+    // His role drops after he signed out. No key of his reads it here any more: Sensei's list of the people does.
+    (fake.world.people.find((one) => one.id === sam) as { role: string }).role = "user";
+    // The watcher reads the list again every tenth round.
+    const listAgain = async (): Promise<void> => {
+      for (let round = 0; round < 10; round++) {
+        fake.advance(61);
+        await engine.watcher.round();
+      }
+    };
+    await listAgain();
+    expect(await people()).toMatchObject({ "Sam Reed": ["see", "cannot"] });
     // The role comes back: she signs in again, and nothing was lost of who is asked.
     (fake.world.people.find((one) => one.id === dara) as { role: string }).role = "developer";
     const back = await genba.signIn(dara);
     expect(await levelOf(back)).toBe("answer");
     expect(await problemOf(back)).toBeNull();
+    await listAgain();
     expect((await admin.api("GET", "/api/team")).json.asks[0].asks[0]).toMatchObject({ person: dara, problem: null });
+    // Her role drops again and her key ends before Genba read the role: the answer she sends is refused with the reason.
+    const item = (await send(stage, 1)).id;
+    expect(await levelOf(back)).toBe("answer");
+    (fake.world.people.find((one) => one.id === dara) as { role: string }).role = "user";
+    endKey(fake, dara);
+    const late = await back.api("POST", `/api/items/${item}/answer`, { decision: "approve" });
+    expect(late.status).toBe(401);
+    expect(late.json).toEqual({ error: { code: "sign_in_again", sentence: "Your role on Sensei changed and cannot sign in to Genba any more. Ask an admin of the project for the developer role." } });
+    expect(fake.world.runs.get(stepOf(fake, item))?.run.status).toBe("waiting");
     void noor;
   });
 
@@ -896,23 +918,32 @@ describe("Genba's sign-in, lined up with Sensei as it is built", () => {
 
   it("keeps why sign-ins ended for a day and for a thousand sessions at most, the newest ones", async () => {
     const stage = await team();
-    const { genba, fake, dara, engine } = stage;
+    const { genba, fake, dara, sam, engine } = stage;
     const laptop = await genba.signIn(dara);
     await genba.signIn(dara);
+    const other = await genba.signIn(sam);
     const item = (await send(stage, 1)).id;
     const at = (ago: number): string => new Date(fake.world.clock.now - ago).toISOString();
+    const ended = (): string[] => Object.keys(stateOf(engine).team.ended);
+    // Some ended more than a day ago, some an hour ago. The next sign-in that ends drops the old ones and no other.
     engine.ctx.data.changeTeam((kept) => {
       for (let one = 0; one < 5; one++) kept.ended[`old-${one}`] = { why: "over", at: at(86_400_000 + 1000) };
-      for (let one = 0; one < 1000; one++) kept.ended[`hour-${String(one).padStart(4, "0")}`] = { why: "over", at: at(3_600_000) };
+      for (let one = 0; one < 3; one++) kept.ended[`hour-${one}`] = { why: "over", at: at(3_600_000) };
     });
+    fake.switchOff(sam);
+    expect((await other.api("POST", `/api/items/${item}/answer`, { decision: "approve" })).status).toBe(401);
+    expect(ended().slice(0, 3)).toEqual(["hour-0", "hour-1", "hour-2"]);
+    expect(ended()).toHaveLength(4);
+    // A thousand at most: the oldest go first, and the sessions that just ended are the newest.
+    engine.ctx.data.changeTeam((kept) => {
+      for (let one = 0; one < 996; one++) kept.ended[`more-${String(one).padStart(4, "0")}`] = { why: "over", at: at(3_600_000) };
+    });
+    expect(ended()).toHaveLength(1000);
     fake.switchOff(dara);
     expect((await laptop.api("POST", `/api/items/${item}/answer`, { decision: "approve" })).status).toBe(401);
-    const ended = Object.keys(stateOf(engine).team.ended);
-    expect(ended).toHaveLength(1000);
-    // Those older than a day went first, then the oldest of the rest. Her two sessions are the newest.
-    expect(ended.filter((hash) => hash.startsWith("old-"))).toEqual([]);
-    expect(ended.slice(0, 2)).toEqual(["hour-0002", "hour-0003"]);
-    expect(ended.slice(-2).every((hash) => !hash.startsWith("hour-"))).toBe(true);
+    expect(ended()).toHaveLength(1000);
+    expect(ended().slice(0, 2)).toEqual(["hour-2", ended()[1]]);
+    expect(ended().slice(-2).every((hash) => !hash.startsWith("more-") && !hash.startsWith("hour-"))).toBe(true);
     expect(await problemOf(laptop)).toBe(OVER);
   });
 
@@ -948,6 +979,23 @@ describe("Genba's sign-in, lined up with Sensei as it is built", () => {
     expect(keptOf(engine, dara)).toEqual(signed);
     expect(signed.refresh).toBe([...fake.oauth.grants.values()][0].refresh);
     expect(live(fake, dara)).toEqual([signed.key]);
+  });
+
+  it("cuts its own name to the 60 characters Sensei takes, for the registration and for the key, so a Genba at a long address signs in", async () => {
+    const host = `${"a".repeat(55)}.genba.example.com`;
+    const made = fakeWith();
+    const sent: Record<string, { name?: string; client_name?: string }> = {};
+    const fetch: FetchLike = (url, init) => {
+      if (init.method === "POST" && (url.endsWith("/register") || url.endsWith("/oauth/key"))) sent[new URL(url).pathname] = JSON.parse(String(init.body));
+      return made.fetch(url, init);
+    };
+    const { genba, fake, dara } = await team({ use: made, fetch, line: false, config: { url: `https://${host}`, origin: `https://${host}`, host, https: true } });
+    const person = await genba.signIn(dara);
+    expect(await levelOf(person)).toBe("answer");
+    const name = `Genba at ${host}`.slice(0, 60);
+    expect(name).toHaveLength(60);
+    expect([sent["/register"].client_name, sent["/oauth/key"].name]).toEqual([name, name]);
+    expect([...fake.world.keys.values()].filter((key) => key.person === dara && !key.off).map((key) => key.name)).toEqual([name]);
   });
 
   it("signs in a Genba tried on this machine over http, and signs out with what Sensei's revoke reads", async () => {
@@ -1044,6 +1092,15 @@ describe("what was left open", () => {
     expect((await person.api("GET", `/api/items/${item}/ask`)).json).toMatchObject({ see_only: 0, people: [{ label: "Ana Lima" }, { label: "Dara Okafor" }, { label: "Sam Reed" }] });
     expect((await admin.api("GET", `/api/lines/${LINE}/file`)).json.problems).toEqual([]);
     expect((await person.api("POST", `/api/items/${item}/ask`, { person: sam })).status).toBe(200);
+  });
+
+  it("leaves nobody out on one machine, whatever a data file from a server says of who was set to see only", async () => {
+    const stage = await waiting();
+    stage.engine.ctx.data.changeTeam((kept) => void (kept.lowered[stage.sam] = { at: new Date().toISOString() }));
+    const options = await askOptions(stage.engine, stage.item);
+    expect(options.people.map((one) => one.label)).toEqual(["Ana Lima", "Dara Okafor", "Sam Reed"]);
+    expect(options.see_only).toBe(0);
+    expect((await askSomeone(stage.engine, stage.item, { person: stage.sam })).sentence).toBe("Sam Reed was asked.");
   });
 
   it("says nobody else can be asked when the only others are set to see only here", async () => {

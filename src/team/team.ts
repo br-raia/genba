@@ -291,8 +291,7 @@ export class Team {
     }
     this.#registering ??= (async () => {
       try {
-        const name = `Genba at ${this.config.host}`.slice(0, oauth.NAME_MAX);
-        const client = await oauth.register(this.#server, found, name, this.redirect);
+        const client = await oauth.register(this.#server, found, this.#keyName(), this.redirect);
         this.#ctx.data.changeTeam((team) => {
           team.client = { id: client.id, secret: this.sealer.seal(client.secret, "client"), redirect: this.redirect, sensei: this.#server.url, scope: oauth.SCOPES };
         });
@@ -459,9 +458,9 @@ export class Team {
     return { session: this.sealer.sign(session), next: flow.next };
   }
 
-  /** The name Sensei shows for the key, on its Keys page. */
+  /** The name Sensei shows for this Genba, on its consent page and on its Keys page. The one module cuts it to what Sensei takes. */
   #keyName(): string {
-    return `Genba at ${this.config.host}`.slice(0, oauth.NAME_MAX);
+    return `Genba at ${this.config.host}`;
   }
 
   /** Why a person is not of this Genba's account. Null: they are. */
