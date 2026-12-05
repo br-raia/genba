@@ -25,9 +25,11 @@ import { floor } from "../floor/lines.js";
 import { lineDetail, needsYou, numbers, stationDetail } from "../floor/pages.js";
 import { SHAPES } from "../lines/shapes.js";
 import { notFound, Refusal } from "../refusal.js";
+import type { PersonLevel } from "../shared/team.js";
+import type { Seat } from "../team/team.js";
 import { PAGES, type PageName } from "../shared/telemetry.js";
 import type { ChangeText, Done, LineFileText, SeenRequest, SignedIn } from "../shared/api.js";
-import { abilities, lineFile, session, settings, sourceItem, sourceItems, sources, sourceShape } from "./views.js";
+import { abilities, lineFile, session, settings, sourceItem, sourceItems, sources, sourceShape, teamView } from "./views.js";
 
 export interface Call {
   engine: Engine;
@@ -39,7 +41,19 @@ export interface Call {
   /** The address Genba listens on, as a person would type it. */
   address: string;
   token: string;
+  /** On a server: the person the request is from. Null on one machine, and for a request with no session. */
+  seat: Seat | null;
 }
+
+/**
+ * What a person must be allowed to do to use a route on a server:
+ * `see`, `answer` or `change`. `open` needs no sign-in: it is what the
+ * sign-in page itself reads. `local` is only there on one machine, and is
+ * refused on a server. On one machine everything is allowed and none of
+ * this is asked.
+ */
+export type RouteLevel = PersonLevel | "open" | "local";
+export const ROUTE_LEVELS: readonly RouteLevel[] = ["open", "local", "see", "answer", "change"];
 
 type Handler = (call: Call) => unknown;
 export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -48,12 +62,24 @@ export interface Route {
   method: Method;
   path: string;
   pattern: RegExp;
+  /** Every route has one. A route cannot be written without it. */
+  level: RouteLevel;
   handler: Handler;
 }
 
-function route(method: Method, path: string, handler: Handler): Route {
+function route(method: Method, path: string, level: RouteLevel, handler: Handler): Route {
   const pattern = new RegExp(`^${path.replace(/:[a-z]+/g, "([^/]+)")}$`);
-  return { method, path, pattern, handler };
+  return { method, path, pattern, level, handler };
+}
+
+/** The level of the stream of changes, which is not in the table: it is read like any page. */
+export const STREAM_LEVEL: PersonLevel = "see";
+
+/** The team of a Genba on a server. A Genba on one machine has none, and says so. */
+function mustTeam(engine: Engine) {
+  const team = engine.ctx.team;
+  if (!team) throw new Refusal("not_a_server", "This Genba runs on one machine, so it has no team and nobody signs in to it.", 404);
+  return team;
 }
 
 // ---------------------------------------------------------------- reading the query
@@ -119,37 +145,44 @@ function switchTelemetry(engine: Engine, on: unknown) {
 // ---------------------------------------------------------------- the table
 
 export const ROUTES: Route[] = [
-  route("GET", "/api/session", ({ engine, address, token }) => session(engine.ctx, address, token)),
-  route("POST", "/api/session/key", async ({ engine, body }): Promise<SignedIn> => {
+  route("GET", "/api/session", "open", ({ engine, address, token, seat, query }) => session(engine.ctx, address, token, seat, text(query, "sign_in"))),
+  route("POST", "/api/session/sign-out", "see", async ({ engine, seat }): Promise<Done> => {
+    const team = mustTeam(engine);
+    if (!seat) throw new Refusal("sign_in_again", "Nobody is signed in on this page.", 401);
+    const { reached } = await team.signOut(seat);
+    return { ok: true, sentence: reached ? "You are signed out, here and on Sensei." : "You are signed out here. Sensei could not be reached, so switch the key off on its Keys page too." };
+  }),
+  route("POST", "/api/session/key", "local", async ({ engine, body }): Promise<SignedIn> => {
     const signIn = await engine.saveKey(String(body.key ?? ""), typeof body.url === "string" ? body.url : undefined);
     return { ok: true, sentence: signIn.sentence, sign_in: signIn };
   }),
-  route("POST", "/api/session/look", async ({ engine }): Promise<SignedIn> => {
+  route("POST", "/api/session/look", "local", async ({ engine }): Promise<SignedIn> => {
     const signIn = await engine.lookAgain();
     return { ok: true, sentence: signIn.sentence, sign_in: signIn };
   }),
-  route("GET", "/api/abilities", async ({ engine, query }) => {
-    if (query.get("again") === "1") await engine.abilities();
+  route("GET", "/api/abilities", "see", async ({ engine, query, seat }) => {
+    // Asking Sensei again costs calls: on a server only someone who changes things may make Genba do it.
+    if (query.get("again") === "1" && (!engine.ctx.team || seat?.level === "change")) await engine.abilities();
     return abilities(engine.ctx);
   }),
 
-  route("GET", "/api/floor", ({ engine, query }) => floor(engine.ctx, { ...page(query), state: text(query, "state"), q: text(query, "q") })),
-  route("GET", "/api/shapes", () => SHAPES),
-  route("GET", "/api/shapes/:shape/estimate", ({ params, query }) => shapeEstimate(params[0], Number(query.get("items") ?? 1))),
-  route("POST", "/api/lines", ({ engine, body }) => lineDetail(engine.ctx, createLine(engine, body as never))),
-  route("GET", "/api/lines/:line", ({ engine, params }) => lineDetail(engine.ctx, mustLine(engine, params[0]))),
-  route("DELETE", "/api/lines/:line", ({ engine, params }) => removeLine(engine, params[0])),
-  route("GET", "/api/lines/:line/file", ({ engine, params }) => lineFile(engine.ctx, mustLine(engine, params[0]).id)),
-  route("PUT", "/api/lines/:line/file", ({ engine, params, body }): LineFileText => {
+  route("GET", "/api/floor", "see", ({ engine, query }) => floor(engine.ctx, { ...page(query), state: text(query, "state"), q: text(query, "q") })),
+  route("GET", "/api/shapes", "see", () => SHAPES),
+  route("GET", "/api/shapes/:shape/estimate", "see", ({ params, query }) => shapeEstimate(params[0], Number(query.get("items") ?? 1))),
+  route("POST", "/api/lines", "change", ({ engine, body }) => lineDetail(engine.ctx, createLine(engine, body as never))),
+  route("GET", "/api/lines/:line", "see", ({ engine, params }) => lineDetail(engine.ctx, mustLine(engine, params[0]))),
+  route("DELETE", "/api/lines/:line", "change", ({ engine, params }) => removeLine(engine, params[0])),
+  route("GET", "/api/lines/:line/file", "see", ({ engine, params }) => lineFile(engine.ctx, mustLine(engine, params[0]).id)),
+  route("PUT", "/api/lines/:line/file", "change", ({ engine, params, body }): LineFileText => {
     saveFile(engine, params[0], body.text);
     return lineFile(engine.ctx, params[0]);
   }),
-  route("GET", "/api/lines/:line/stations/:station", ({ engine, params }) => {
+  route("GET", "/api/lines/:line/stations/:station", "see", ({ engine, params }) => {
     const found = stationDetail(engine.ctx, mustLine(engine, params[0]), params[1]);
     if (!found) throw notFound("a station of that name on this line");
     return found;
   }),
-  route("GET", "/api/lines/:line/items", ({ engine, params, query }) =>
+  route("GET", "/api/lines/:line/items", "see", ({ engine, params, query }) =>
     itemsPage(engine.ctx, {
       ...page(query),
       line: mustLine(engine, params[0]).id,
@@ -159,21 +192,21 @@ export const ROUTES: Route[] = [
       tries: query.get("tries") === "1",
     }),
   ),
-  route("GET", "/api/lines/:line/plan", ({ engine, params }) => planLine(engine, params[0])),
-  route("POST", "/api/lines/:line/on", ({ engine, params, body }) => turnOn(engine, params[0], body.digest)),
-  route("POST", "/api/lines/:line/off", ({ engine, params }) => turnOff(engine, params[0])),
-  route("POST", "/api/lines/:line/pause", ({ engine, params }) => pauseLine(engine, params[0])),
-  route("POST", "/api/lines/:line/resume", ({ engine, params }) => resumeLine(engine, params[0])),
-  route("POST", "/api/lines/:line/send", ({ engine, params, body }) => sendItem(engine, params[0], body.issue)),
-  route("POST", "/api/lines/:line/try", ({ engine, params, body }) => tryLine(engine, params[0], body as never)),
-  route("PATCH", "/api/lines/:line/limits", ({ engine, params, body }) => changeLimits(engine, params[0], body as never)),
-  route("GET", "/api/lines/:line/level/plan", ({ engine, params, query }) => planLevel(engine, params[0], text(query, "to"))),
-  route("POST", "/api/lines/:line/level", ({ engine, params, body }) => changeLevel(engine, params[0], body as never)),
-  route("POST", "/api/lines/:line/offer/decline", ({ engine, params, body }) => declineOffer(engine, params[0], body as never)),
-  route("GET", "/api/tries/:id", ({ engine, params }) => tryState(engine, params[0])),
-  route("POST", "/api/stop-all", ({ engine }) => stopAll(engine)),
+  route("GET", "/api/lines/:line/plan", "change", ({ engine, params }) => planLine(engine, params[0])),
+  route("POST", "/api/lines/:line/on", "change", ({ engine, params, body }) => turnOn(engine, params[0], body.digest)),
+  route("POST", "/api/lines/:line/off", "change", ({ engine, params }) => turnOff(engine, params[0])),
+  route("POST", "/api/lines/:line/pause", "change", ({ engine, params }) => pauseLine(engine, params[0])),
+  route("POST", "/api/lines/:line/resume", "change", ({ engine, params }) => resumeLine(engine, params[0])),
+  route("POST", "/api/lines/:line/send", "answer", ({ engine, params, body }) => sendItem(engine, params[0], body.issue)),
+  route("POST", "/api/lines/:line/try", "change", ({ engine, params, body }) => tryLine(engine, params[0], body as never)),
+  route("PATCH", "/api/lines/:line/limits", "change", ({ engine, params, body }) => changeLimits(engine, params[0], body as never)),
+  route("GET", "/api/lines/:line/level/plan", "change", ({ engine, params, query }) => planLevel(engine, params[0], text(query, "to"))),
+  route("POST", "/api/lines/:line/level", "change", ({ engine, params, body }) => changeLevel(engine, params[0], body as never)),
+  route("POST", "/api/lines/:line/offer/decline", "change", ({ engine, params, body }) => declineOffer(engine, params[0], body as never)),
+  route("GET", "/api/tries/:id", "see", ({ engine, params }) => tryState(engine, params[0])),
+  route("POST", "/api/stop-all", "change", ({ engine }) => stopAll(engine)),
 
-  route("GET", "/api/items", ({ engine, query }) =>
+  route("GET", "/api/items", "see", ({ engine, query }) =>
     itemsPage(engine.ctx, {
       ...page(query),
       line: text(query, "line"),
@@ -183,25 +216,25 @@ export const ROUTES: Route[] = [
       tries: query.get("tries") === "1",
     }),
   ),
-  route("GET", "/api/items/:id", async ({ engine, params }) => {
+  route("GET", "/api/items/:id", "see", async ({ engine, params }) => {
     const item = await mustItem(engine, params[0]);
     // An item whose stations were not read yet is read now, so the page is whole the first time.
     const whole = item.detail ? item : ((await engine.watcher.read(item.id).catch(() => undefined)) ?? item);
     return itemDetail(engine.ctx, whole);
   }),
-  route("GET", "/api/items/:id/change", ({ engine, params }) => changeOf(engine, params[0])),
-  route("POST", "/api/items/:id/answer", ({ engine, params, body }) => answerItem(engine, params[0], body as never)),
-  route("GET", "/api/items/:id/ask", ({ engine, params }) => askOptions(engine, params[0])),
-  route("POST", "/api/items/:id/ask", ({ engine, params, body }) => askSomeone(engine, params[0], body as never)),
-  route("POST", "/api/items/:id/say", ({ engine, params, body }) => sayToItem(engine, params[0], body.text)),
-  route("POST", "/api/items/:id/cancel", ({ engine, params }) => cancelItem(engine, params[0])),
-  route("POST", "/api/items/:id/outcome", ({ engine, params, body }) => sayOutcome(engine, params[0], body as never)),
+  route("GET", "/api/items/:id/change", "see", ({ engine, params }) => changeOf(engine, params[0])),
+  route("POST", "/api/items/:id/answer", "answer", ({ engine, params, body }) => answerItem(engine, params[0], body as never)),
+  route("GET", "/api/items/:id/ask", "answer", ({ engine, params }) => askOptions(engine, params[0])),
+  route("POST", "/api/items/:id/ask", "answer", ({ engine, params, body }) => askSomeone(engine, params[0], body as never)),
+  route("POST", "/api/items/:id/say", "answer", ({ engine, params, body }) => sayToItem(engine, params[0], body.text)),
+  route("POST", "/api/items/:id/cancel", "answer", ({ engine, params }) => cancelItem(engine, params[0])),
+  route("POST", "/api/items/:id/outcome", "answer", ({ engine, params, body }) => sayOutcome(engine, params[0], body as never)),
 
-  route("GET", "/api/needs-you", ({ engine, query }) => {
+  route("GET", "/api/needs-you", "see", ({ engine, query }) => {
     const { limit, cursor } = page(query);
     return needsYou(engine.ctx, limit, cursor);
   }),
-  route("GET", "/api/numbers", ({ engine, query }) => {
+  route("GET", "/api/numbers", "see", ({ engine, query }) => {
     const days = Number(query.get("days") ?? 30);
     if (![7, 30, 90].includes(days)) throw new Refusal("bad_days", "days is 7, 30 or 90.");
     const line = text(query, "line") ?? null;
@@ -209,9 +242,9 @@ export const ROUTES: Route[] = [
     return numbers(engine.ctx, days, line);
   }),
 
-  route("GET", "/api/sources", ({ engine }) => sources(engine.ctx)),
-  route("GET", "/api/sources/:id/shape", ({ engine, params }) => sourceShape(engine.ctx, params[0])),
-  route("GET", "/api/sources/:id/items", ({ engine, params, query }) =>
+  route("GET", "/api/sources", "see", ({ engine }) => sources(engine.ctx)),
+  route("GET", "/api/sources/:id/shape", "see", ({ engine, params }) => sourceShape(engine.ctx, params[0])),
+  route("GET", "/api/sources/:id/items", "see", ({ engine, params, query }) =>
     sourceItems(engine.ctx, params[0], {
       // Sensei pages its issues itself: the cursor is Sensei's and is passed on as it came.
       limit: limitOf(query, 100),
@@ -221,14 +254,29 @@ export const ROUTES: Route[] = [
       q: text(query, "q"),
     }),
   ),
-  route("GET", "/api/sources/:id/items/:number", ({ engine, params }) => sourceItem(engine.ctx, params[0], issueNumber(params[1]))),
+  route("GET", "/api/sources/:id/items/:number", "see", ({ engine, params }) => sourceItem(engine.ctx, params[0], issueNumber(params[1]))),
 
-  route("GET", "/api/settings", ({ engine, address }) => settings(engine.ctx, address)),
-  route("PATCH", "/api/settings/rules", ({ engine, body }) => changeRules(engine, body as never)),
-  route("GET", "/api/telemetry", ({ engine, query }) => {
+  route("POST", "/api/settings/lines/read", "change", async ({ engine }): Promise<Done> => {
+    const read = await engine.readLines(true);
+    if (!read) throw new Refusal("not_in_git", "The lines are kept in the folder lines, so there is no repository to read.", 409);
+    if (!read.ok) throw new Refusal("lines_not_read", read.problem ?? "Genba could not read the repository.", 502);
+    return { ok: true, sentence: read.changed === 0 ? "Nothing changed in the repository." : `The lines were read again. ${read.lines === 1 ? "1 line is" : `${read.lines} lines are`} there now.` };
+  }),
+
+  route("GET", "/api/team", "see", ({ engine, seat }) => teamView(engine.ctx, mustTeam(engine), seat)),
+  route("POST", "/api/team/people/:id/level", "change", ({ engine, params, body }): Done => {
+    const to = body.level;
+    if (to !== "see" && to !== "answer") throw new Refusal("bad_level", "Say level: see or level: answer.");
+    const done = mustTeam(engine).lower(params[0], to);
+    return { ok: true, sentence: done.sentence };
+  }),
+
+  route("GET", "/api/settings", "see", ({ engine, address }) => settings(engine.ctx, address)),
+  route("PATCH", "/api/settings/rules", "change", ({ engine, body }) => changeRules(engine, body as never)),
+  route("GET", "/api/telemetry", "see", ({ engine, query }) => {
     const { limit, cursor } = page(query);
     return { ...engine.ctx.telemetry.list(limit, cursor), state: engine.ctx.telemetry.state() };
   }),
-  route("PUT", "/api/telemetry", ({ engine, body }) => switchTelemetry(engine, body.on)),
-  route("POST", "/api/telemetry/seen", ({ engine, body }) => seen(engine, body)),
+  route("PUT", "/api/telemetry", "change", ({ engine, body }) => switchTelemetry(engine, body.on)),
+  route("POST", "/api/telemetry/seen", "see", ({ engine, body }) => seen(engine, body)),
 ];

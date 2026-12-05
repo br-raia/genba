@@ -9,7 +9,7 @@ import { floor } from "../src/floor/lines.js";
 import { lineDetail, needsYou, numbers } from "../src/floor/pages.js";
 import { fateOf } from "../src/floor/read.js";
 import { GenbaServer } from "../src/server/server.js";
-import { session, settings } from "../src/server/views.js";
+import { session, settings, teamView } from "../src/server/views.js";
 import { tempDir } from "./help.js";
 
 let demos: Demo[] = [];
@@ -185,6 +185,50 @@ describe("the demo", () => {
     expect(last.next).toBeNull();
     expect(floor(engine.ctx, { limit: 50, cursor: 0, state: "quiet" }).total).toBe(2);
     expect(floor(engine.ctx, { limit: 50, cursor: 0, q: "billing" }).items.map((line) => line.repo)).toEqual(["acme/billing", "acme/billing", "acme/billing", "acme/billing"]);
+  });
+
+  it("shows a server with made-up people at each level, a line that names who is asked, and its own made-up Sensei to sign in at", async () => {
+    const started = await startDemo({ scene: "team", version: "0.1.0", env: { SENSEI_API_KEY: "amfs_a_real_looking_key_that_must_not_be_used_0000" }, feed: false, address: "http://127.0.0.1:4801" });
+    demos.push(started);
+    const { engine, fake } = started;
+    const team = engine.ctx.team;
+    expect(team?.config).toMatchObject({ url: "http://127.0.0.1:4801", https: false, repo: null });
+    expect(engine.ctx.demo).toBe(true);
+    const view = teamView(engine.ctx, team!, null);
+    const people = Object.fromEntries(view.people.map((one) => [one.label, [one.level, one.signed, one.lowered]]));
+    expect(people).toEqual({
+      "Ana Lima": ["change", "never", false],
+      "Dara Okafor": ["answer", "in", false],
+      "Kofi Mensah": ["answer", "never", false],
+      "Noor Haddad": ["see", "in", false],
+      "Sam Reed": ["see", "in", true],
+    });
+    expect(view.counts).toEqual({ see: 2, answer: 2, change: 1, signed_in: 3 });
+    // Lines name who is asked, on the line and on a station, and each name is someone the made-up Sensei has.
+    expect(view.asks.length).toBeGreaterThanOrEqual(2);
+    for (const line of view.asks) for (const ask of line.asks) expect(ask.problem, ask.said).toBeNull();
+    expect(view.asks.flatMap((line) => line.asks.map((ask) => ask.station === null)).sort()).toContain(false);
+    expect(view.server).toMatchObject({ address: "http://127.0.0.1:4801", project: "Acme", lines: { kept: "folder" }, key: { ok: true } });
+    // The made-up Sensei's own page lists who to sign in as, also someone of another account, who is refused.
+    const started2 = await team!.begin("/");
+    const to = new URL(started2.location);
+    expect(to.origin + to.pathname).toBe("http://127.0.0.1:4801/demo-sensei/authorize");
+    const page = started.senseiPage?.("GET", "/authorize", to.searchParams);
+    expect(page?.status).toBe(200);
+    for (const name of ["Ana Lima", "Dara Okafor", "Sam Reed", "Noor Haddad", "Lee Park"]) expect(page?.html).toContain(name);
+    expect(page?.html).toContain("data-fake-sensei");
+    const lee = fake.world.people.find((one) => one.name === "Lee Park")!;
+    const refused = await team!.finish(new URL(fake.oauth.approve(started2.location, lee.id)).searchParams, started2.flow).then(
+      () => null,
+      (problem: { code: string }) => problem.code,
+    );
+    expect(refused).toBe("other_account");
+    // Kept in a made-up repository when asked to.
+    const git = await startDemo({ scene: "team", version: "0.1.0", env: {}, feed: false, address: "http://127.0.0.1:4802", kept: "git" });
+    demos.push(git);
+    expect(git.engine.ctx.repo?.shown).toBe("github.com/acme/lines");
+    expect(git.engine.ctx.lines().length).toBe(engine.ctx.lines().length);
+    expect(teamView(git.engine.ctx, git.engine.ctx.team!, null).server.lines).toMatchObject({ kept: "git", where: "github.com/acme/lines", problem: null });
   });
 
   it("is marked as a demo everywhere, takes no key, and looks for none", async () => {

@@ -6,9 +6,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { FloorResponse, SignInState, StopAllResult, TelemetryResponse, TelemetryState } from "../shared/api.js";
 import { withQuery } from "./api.js";
-import { Link, useAct, useApp, useRead } from "./ctx.js";
-import { C, Glyph } from "./draw.js";
-import { moneyShort, count } from "./lib/format.js";
+import { Link, useAct, useApp, useMay, useRead } from "./ctx.js";
+import { C, Glyph, Pips } from "./draw.js";
+import { hostOf, moneyShort, count } from "./lib/format.js";
 import { isTyping, listKey, opensPalette, paletteKeyName } from "./lib/keys.js";
 import { commands, search, type Command } from "./lib/palette.js";
 import { to, topTab, type TopTab } from "./lib/route.js";
@@ -41,6 +41,10 @@ function Bar({ signedOut, unreached, onStop }: { signedOut: boolean; unreached: 
   const state: SignInState = unreached ? "unreachable" : session.sign_in.state;
   const good = state === "ok" || state === "demo";
   const who = session.person?.name ?? (signedOut ? "nobody signed in" : "only you");
+  const may = useMay();
+  const viewer = session.server?.viewer ?? null;
+  // On a server the bar says where Genba is and who looks at it, with what they may do as a small picture.
+  const host = hostOf(session.where.address);
   return (
     <header className="bar">
       <Link className="brand" to="/" aria-label="Genba, the floor">
@@ -69,15 +73,33 @@ function Bar({ signedOut, unreached, onStop }: { signedOut: boolean; unreached: 
         </nav>
       )}
       <div className="right">
-        <span className="chip" title={session.where.sentence}>
-          <b className="dot" />
-          This machine · {who}
-        </span>
-        <span className="chip" title={session.sign_in.sentence} data-sensei={state}>
-          <b className={`dot${good ? "" : state === "unreachable" || state === "refused" ? " bad" : " off"}`} />
-          Sensei · {good && session.credits_usd !== null ? `${moneyShort(session.credits_usd)} left` : SENSEI_WORD[state]}
-        </span>
-        {!signedOut && (
+        {!may.server ? (
+          <span className="chip" title={session.where.sentence}>
+            <b className="dot" />
+            This machine · {who}
+          </span>
+        ) : viewer ? (
+          <Link className="chip you" to={to.settings()} title={`${session.where.sentence} Open the team and the server.`} data-you={viewer.level}>
+            <b className="dot" />
+            <span className="host">
+              <span className="cut">{host}</span> ·
+            </span>
+            <span className="cut">{viewer.name ?? "You"}</span>
+            <Pips level={viewer.level} label />
+          </Link>
+        ) : (
+          <span className="chip" data-you="">
+            <b className="dot off" />
+            <span className="cut">{host}</span> · not signed in
+          </span>
+        )}
+        {!(may.server && signedOut) && (
+          <span className="chip" title={session.sign_in.sentence} data-sensei={state}>
+            <b className={`dot${good ? "" : state === "unreachable" || state === "refused" ? " bad" : " off"}`} />
+            Sensei · {good && session.credits_usd !== null ? `${moneyShort(session.credits_usd)} left` : SENSEI_WORD[state]}
+          </span>
+        )}
+        {!signedOut && may.change && (
           <button type="button" className="stop" onClick={onStop}>
             <Glyph name="stop" s={13} c={C.bad} w={2.6} />
             Stop all lines
@@ -154,6 +176,7 @@ function StopAll({ onClose }: { onClose(): void }) {
 /** Go anywhere, do the main things: type a few letters, press Enter. */
 function Palette({ onClose, onStop }: { onClose(): void; onStop(): void }) {
   const { session, go, say } = useApp();
+  const may = useMay();
   const lines = useRead<FloorResponse>(withQuery("/api/floor", { limit: 200 }), []);
   const usage = useRead<TelemetryResponse>("/api/telemetry?limit=1", []);
   const act = useAct();
@@ -167,8 +190,9 @@ function Palette({ onClose, onStop }: { onClose(): void; onStop(): void }) {
         needsYou: session.needs_you,
         usageOn: usage.data?.state.on ?? session.telemetry.on,
         usageCanSwitch: usage.data?.state.can_switch ?? false,
+        ...(may.server ? { mayChange: may.change, mayWrite: may.writes, server: true } : {}),
       }),
-    [lines.data, usage.data, session.needs_you, session.telemetry.on],
+    [lines.data, usage.data, session.needs_you, session.telemetry.on, may],
   );
   const found = useMemo(() => search(all, typed), [all, typed]);
   const here = Math.min(at, Math.max(0, found.length - 1));
@@ -258,7 +282,9 @@ export function Frame({
   const [open, setOpen] = useState<"palette" | "stop" | null>(null);
   // The floor says when what it shows is old because Sensei stopped answering.
   const floor = useRead<FloorResponse>(signedOut ? null : "/api/floor?limit=1", ["floor"]);
-  const stale = floor.data?.stale ?? (session.sign_in.state === "unreachable" ? session.sign_in.sentence : null);
+  // On a server, a key of the project that Sensei does not take is said here too: nothing works until an admin sets another.
+  const keyless = session.server?.viewer && (session.sign_in.state === "no_key" || session.sign_in.state === "refused") ? session.sign_in.sentence : null;
+  const stale = floor.data?.stale ?? (session.sign_in.state === "unreachable" ? session.sign_in.sentence : keyless);
 
   useEffect(() => {
     if (!asked || signedOut) return;

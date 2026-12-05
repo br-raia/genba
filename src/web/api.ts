@@ -22,6 +22,11 @@ export const UNREACHABLE = "genba_unreachable";
 
 let token = "";
 
+/** The codes that mean the sign-in on a server ended, or the page is from an earlier one. */
+const SIGNED_OUT = ["signed_out", "sign_in_again", "no_token"];
+/** The name of the event the page hears when Genba says so, so it reads who is signed in again. */
+export const SESSION_ENDED = "genba:session-ended";
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let response: Response;
   try {
@@ -36,6 +41,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   const answer: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     const error = (answer as ApiError | null)?.error;
+    if (error && SIGNED_OUT.includes(error.code) && path !== "/api/session") window.dispatchEvent(new Event(SESSION_ENDED));
     throw new ApiProblem(error?.code ?? "genba_problem", error?.sentence ?? "Genba had a problem of its own. Try again.", error?.problems ?? []);
   }
   return answer as T;
@@ -45,8 +51,9 @@ export const read = <T>(path: string): Promise<T> => call<T>("GET", path);
 export const write = <T>(method: "POST" | "PUT" | "PATCH" | "DELETE", path: string, body: unknown = {}): Promise<T> => call<T>(method, path, body);
 
 /** Reads the session, and keeps its token for the writes that follow. */
-export async function readSession(): Promise<Session> {
-  const session = await read<Session>("/api/session");
+export async function readSession(signIn?: string | null): Promise<Session> {
+  // After a sign-in that was refused, the address holds a code, and Genba answers with the sentence for it.
+  const session = await read<Session>(signIn ? `/api/session?sign_in=${encodeURIComponent(signIn)}` : "/api/session");
   token = session.token;
   return session;
 }

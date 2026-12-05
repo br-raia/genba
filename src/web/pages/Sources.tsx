@@ -5,7 +5,7 @@
 import { useEffect, useState } from "react";
 import type { Page, SourceItem, SourceShape, SourcesResponse, SourceView } from "../../shared/api.js";
 import { withQuery } from "../api.js";
-import { Link, useApp, useLacks, useRead } from "../ctx.js";
+import { Link, useApp, useLacks, useMay, useRead } from "../ctx.js";
 import { C, Glyph, MarkSvg } from "../draw.js";
 import { moment } from "../lib/format.js";
 import { to, type Route } from "../lib/route.js";
@@ -138,6 +138,7 @@ function Waiting({ source }: { source: SourceView }) {
 export function SourcesPage({ route }: { route: SourcesRoute }) {
   const sources = useRead<SourcesResponse>("/api/sources", ["sources", "floor"]);
   const lacks = useLacks("sources");
+  const may = useMay();
   const found = sources.data;
   if (!found) return sources.problem ? <PageProblem problem={sources.problem} retry={sources.reload} /> : <Loading what="Reading the sources" />;
   const open = found.sources.find((one) => one.id === route.source) ?? found.sources[0] ?? null;
@@ -145,11 +146,13 @@ export function SourcesPage({ route }: { route: SourcesRoute }) {
   return (
     <>
       <Head title="Sources" sub="Where the work comes from.">
-        <div className="end">
-          <Link className="btn primary" to={to.start()}>
-            <Glyph name="plus" s={14} c="#fff" w={2.2} /> New line
-          </Link>
-        </div>
+        {may.writes && (
+          <div className="end">
+            <Link className="btn primary" to={to.start()}>
+              <Glyph name="plus" s={14} c="#fff" w={2.2} /> New line
+            </Link>
+          </div>
+        )}
       </Head>
       {!found.have && (
         <div className="card" data-no-sources>

@@ -11,6 +11,7 @@
 import type { Limits, Line, May, Problem } from "./lines.js";
 import type { Level } from "./rules.js";
 import type { PageName, TelemetryEvent } from "./telemetry.js";
+import type { Viewer } from "./team.js";
 
 // ---------------------------------------------------------------- common
 
@@ -57,7 +58,7 @@ export interface Session {
   version: string;
   /** True when everything shown is made up. Say so on every page. */
   demo: boolean;
-  where: { kind: "this_machine"; address: string; sentence: string };
+  where: { kind: "this_machine" | "server"; address: string; sentence: string };
   /** The folder Genba runs in. Lines are in `lines/` under it. */
   dir: string;
   sign_in: SignIn;
@@ -69,6 +70,19 @@ export interface Session {
   token: string;
   telemetry: TelemetrySummary;
   needs_you: number;
+  /**
+   * Only on a server. `viewer` is who looks at the page, or null when
+   * nobody is signed in: then the page shows the sign-in, and everything
+   * else in this answer is empty. `problem` says why the last sign-in was
+   * refused. `sensei` is whether Sensei takes the server's own key.
+   */
+  server?: {
+    viewer: Viewer | null;
+    problem: string | null;
+    lines_kept_in: string | null;
+    /** What the person reads where an action is not theirs: who can do it. Empty for a level they have. */
+    cannot: { answer: string; change: string };
+  };
 }
 
 /** `POST /api/session/key` */
@@ -430,6 +444,8 @@ export interface StopView {
   late: boolean;
   /** The items that failed, newest first. */
   items: { id: string; ref: string }[];
+  /** On a server: the person the line's file names, who the stop is for first. Their name, never an id. */
+  told?: string | null;
 }
 
 /** The line's own numbers, as an offer shows them. */
@@ -617,6 +633,12 @@ export interface LineFileText {
   file: string;
   text: string;
   problems: Problem[];
+  /** Things to know about the file that stop nothing: on one machine, that `asks` does nothing there. */
+  notes?: Problem[];
+  /** Set when the file is kept in a repository and cannot be changed here. It says where. */
+  kept_in?: string;
+  /** Who the file names to be asked: the station's name (null: the whole line), and the person's name as Sensei has it, or as written. */
+  asks?: { station: string | null; who: string; found: boolean }[];
 }
 
 // ---------------------------------------------------------------- start, plan, try
@@ -784,6 +806,8 @@ export type Need =
       sentence: string;
       dots: Dot[];
       stopped: StopView | null;
+      /** On a server: set when it is not yours to act on. The word for who it is for: a name, or "an admin". */
+      for_other?: string;
     }
   | {
       kind: "offer";
@@ -795,6 +819,8 @@ export type Need =
       sentence: string;
       dots: Dot[];
       offer: OfferView;
+      /** On a server: set when it is not yours to act on. */
+      for_other?: string;
     };
 
 /** `GET /api/needs-you` */
@@ -967,9 +993,9 @@ export type SeenRequest = { page: PageName } | { error: string };
 export interface SettingsResponse {
   where: Session["where"];
   sign_in: SignIn;
-  /** Later stages. The sentence says so. */
-  team: { available: false; sentence: string };
-  server: { available: false; sentence: string };
+  /** On one machine neither is there, and the sentence says so. On a server both are, and `GET /api/team` holds them. */
+  team: { available: boolean; sentence: string };
+  server: { available: boolean; sentence: string };
   limits: { line: string; name: string; limits: LineLimits }[];
   line_files: {
     id: string;
@@ -979,6 +1005,8 @@ export interface SettingsResponse {
     sync: SyncState;
   }[];
   data: { folder: string; sentence: string; /** True when the notes were written by a newer Genba. */ newer: boolean };
+  /** Set when the lines are kept in a repository the server reads. */
+  lines_kept_in?: { where: string; sentence: string; read_at: string | null; problem: string | null };
   /** The rules Genba goes by, with their numbers. */
   rules: {
     stop: { after: number; sentence: string };

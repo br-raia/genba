@@ -508,3 +508,74 @@ button.tp:hover { border-color: #bfbfd0; }
 .mayside { display: grid; gap: 12px; min-width: 0; } .mayside h4 { margin-bottom: 10px; } .mayside .nothing { padding-top: 0; }
 .mayside .hist { max-height: 150px; overflow: auto; } .mayside .hist li { grid-template-columns: 84px minmax(0, 1fr); }
 @media (max-width: 1140px) { .may { grid-template-columns: minmax(0, 1fr) 250px; gap: 12px; } .mayside .hist li { grid-template-columns: 1fr; gap: 0; } }
+
+/* ------------------------------------------------ 8 the team and the server */
+.pips { display: inline-flex; align-items: center; gap: 3px; vertical-align: middle; white-space: nowrap; }
+.pips i { width: 12px; height: 5px; border-radius: 3px; background: #dcdce6; display: block; }
+.pips i.on { background: var(--work); }
+.pips.lowered i.on { background: var(--idle); outline: 1px solid var(--mute); outline-offset: -1px; }
+.pips em { font-style: normal; font-size: 12px; font-weight: 600; color: var(--soft); margin-left: 5px; }
+a.chip.you:hover { background: #ebebf1; }
+.chip .host { display: inline-flex; gap: 6px; }
+.chip .cut { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.chip .pips { margin-left: 4px; } .chip .pips em { font-weight: 550; }
+.lacks.cannot { margin: 10px 0 0; }
+.empty .lacks { display: inline-flex; text-align: left; margin: 0 0 14px; }
+.nqa > .lacks { flex-basis: 100%; margin: 0; }
+.asked-who { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.asked-who + .asked-who { margin-top: 4px; }
+.asked-who .mute { font-weight: 400; }
+.notes .lnk { text-decoration: underline; }
+
+.server { padding: 14px 18px; }
+.nodes { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 34px; }
+.node { position: relative; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 10px; align-items: start; min-width: 0; }
+.node + .node::before { content: ""; position: absolute; left: -28px; top: 16px; width: 22px; border-top: 2px dotted var(--idle); }
+.node .ico { width: 34px; height: 34px; border-radius: 10px; background: var(--page); display: grid; place-items: center; }
+.node .ico.logo { background: var(--ink); color: #fff; font-size: 15px; }
+.node .ico .dot { width: 11px; height: 11px; border-radius: 50%; background: var(--done); box-shadow: 0 0 0 4px #e7f6ee; } .node .ico .dot.bad { background: var(--bad); box-shadow: 0 0 0 4px var(--bad-soft); }
+.node > div { display: grid; gap: 3px; min-width: 0; justify-items: start; }
+.node b { font-size: 14px; font-weight: 650; display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; }
+.node b em { font-style: normal; font-weight: 500; font-size: 12px; color: var(--mute); }
+.node .cut { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.node .btn { margin-top: 4px; }
+.levels { display: flex; gap: 4px 14px; flex-wrap: wrap; font-size: 12px; color: var(--soft); } .levels > span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.server .problem { margin: 12px 0 0; } .server .problem[data-notice] { margin: 0 0 12px; }
+
+.team { padding: 14px 18px 12px; }
+.team-top { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; margin-bottom: 12px; }
+.team-top h3 { margin: 0; display: flex; align-items: center; gap: 8px; }
+.team-top .legend { margin-left: auto; } .team-top .legend span { display: inline-flex; align-items: center; gap: 6px; }
+.asked { display: grid; grid-template-columns: 270px 96px minmax(0, 1fr); align-items: start; }
+.askers, .persons { list-style: none; margin: 0; padding: 0; min-width: 0; }
+.asker { height: 66px; margin-bottom: 10px; border: 1.5px solid var(--ask-edge); border-radius: 14px; padding: 9px 12px; display: grid; gap: 6px; align-content: center; background: #fff; min-width: 0; }
+.asker.bad { border-color: var(--bad-edge); }
+.asker.none { height: auto; border: 1px dashed #d6d6e2; background: #fbfbfd; padding: 12px; } .asker.none code { font-family: var(--mono); font-size: 12px; color: var(--ink); }
+.asker .ttl { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .asker .ttl:hover { color: var(--work-ink); }
+.asker .at-st { display: flex; gap: 6px; overflow: hidden; } .asker .pill { padding: 1px 9px; }
+.askers .more { padding: 2px 2px 0; }
+.wires { width: 100%; display: block; }
+.person { height: 54px; display: grid; grid-template-columns: 34px minmax(0, 1fr) 108px 84px; gap: 12px; align-items: center; border-top: 1px solid #f0f0f5; padding: 0 4px 0 2px; }
+.person:first-child { border-top-color: transparent; }
+.person > .problem { grid-column: 1 / -1; }
+.face { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; background: #ededf2; color: var(--soft); }
+.face.in { background: var(--work-soft); color: var(--work-ink); } .face.in.you { background: var(--work); color: #fff; }
+.face.again { background: var(--ask-soft); color: var(--ask-ink); } .face.never { background: #fff; border: 1.5px dashed #cfcfda; color: var(--faint); }
+.pn { display: grid; min-width: 0; } .pn b { display: flex; align-items: center; gap: 8px; font-size: 13.5px; min-width: 0; } .pn .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pn em { font-style: normal; font-size: 12px; color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pn .pill { padding: 0 8px; font-size: 11px; }
+.pc { display: flex; justify-content: flex-end; }
+.team-foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; border-top: 1px solid #f0f0f5; margin-top: 10px; padding-top: 10px; } .team-foot .mute { margin-left: auto; }
+.lowering { display: flex; align-items: center; gap: 14px; background: #f8f8fb; border-radius: 12px; padding: 12px 14px; margin-bottom: 14px; }
+.signin.team { max-width: 600px; }
+.signcard { display: grid; gap: 14px; justify-items: start; padding: 22px 24px; } .signcard svg { max-width: 100%; height: auto; }
+.signcard .problem { margin: 0; justify-self: stretch; }
+.signdo { display: flex; align-items: center; gap: 12px; }
+@media (max-width: 1140px) {
+  .nodes { gap: 0 22px; } .node + .node::before { left: -19px; width: 14px; }
+  .node { grid-template-columns: 30px minmax(0, 1fr); gap: 8px; } .node .ico { width: 30px; height: 30px; }
+  .asked { grid-template-columns: 216px 56px minmax(0, 1fr); }
+  .person { grid-template-columns: 34px minmax(0, 1fr) 100px 76px; gap: 8px; }
+  .chip.you .host { display: none; }
+  .chip .cut { max-width: 120px; }
+}

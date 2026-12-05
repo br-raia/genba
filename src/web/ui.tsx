@@ -4,7 +4,7 @@
  */
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { ApiProblem } from "./api.js";
-import { Link } from "./ctx.js";
+import { Link, useMay } from "./ctx.js";
 import { Glyph } from "./draw.js";
 import { closesDialog } from "./lib/keys.js";
 
@@ -213,6 +213,34 @@ export function Switch({ on, change, label, disabled = false }: { on: boolean; c
     <button type="button" role="switch" aria-checked={on} aria-label={label} className={`tg${on ? " on" : ""}`} disabled={disabled} onClick={() => change(!on)}>
       <i />
     </button>
+  );
+}
+
+/** Where an action is not the person's to take: one quiet sentence that says who can. */
+export function Cannot({ words, needs }: { words: string; needs: "answer" | "change" }) {
+  if (!words) return null;
+  return (
+    <p className="lacks cannot" data-cannot={needs}>
+      <Glyph name="lock" c="var(--mute)" />
+      <span>{words}</span>
+    </p>
+  );
+}
+
+/**
+ * Stands where an action would be when it is not this person's: who can do
+ * it. With `text`, also where a line's text cannot be changed here because
+ * the lines are kept in a repository.
+ */
+export function Unable({ needs, text = false }: { needs: "answer" | "change"; text?: boolean }) {
+  const may = useMay();
+  if (!may[needs]) return <Cannot words={may.cannot(needs)} needs={needs} />;
+  if (!text || !may.keptIn) return null;
+  return (
+    <p className="lacks" data-kept-in>
+      <Glyph name="lock" c="var(--mute)" />
+      <span>The lines are kept in {may.keptIn}. Change one with a pull request there.</span>
+    </p>
   );
 }
 

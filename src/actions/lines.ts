@@ -45,6 +45,7 @@ export async function newestOnSensei(engine: Engine, line: KnownLine): Promise<s
 
 export function createLine(engine: Engine, request: NewLineRequest): KnownLine {
   const { ctx } = engine;
+  if (ctx.repo) throw new Refusal("kept_in_git", `The lines are kept in ${ctx.repo.shown}. Add a line with a pull request there.`, 409);
   const name = typeof request?.name === "string" ? request.name.trim() : "";
   if (!isShapeId(request?.shape)) throw new Refusal("bad_shape", "Pick one of the starting shapes.");
   if (!name || name.length > 80) throw new Refusal("bad_name", "Give the line a name of at most 80 characters.");
@@ -67,6 +68,8 @@ export function saveFile(engine: Engine, id: string, text: unknown): KnownLine {
   const { ctx } = engine;
   if (typeof text !== "string" || text.length > 200_000) throw new Refusal("bad_text", "Send the file's text.");
   mustLine(engine, id);
+  const elsewhere = keptElsewhere(engine);
+  if (elsewhere) throw elsewhere;
   ctx.folder.write(id, text);
   const line = mustLine(engine, id);
   ctx.telemetry.record("line.changed", { line: id }, { stations: line.stations.length, starts: line.line?.starts_when.kind, problems: 0 });
@@ -78,6 +81,7 @@ export function removeLine(engine: Engine, id: string): Done {
   const { ctx } = engine;
   const line = mustLine(engine, id);
   if (line.record.on) throw new Refusal("line_is_on", "Turn the line off first. Then its file can be removed.", 409);
+  if (ctx.repo && line.file !== null) throw keptElsewhere(engine) as Refusal;
   ctx.folder.remove(id);
   ctx.data.forgetLine(id);
   ctx.store.forget(id);
@@ -160,6 +164,61 @@ export async function turnOn(engine: Engine, id: string, digest: unknown): Promi
         ? `It starts ${pushed.start.schedule.when}.`
         : "It starts when you send it an item.";
   return { ok: true, sentence: `The line is on. ${how}` };
+}
+
+/**
+ * On a server whose lines are kept in a repository: a line that is on
+ * follows its file. What changed there is sent to Sensei without asking,
+ * since the change was agreed where the file is kept. A line that is off,
+ * a file with problems and a plan Sensei would not take are left as they
+ * are: what already runs keeps running.
+ */
+export async function followFiles(engine: Engine): Promise<{ sent: number; could_not: number }> {
+  const { ctx } = engine;
+  let sent = 0;
+  let couldNot = 0;
+  if (!ctx.repo || !ctx.client) return { sent, could_not: couldNot };
+  for (const known of ctx.lines()) {
+    if (!known.record.on || !known.record.pushed || !known.compiled || known.compiled.digest === known.record.pushed.digest) continue;
+    try {
+      const done = await ctx.turn(known.id, async () => {
+        const ready = await prepare(engine, known.id);
+        const record = ctx.data.line(known.id);
+        if (!record.on || !record.pushed || record.pushed.digest === ready.compiled.digest || !ready.plan.can_turn_on) return false;
+        const now = ctx.now().toISOString();
+        const pushed = await push(ctx.must(), ready.compiled, ready.sensei, ctx.have, now);
+        const level = levelOf(ready.line.line);
+        const after = await newestOnSensei(engine, ready.line);
+        ctx.data.changeLine(known.id, (kept) => {
+          const before = kept.pushed ? (kept.level ?? null) : null;
+          const moved = level !== null && level !== before;
+          return {
+            pushed,
+            level,
+            ...(moved ? { level_after: after, offer: null, levels: [...(kept.levels ?? []), { at: now, from: before, to: level, by: "file" as const, numbers: null }] } : {}),
+          };
+        });
+        ctx.data.note(known.id, "followed", `The line was sent to Sensei as ${ctx.repo?.shown ?? "the repository"} has it now.`, now);
+        return true;
+      });
+      if (done) sent += 1;
+      else couldNot += 1;
+    } catch {
+      // Sensei did not take it now. The next reading tries again, and the line runs on as it was.
+      couldNot += 1;
+    }
+  }
+  if (sent > 0) {
+    await engine.watcher.refreshLists();
+    ctx.hub.changed("floor", "settings", "sources");
+  }
+  return { sent, could_not: couldNot };
+}
+
+/** Why a line's file cannot be changed from the pages: it is kept in a repository. Null: it can. */
+export function keptElsewhere(engine: Engine): Refusal | null {
+  const repo = engine.ctx.repo;
+  return repo ? new Refusal("kept_in_git", `This line is kept in ${repo.shown}. Change it with a pull request there.`, 409) : null;
 }
 
 /** Takes away what starts the line. Its saved agents stay, so its items can still be read. */
@@ -334,6 +393,8 @@ export async function changeLimits(engine: Engine, id: string, request: LimitsRe
   const { ctx } = engine;
   const line = mustLine(engine, id);
   const file = ctx.folder.get(id);
+  const elsewhere = keptElsewhere(engine);
+  if (elsewhere) throw elsewhere;
   if (!file || !line.line) throw new Refusal("line_has_problems", "The line's file has problems. Fix them first.", 422, line.problems);
   const inStep = line.record.on && line.record.pushed?.digest === line.compiled?.digest;
   const doc = parseDocument(file.text);

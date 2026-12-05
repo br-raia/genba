@@ -96,6 +96,8 @@ async function prepare(engine: Engine, id: string, to: unknown): Promise<Ready> 
   if (locked) throw new Refusal("level_locked", locked, 409);
   if (ctx.have.step_policy !== true && to !== "proposes") throw new Refusal("no_step_policy", WITHOUT.step_policy, 409);
   const file = ctx.folder.get(id);
+  // What a line may do is written in its file, and a file kept in a repository is changed there.
+  if (ctx.repo) throw new Refusal("kept_in_git", `This line is kept in ${ctx.repo.shown}. Change it with a pull request there.`, 409);
   if (!file || !line.line) throw new Refusal("no_file", "This line has no file here, so what it may do cannot be changed here.", 409);
 
   const text = levelText(file.text, to);

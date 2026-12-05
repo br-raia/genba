@@ -12,8 +12,16 @@ import { SenseiClient } from "../sensei/client.js";
 import type { Limiter } from "../sensei/limiter.js";
 import { checkKey, findSignIn, looksLikeKey, looksLikeUrl, saveKey } from "../signin/config.js";
 import { considerOffer } from "../actions/levels.js";
+import { followFiles } from "../actions/lines.js";
 import { judgeLine } from "../actions/stops.js";
+import { GitLines, type LinesRead } from "../lines/git.js";
+import { handOn } from "../team/asks.js";
+import { KEY_REFUSED_ON_A_SERVER, type ServerConfig } from "../team/config.js";
+import { Team } from "../team/team.js";
 import { Context, type ContextOptions } from "./context.js";
+
+/** A lines repository is read again after this long. */
+export const REPO_EVERY_MS = 60_000;
 
 export interface EngineOptions extends ContextOptions {
   /** For tests and the demo: how the client reaches Sensei. */
@@ -24,7 +32,14 @@ export interface EngineOptions extends ContextOptions {
   demoSignedOut?: boolean;
   limiter?: Limiter;
   watch?: WatchOptions;
+  /** Set to run as a server for a team: people sign in with Sensei, and each has a level. */
+  server?: ServerConfig;
+  /** For the demo of a server: where a browser reaches the made-up Sensei's own page. */
+  senseiPages?: string;
 }
+
+/** The address a demo's client is given. Nothing is ever sent to it: the demo's `fetch` answers itself. */
+const DEMO_URL = "https://sensei.demo.invalid";
 
 const DEMO: SignIn = {
   state: "demo",
@@ -47,16 +62,54 @@ export class Engine {
   readonly #options: EngineOptions;
   #stopFolder: (() => void) | undefined;
   #signedOut: boolean;
+  #repoTimer: NodeJS.Timeout | undefined;
 
   constructor(options: EngineOptions) {
     this.#options = options;
     this.#signedOut = options.demo && options.demoSignedOut === true;
-    this.ctx = new Context(options);
+    // Lines kept in a repository are read from Genba's own copy of them, never from the repository's files.
+    const repo = options.server?.repo ? new GitLines(options.server.repo, options.dataDir, options.now) : null;
+    this.ctx = new Context(repo ? { ...options, linesDir: repo.dir } : options);
+    this.ctx.repo = repo;
+    if (options.server) {
+      const sensei = options.demo ? DEMO_URL : findSignIn(options.env, options.home).url;
+      this.ctx.team = new Team(this.ctx, {
+        config: options.server,
+        sensei,
+        fetch: options.fetch,
+        senseiPages: options.senseiPages,
+        clientFor: (key) => this.#client(key, sensei),
+      });
+    }
     this.watcher = new Watcher(this.ctx, {
       judge: (line) => judgeLine(this, line),
       offer: (line) => considerOffer(this, line),
+      ...(options.server ? { hand: () => handOn(this) } : {}),
       ...options.watch,
     });
+  }
+
+  /**
+   * Reads the lines repository again, and sends to Sensei what changed in a
+   * line that is on. Never throws: the reading says how it went.
+   */
+  async readLines(asked = false): Promise<LinesRead | null> {
+    const ctx = this.ctx;
+    const repo = ctx.repo;
+    if (!repo) return null;
+    const before = repo.problem;
+    const read = await repo.read();
+    const change = ctx.folder.refresh();
+    const moved = change.added.length + change.changed.length + change.removed.length;
+    const followed = read.ok ? await followFiles(this) : { sent: 0, could_not: 0 };
+    // Counted when a person asked, when something changed, and when reading starts or stops failing: not once a minute.
+    if (asked || moved > 0 || followed.sent > 0 || before !== repo.problem) {
+      const problems = ctx.folder.all().filter((file) => file.problems.length > 0).length;
+      ctx.telemetry.record("lines.read", {}, { ok: read.ok, lines: read.lines, changed: moved, problems, sent: followed.sent });
+    }
+    if (moved > 0) ctx.hub.changed("floor", "settings", ...[...change.added, ...change.changed, ...change.removed].map((id) => `line:${id}`));
+    ctx.hub.changed("team");
+    return read;
   }
 
   #client(key: string, url: string): SenseiClient {
@@ -77,7 +130,7 @@ export class Engine {
         return;
       }
       // A demo never looks for a key: it talks to the fake Sensei in this process.
-      ctx.client = this.#client(this.#options.demoKey ?? "", "https://sensei.demo.invalid");
+      ctx.client = this.#client(this.#options.demoKey ?? "", DEMO_URL);
       ctx.signIn = DEMO;
       ctx.have = { ...EVERYTHING };
       ctx.me = await ctx.client.me().catch(() => null);
@@ -85,10 +138,13 @@ export class Engine {
       ctx.checked_at = ctx.now().toISOString();
       return;
     }
-    const found = findSignIn(ctx.env, ctx.home);
+    let found = findSignIn(ctx.env, ctx.home);
+    // A server works with the project's key it was started with, never with a key a person saved on the machine.
+    if (ctx.team && found.from !== "environment") found = { key: null, url: found.url, from: null };
     if (!found.key) {
       ctx.client = null;
-      ctx.signIn = { state: "no_key", sentence: "Genba has no Sensei key yet. Save a key in Settings.", key_from: null, sensei_url: found.url };
+      const sentence = ctx.team ? "This Genba has no key of the project. Set SENSEI_API_KEY and start it again." : "Genba has no Sensei key yet. Save a key in Settings.";
+      ctx.signIn = { state: "no_key", sentence, key_from: null, sensei_url: found.url };
       return;
     }
     const client = this.#client(found.key, found.url);
@@ -96,13 +152,15 @@ export class Engine {
     if (!checked.ok) {
       // An unreachable Sensei may come back, so the client is kept and the watcher keeps trying.
       ctx.client = checked.state === "unreachable" ? client : null;
-      ctx.signIn = { state: checked.state, sentence: checked.sentence, key_from: found.from, sensei_url: found.url };
+      ctx.signIn = { state: checked.state, sentence: checked.state === "refused" && ctx.team ? KEY_REFUSED_ON_A_SERVER : checked.sentence, key_from: found.from, sensei_url: found.url };
       return;
     }
     ctx.client = client;
     ctx.me = checked.me;
     const name = checked.me?.person?.name;
-    ctx.signIn = { state: "ok", sentence: name ? `Signed in to Sensei as ${name}.` : "Signed in to Sensei.", key_from: found.from, sensei_url: found.url };
+    const project = checked.me?.project?.name;
+    const sentence = ctx.team ? (project ? `Works for ${project} on Sensei.` : "Sensei takes this Genba's key.") : name ? `Signed in to Sensei as ${name}.` : "Signed in to Sensei.";
+    ctx.signIn = { state: "ok", sentence, key_from: found.from, sensei_url: found.url };
     await this.abilities();
   }
 
@@ -178,9 +236,14 @@ export class Engine {
     });
     ctx.telemetry.record("genba.started", {}, { demo: ctx.demo, lines: ctx.lines().length, version: ctx.version, node: process.version.split(".")[0], platform: process.platform });
     this.watcher.start();
+    if (ctx.repo) {
+      this.#repoTimer = setInterval(() => void this.readLines(), REPO_EVERY_MS);
+      this.#repoTimer.unref();
+    }
   }
 
   close(): void {
+    clearInterval(this.#repoTimer);
     this.watcher.stop();
     this.#stopFolder?.();
     this.ctx.hub.close();

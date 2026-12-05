@@ -30,12 +30,19 @@ export const EVENT_KINDS = [
   "shape.picked",
   "page.viewed",
   "error.shown",
+  "team.signed_in",
+  "team.signed_out",
+  "team.sign_in_refused",
+  "team.level_lowered",
+  "team.refused",
+  "lines.read",
+  "line.asked",
 ] as const;
 
 export type EventKind = (typeof EVENT_KINDS)[number];
 
 /** The pages a `page.viewed` event may name. */
-export const PAGES = ["floor", "station", "item", "start", "try", "needs_you", "numbers", "sources", "settings"] as const;
+export const PAGES = ["floor", "station", "item", "start", "try", "needs_you", "numbers", "sources", "settings", "team"] as const;
 export type PageName = (typeof PAGES)[number];
 
 /** What `data` may hold: numbers, yes or no, and short words from Genba's own lists. Never free text. */

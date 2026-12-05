@@ -13,6 +13,7 @@
   },
   "files": [
     "dist",
+    "docs/server.md",
     "docs/telemetry.md",
     "LICENSE",
     "README.md"

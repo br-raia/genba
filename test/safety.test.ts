@@ -286,15 +286,22 @@ describe("text from an issue", () => {
     expect((await api("POST", "/api/lines/a-line/try", { items: ["1; id"] })).json.error.code).toBe("bad_items");
   });
 
-  it("can reach no command: only the command line starts a program, and only to open the browser", () => {
+  it("can reach no command: only the command line starts a program to open the browser, and only a server's lines repository starts git", () => {
     const src = join(__dirname, "..", "src");
     const files = filesUnder(src).filter((file) => /\.(ts|tsx)$/.test(file.path));
     expect(files.length).toBeGreaterThan(40);
     const starts = files.filter((file) => /child_process|\bexecSync\b|\bexecFile\b/.test(file.text)).map((file) => relative(src, file.path));
-    expect(starts).toEqual(["cli/main.ts"]);
+    expect(starts).toEqual(["cli/main.ts", "lines/git.ts"]);
     const main = readFileSync(join(src, "cli", "main.ts"), "utf8");
     expect(main.match(/\bspawn\(/g)).toHaveLength(1);
     expect(main).not.toMatch(/shell:\s*true|\bexec\(/);
+    // Git is started with a list of arguments and a time limit, never through a shell, and it is always the program git.
+    const git = readFileSync(join(src, "lines", "git.ts"), "utf8");
+    expect(git).not.toMatch(/shell:|\bexec\(|\bexecSync\(|\bspawn\(|\bspawnSync\(|\bfork\(/);
+    expect(git.match(/\bexecFile(?:Sync)?\(/g)).toHaveLength(2);
+    expect(git.match(/\bexecFile(?:Sync)?\("git", /g)).toHaveLength(2);
+    // Each of the two is given its own small environment and a time limit.
+    expect(git.match(/\{ (?:cwd: dir, )?env, timeout[,:]/g)).toHaveLength(2);
     for (const file of files) {
       expect(file.text, file.path).not.toMatch(/\beval\(|new Function\(|dangerouslySetInnerHTML|\.innerHTML\s*=|\bvm\./);
     }

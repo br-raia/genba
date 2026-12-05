@@ -5,13 +5,14 @@
  * `floor` is three lines on one repository, as on the first design screen.
  * `many` is seventeen lines over four repositories.
  * `first` is the first run: no sign-in yet and no lines, with issues that wait.
+ * `team` is the floor on a server: people sign in, and each may do what their role allows.
  */
-import { stringify } from "yaml";
+import { parseDocument, stringify } from "yaml";
 import type { ShapeId } from "../shared/api.js";
 import { shapeText } from "../lines/shapes.js";
 
-export type SceneName = "floor" | "many" | "first";
-export const SCENE_NAMES: readonly SceneName[] = ["floor", "many", "first"];
+export type SceneName = "floor" | "many" | "first" | "team";
+export const SCENE_NAMES: readonly SceneName[] = ["floor", "many", "first", "team"];
 
 /** What a line is doing when the demo opens. */
 export type Mood = "needs_person" | "flowing" | "stopped" | "quiet";
@@ -54,6 +55,14 @@ export interface ScenePerson {
   name: string | null;
   /** `developer` and `admin` can answer an item. Any other role cannot. */
   role: string;
+  /** On a server: an admin lowered this developer to seeing only. */
+  lowered?: boolean;
+  /** On a server: this person signed in before the demo opens. */
+  signed_in?: boolean;
+  /** On a server: the role an admin on Sensei gave this person after they signed in. */
+  becomes?: string;
+  /** Set for a person of another account: they are refused at the sign-in. */
+  account?: string;
 }
 
 /** The demo's people. None of them is anyone. */
@@ -88,6 +97,8 @@ export interface Scene {
   signed_out?: boolean;
   /** The account's people, beside the one who made the key. */
   people?: readonly ScenePerson[];
+  /** True: the demo runs as a server, for a team. */
+  server?: boolean;
 }
 
 // ---------------------------------------------------------------- the lines' files
@@ -244,6 +255,48 @@ function floorScene(): Scene {
   };
 }
 
+/** The people of the demo of a server. None of them is anyone. Ana Lima, an admin, is there already: she made the key. */
+export const TEAM_PEOPLE: readonly ScenePerson[] = [
+  { name: "Dara Okafor", role: "developer", signed_in: true },
+  { name: "Sam Reed", role: "developer", lowered: true, signed_in: true },
+  { name: "Kofi Mensah", role: "developer" },
+  { name: "Noor Haddad", role: "developer", signed_in: true, becomes: "user" },
+  { name: "Lee Park", role: "admin", account: "another" },
+];
+
+/** Writes who is asked into a line's file: on the line, or on the station of that name. */
+function asking(line: SceneLine, who: string, station?: string): SceneLine {
+  // The words go in where a person would write them: under the repository, or under the station's name.
+  const rows = line.text.split("\n");
+  const at = station === undefined ? rows.findIndex((row) => row.startsWith("repo:")) : rows.findIndex((row) => row.trim() === `- name: ${station}`);
+  if (at >= 0) {
+    const indent = station === undefined ? "" : " ".repeat(rows[at]!.indexOf("-") + 2);
+    rows.splice(at + 1, 0, `${indent}asks: ${who}`);
+    return { ...line, text: rows.join("\n") };
+  }
+  const doc = parseDocument(line.text);
+  doc.set("asks", who);
+  return { ...line, text: doc.toString({ lineWidth: 0 }) };
+}
+
+/**
+ * The floor, on a server. Its lines name who is asked, so Genba hands each
+ * waiting question on by itself, and the line that stopped names someone too.
+ */
+function teamScene(): Scene {
+  const floor = floorScene();
+  const [issues, bugs, checks] = floor.lines;
+  // Nobody handed the question on before the demo opens: the line's file does it.
+  const unhanded = { ...issues, asks: issues.asks ? { ...issues.asks, handed: undefined } : undefined };
+  return {
+    name: "team",
+    repos: floor.repos,
+    people: TEAM_PEOPLE,
+    server: true,
+    lines: [asking(unhanded, "Dara Okafor"), asking(bugs, "Kofi Mensah", "Review"), asking(checks, "Dara Okafor")],
+  };
+}
+
 function manyScene(): Scene {
   const flowing = (week: number[]): Rest => ({ mood: "flowing", week });
   return {
@@ -326,7 +379,7 @@ function firstScene(): Scene {
 }
 
 export function sceneOf(name: SceneName): Scene {
-  return name === "many" ? manyScene() : name === "first" ? firstScene() : floorScene();
+  return name === "many" ? manyScene() : name === "first" ? firstScene() : name === "team" ? teamScene() : floorScene();
 }
 
 // ---------------------------------------------------------------- made-up issues

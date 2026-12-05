@@ -10,6 +10,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { randomBytes } from "node:crypto";
 import { Engine } from "../engine/engine.js";
 import { FakeSensei } from "../fake/sensei.js";
 import type { StepScript } from "../fake/world.js";
@@ -19,6 +20,8 @@ import { lineAgent, lineOfAgent, stationAgent } from "../lines/names.js";
 import { look, push } from "../lines/plan.js";
 import { Limiter } from "../sensei/limiter.js";
 import type { Env } from "../signin/config.js";
+import { makeLinesRepo } from "../lines/git.js";
+import { DEMO_SENSEI, type ServerConfig } from "../team/config.js";
 import { AUTHORS, sceneOf, TITLES, type Scene, type SceneLine, type SceneName } from "./scenes.js";
 
 const SECOND = 1000;
@@ -41,7 +44,12 @@ export interface DemoOptions {
   env: Env;
   /** False: no new issues arrive once the past is made. Tests use it. */
   feed?: boolean;
+  /** For the demo of a server: the address it will be opened at, such as http://127.0.0.1:4747. */
+  address?: string;
+  /** For the demo of a server: "git" keeps its lines in a made-up repository on this machine. Left out: in a folder. */
+  kept?: "folder" | "git";
 }
+
 
 export interface Demo {
   engine: Engine;
@@ -49,6 +57,8 @@ export interface Demo {
   /** The folder the demo's lines and data are in. It is removed on `stop`. */
   dir: string;
   stop(): void;
+  /** In the demo of a server: answers the made-up Sensei's own page, which a person picks who they are on. */
+  senseiPage?: (method: string, path: string, query: URLSearchParams) => { status: number; html?: string; location?: string } | null;
 }
 
 /** What becomes of an item the demo starts. */
@@ -283,6 +293,20 @@ async function demoIn(dir: string, options: DemoOptions): Promise<Demo> {
   // Eight days of seventeen lines cost more than the credit shown, so the past is made with plenty.
   fake.world.credits_usd = 1_000_000;
 
+  // The demo of a server is a server in every way but two: it listens on this machine, and its Sensei is made up.
+  let server: ServerConfig | undefined;
+  if (scene.server) {
+    const address = new URL(options.address ?? "");
+    // A repository of the demo is a folder beside its lines, shown under a made-up address.
+    const repo =
+      options.kept === "git"
+        ? { url: makeLinesRepo(join(dir, "repository"), scene.lines.map((line) => ({ id: line.id, text: line.text }))), shown: "github.com/acme/lines", token: null, branch: "main", folder: "" }
+        : null;
+    // Its secret is made new at each start and kept nowhere.
+    server = { url: address.origin, origin: address.origin, host: address.host, https: false, secret: randomBytes(32).toString("base64url"), behindProxy: false, repo };
+    fake.oauth.base = DEMO_SENSEI;
+  }
+
   // While the past is made, Genba's clock is the fake's, so what it writes down then has the time it happened at.
   let past = true;
   const engine = new Engine({
@@ -299,14 +323,17 @@ async function demoIn(dir: string, options: DemoOptions): Promise<Demo> {
     demoSignedOut: scene.signed_out === true,
     // The fake is in this process, so there is nobody to go easy on.
     limiter: new Limiter({ perSecond: 10_000, burst: 10_000 }),
+    ...(server ? { server, senseiPages: `${server.url}${DEMO_SENSEI}` } : {}),
   });
   const { ctx } = engine;
   await engine.connect();
+  // Lines kept in a repository are read from it, as a server does when it starts.
+  if (ctx.repo) await engine.readLines();
 
   // Each line is sent to the fake the way turning it on sends it, eight days ago.
   for (const line of scene.lines) {
     const client = ctx.must();
-    ctx.folder.write(line.id, line.text);
+    if (!ctx.repo) ctx.folder.write(line.id, line.text);
     const compiled = ctx.line(line.id)?.compiled;
     if (!compiled) throw new Error(`The demo's line ${line.id} does not compile.`);
     const pushed = await push(client, compiled, await look(client, compiled, ctx.have), ctx.have, fake.world.clock.iso());
@@ -366,6 +393,7 @@ async function demoIn(dir: string, options: DemoOptions): Promise<Demo> {
   fake.world.credits_usd = CREDIT_SHOWN_USD;
   if (ctx.client) ctx.me = await ctx.client.me().catch(() => null);
   fake.followRealTime();
+  if (ctx.team) await seat(engine, fake, scene);
 
   const feeder = options.feed === false ? undefined : setInterval(() => feed(scene, engine, fake, driver), FEED_EVERY);
   feeder?.unref();
@@ -374,6 +402,14 @@ async function demoIn(dir: string, options: DemoOptions): Promise<Demo> {
     engine,
     fake,
     dir,
+    ...(server
+      ? {
+          senseiPage: (method: string, path: string, query: URLSearchParams) => {
+            const answer = fake.page(method, path, query);
+            return answer.status === 404 ? null : { status: answer.status, html: answer.html, location: answer.headers?.location };
+          },
+        }
+      : {}),
     stop: () => {
       clearInterval(feeder);
       engine.close();
@@ -381,6 +417,31 @@ async function demoIn(dir: string, options: DemoOptions): Promise<Demo> {
       rmSync(dir, { recursive: true, force: true });
     },
   };
+}
+
+/**
+ * The demo of a server opens with some of its people signed in already,
+ * each through the same sign-in a browser goes through, and with the one
+ * the scene says an admin lowered.
+ */
+async function seat(engine: Engine, fake: FakeSensei, scene: Scene): Promise<void> {
+  const team = engine.ctx.team;
+  if (!team) return;
+  for (const one of scene.people ?? []) {
+    const person = fake.world.people.find((known) => known.name === one.name);
+    if (!person) continue;
+    if (one.signed_in) {
+      const { location, flow } = await team.begin("/");
+      const back = new URL(fake.oauth.approve(location, person.id));
+      await team.finish(back.searchParams, flow);
+    }
+    if (one.lowered) team.lower(person.id, "see");
+    if (one.becomes) {
+      // The role changed on Sensei after the sign-in, and Genba reads it again as it does every few minutes.
+      person.role = one.becomes;
+      await team.readRole(person.id);
+    }
+  }
 }
 
 /**

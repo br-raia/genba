@@ -29,6 +29,45 @@ The examples are real answers. They were taken from Genba in front of its fake S
 
 **The key.** No answer ever holds the Sensei key.
 
+### On a server
+
+Started with `genba serve`, Genba is for a team. [server.md](server.md) says how to run one. What is above holds, with these differences.
+
+**Where.** It listens on the host and port it is given and answers only at its own address, `GENBA_URL`: any other `Host` is refused with 403 `wrong_host`. It speaks plain HTTP, and a reverse proxy in front of it ends TLS. Told that it sits behind one (`GENBA_BEHIND_PROXY=1`), it believes `X-Forwarded-Proto` and `X-Forwarded-For`, sends a page that came in the clear to `https`, and refuses anything else that did with 400 `not_https`. Not told so, it ignores both headers.
+
+**Who may ask.** Everyone signs in with Sensei. Nobody has a password in Genba.
+
+- `GET /auth/sign-in` sends the browser to Sensei, and `GET /auth/callback` is where Sensei sends it back. Both answer with a redirect, never with JSON. A sign-in that was refused comes back to `/?sign_in=<code>`, and `GET /api/session?sign_in=<code>` gives the sentence for the code in `server.problem`. Words in an address are never shown. Each address may start 20 sign-ins a minute, and all of them together 300.
+- A person who is signed in holds one cookie, `__Host-genba`: `HttpOnly`, `Secure`, `SameSite=Lax`, signed, and good for 30 days. It holds an id and nothing else. A person has five sessions at most.
+- Without the cookie every route but `GET /api/session` answers 401 `signed_out`. The pages then show the sign-in.
+- The token for writes is the session's own. It comes from `GET /api/session` as before and holds until the person signs out.
+- `GET /healthz` answers `{"ok":true}` to anyone, for the container's health check. It says nothing about the account.
+
+**Three levels.** Each route asks for one. A person's level follows their role on Sensei: an admin changes lines and limits (`change`), a developer answers and sends items (`answer`), and anyone else can only look (`see`). An admin can set a developer to `see` in Genba. Nobody is raised above what Sensei gives.
+
+| Level | Routes |
+| --- | --- |
+| none | `GET /api/session` |
+| `see` | every other `GET` but the three below, `POST /api/session/sign-out`, `POST /api/telemetry/seen`, and the stream |
+| `answer` | `POST /api/lines/:line/send`, and under `/api/items/:id`: `POST answer`, `GET ask`, `POST ask`, `POST say`, `POST cancel`, `POST outcome` |
+| `change` | every other write, `GET /api/lines/:line/plan`, `GET /api/lines/:line/level/plan` |
+
+A request below its route's level is refused with 403 `level_too_low` and a sentence that says who can:
+
+```json
+{"error": {"code": "level_too_low", "sentence": "Only an admin of the project on Sensei can do this. Ana Lima is one."}}
+```
+
+Genba reads a person's role again every five minutes while they use it, before a `change` when what it knows is older than half a minute, and at once when Sensei refuses them. `POST /api/session/key` and `POST /api/session/look` are for one machine and answer 404 `not_on_a_server`.
+
+**Whose key.** Reading the floor and sending lines to Sensei use the server's key, `SENSEI_API_KEY`. What a person does to an item (answer, say, ask someone, cancel, outcome, send) goes to Sensei with that person's own key, which Sensei gave Genba when they signed in. When Sensei no longer takes it and a new one cannot be had, the answer is 401 `sign_in_again` and the person signs in again. Nothing of theirs is lost.
+
+**What an answer holds.** Never a key, a token or the secret. Items say what the person who asks may do: for someone who can only see, every `can` is `false`. `GET /api/needs-you` counts what waits for the person who asks in `for_you` and the rest in `for_others`.
+
+**Lines kept in a repository.** With `GENBA_LINES_REPO` the pages do not change a line's text. `POST /api/lines`, `PUT /api/lines/:line/file`, `DELETE /api/lines/:line`, `PATCH /api/lines/:line/limits` and `POST /api/lines/:line/level` answer 409 `kept_in_git`, and `GET /api/lines/:line/file` carries `kept_in`, the sentence that says where to change it.
+
+**Who a line asks.** A line's file can name who is asked, with `asks:` on the line or on a station. On a server `GET /api/lines/:line/file` carries `asks` (who was found) and a name that cannot be found is one of its `problems`, at its line of the file. On one machine `asks:` does nothing, and the same answer says so under `notes`.
+
 ### Lists
 
 A list comes a page at a time.
@@ -77,16 +116,17 @@ The status is 422.
 
 | Status | Means | Codes |
 | --- | --- | --- |
-| 400 | The request is not right. | `bad_request`, `bad_limit`, `bad_cursor`, `bad_days`, `bad_decision`, `bad_issue`, `bad_items`, `bad_key`, `bad_url`, `bad_name`, `bad_repo`, `bad_shape`, `bad_text`, `bad_outcome`, `bad_line_name`, `missing_text`, `text_too_long`, `not_json`, `key_refused` |
-| 403 | The request is not from Genba's own page. | `wrong_host`, `other_site`, `no_token` |
-| 404 | Genba has nothing of that name. | `not_found` |
+| 400 | The request is not right. | `bad_request`, `bad_level`, `not_https`, `bad_limit`, `bad_cursor`, `bad_days`, `bad_decision`, `bad_issue`, `bad_items`, `bad_key`, `bad_url`, `bad_name`, `bad_repo`, `bad_shape`, `bad_text`, `bad_outcome`, `bad_line_name`, `missing_text`, `text_too_long`, `not_json`, `key_refused` |
+| 401 | On a server: nobody is signed in, or the sign-in to Sensei is over. | `signed_out`, `sign_in_again` |
+| 403 | The request is not from Genba's own page. On a server also: the person's level is too low. | `wrong_host`, `other_site`, `no_token`, `level_too_low` |
+| 404 | Genba has nothing of that name. | `not_found`, `not_on_a_server`, `not_a_server` |
 | 405 | The address does not take that kind of request. | `not_allowed` |
-| 409 | Not now: something else must happen first. | `not_signed_in`, `demo`, `plan_changed`, `cannot_turn_on`, `line_is_on`, `line_is_off`, `line_is_paused`, `line_is_full`, `line_changed`, `limit_reached`, `may_not_start`, `no_file`, `no_sources`, `not_on_sensei`, `nothing_to_try_on`, `try_not_started`, `already_known`, `off_by_environment` |
+| 409 | Not now: something else must happen first. | `not_signed_in`, `demo`, `plan_changed`, `cannot_turn_on`, `line_is_on`, `line_is_off`, `line_is_paused`, `line_is_full`, `line_changed`, `limit_reached`, `may_not_start`, `no_file`, `no_sources`, `not_on_sensei`, `nothing_to_try_on`, `try_not_started`, `already_known`, `off_by_environment`, `kept_in_git`, `not_in_git`, `admin_stays`, `already_sees` |
 | 413 | The body is too large. | `too_large` |
 | 415 | A write that is not JSON. | `not_json` |
 | 422 | The line's file has problems. | `line_has_problems` |
 | 500 | Genba had a problem of its own. | `genba_problem` |
-| 502 | Sensei refused. The code is `sensei_` and Sensei's own code. | `sensei_label_taken`, `sensei_credits_used_up`, ... |
+| 502 | Sensei refused. The code is `sensei_` and Sensei's own code. On a server also: the repository of the lines could not be read. | `sensei_label_taken`, `sensei_credits_used_up`, ..., `lines_not_read` |
 | 503 | Sensei could not be reached, or too many pages are open. | `sensei_unreachable`, `too_many_pages` |
 
 ## Every route
@@ -94,6 +134,7 @@ The status is 422.
 | Route | What it does |
 | --- | --- |
 | `GET /api/session` | Who is signed in, where Genba runs, and the token for writes. |
+| `POST /api/session/sign-out` | On a server: signs the person out, here and on Sensei. |
 | `POST /api/session/key` | Saves a Sensei key where the `sensei` command keeps it. |
 | `POST /api/session/look` | Looks for the sign-in again, after `sensei login`. |
 | `GET /api/abilities` | What this Sensei can do, and what Genba does without. |
@@ -135,6 +176,9 @@ The status is 422.
 | `GET /api/sources/:id/shape` | The labels and people of a source. |
 | `GET /api/sources/:id/items` | The open issues of a source. |
 | `GET /api/sources/:id/items/:number` | One issue with its body and comments. |
+| `GET /api/team` | On a server: who is signed in, what each may do, who the lines ask, and the server's own state. |
+| `POST /api/team/people/:id/level` | On a server: an admin sets a developer to see only, or back. |
+| `POST /api/settings/lines/read` | On a server with its lines in a repository: reads the repository now. |
 | `GET /api/settings` | Where Genba runs, the sign-in, the limits, the files, the usage events. |
 | `PATCH /api/settings/rules` | Changes after how many items in a row a line is offered its next step. |
 | `GET /api/telemetry` | Every usage event recorded, and whether each was sent. |
@@ -214,6 +258,80 @@ GET /api/session
   },
   "needs_you": 0
 }
+```
+
+On a server the same route is the only one that answers someone who is not signed in. It then says where it is and nothing about the account: the sign-in page needs no more.
+
+```json
+{
+  "version": "",
+  "demo": false,
+  "where": {"kind": "server", "address": "https://genba.example.com", "sentence": ""},
+  "dir": "",
+  "sign_in": {"state": "ok", "sentence": "", "key_from": null, "sensei_url": ""},
+  "person": null,
+  "project": null,
+  "credits_usd": null,
+  "token": "",
+  "telemetry": {"on": false, "sentence": ""},
+  "needs_you": 0,
+  "server": {"viewer": null, "problem": null, "lines_kept_in": null, "cannot": {"answer": "", "change": ""}}
+}
+```
+
+Signed in, `server.viewer` is the person who asks, with their role on Sensei and their level here. `server.cannot` holds, for each level they lack, the sentence a page shows where an action would be. `needs_you` counts what waits for this person. `server.problem` is the sentence of a refused sign-in, when the address named one.
+
+```json
+{
+  "version": "0.1.0",
+  "demo": false,
+  "where": {
+    "kind": "server",
+    "address": "https://genba.example.com",
+    "sentence": "Genba runs on a server. Everyone signs in with Sensei."
+  },
+  "dir": "",
+  "sign_in": {
+    "state": "ok",
+    "sentence": "Works for Acme on Sensei.",
+    "key_from": "environment",
+    "sensei_url": "https://runs.sense-lab.ai"
+  },
+  "person": {"name": "Dara Okafor"},
+  "project": {"name": "Acme", "team": false},
+  "credits_usd": 211.76,
+  "token": "qKh...the-session-s-own...UEE",
+  "telemetry": {
+    "on": true,
+    "sentence": "Usage events are on. They say what was done in Genba, never what was in an issue, a change or the code."
+  },
+  "needs_you": 1,
+  "server": {
+    "viewer": {
+      "id": "7c1d0c1e-5a4f-4b0e-9d53-0c2e6f3a9b02",
+      "name": "Dara Okafor",
+      "role": "developer",
+      "level": "answer",
+      "lowered": false
+    },
+    "problem": null,
+    "lines_kept_in": null,
+    "cannot": {"answer": "", "change": "Only an admin of the project on Sensei can do this. Ana Lima is one."}
+  }
+}
+```
+
+### POST /api/session/sign-out
+
+On a server only. Signs the person out: the session is forgotten and its cookie is taken away. When it was the person's last session here, their sign-in is revoked on Sensei too, which switches their key off, and Genba forgets the key. When Sensei cannot be reached Genba still forgets, and the sentence says so: "You are signed out here. Sensei could not be reached, so switch the key off on its Keys page too." On one machine the answer is 404 `not_a_server`.
+
+```
+POST /api/session/sign-out
+{}
+```
+
+```json
+{"ok": true, "sentence": "You are signed out, here and on Sensei."}
 ```
 
 ### POST /api/session/key
@@ -2766,6 +2884,150 @@ GET /api/sources/00000000-0000-4000-8000-000000000001/items/481
 }
 ```
 
+## The team and the server
+
+On a server only. On one machine both routes answer 404 `not_a_server`.
+
+### GET /api/team
+
+Everyone who signed in to this Genba, and the project's other people as Sensei lists them, each once. `level` is what the person may do here and `on_sensei` what their role on Sensei gives. `lowered` says an admin set them to see only. `signed` is `in`, `again` (they must sign in again) or `never`. `asked_by` holds the names of the lines that ask this person. `can_lower` and `why_not` are for an admin's page and say whether this person can be set to see only. The list holds at 200 people, and `total` says how many there are.
+
+`asks` is who each line's file names, on the line (`station` is `null`) or on a station, with the person found on Sensei or the `problem` that says why not. `server` is the server's own state: its address, the Sensei it talks to and as which project, whether its key works, where the lines are kept and when they were last read, and its version. No part of it is a key or a secret.
+
+```
+GET /api/team
+```
+
+```json
+{
+  "people": [
+    {
+      "id": "3b0f6c52-9d1e-4f7a-8a3c-5e2d7b1c0a11",
+      "label": "Ana Lima",
+      "role": "admin",
+      "level": "change",
+      "on_sensei": "change",
+      "lowered": false,
+      "you": true,
+      "signed": "in",
+      "can_lower": false,
+      "why_not": "An admin on Sensei is not lowered here. Change the role on Sensei instead.",
+      "asked_by": []
+    },
+    {
+      "id": "7c1d0c1e-5a4f-4b0e-9d53-0c2e6f3a9b02",
+      "label": "Dara Okafor",
+      "role": "developer",
+      "level": "answer",
+      "on_sensei": "answer",
+      "lowered": false,
+      "you": false,
+      "signed": "in",
+      "can_lower": true,
+      "why_not": null,
+      "asked_by": ["Issues to pull requests"]
+    },
+    {
+      "id": "d9f3a1c7-6b2e-4d8c-a5f0-3e7b9c2d1e04",
+      "label": "Noor Haddad",
+      "role": null,
+      "level": "see",
+      "on_sensei": "see",
+      "lowered": false,
+      "you": false,
+      "signed": "never",
+      "can_lower": false,
+      "why_not": "This person can only see already.",
+      "asked_by": []
+    },
+    {
+      "id": "a4e2b8d0-1c3f-4e6a-b7d9-2f5c8e1a0b03",
+      "label": "Sam Reed",
+      "role": "developer",
+      "level": "see",
+      "on_sensei": "answer",
+      "lowered": true,
+      "you": false,
+      "signed": "in",
+      "can_lower": true,
+      "why_not": null,
+      "asked_by": []
+    }
+  ],
+  "total": 4,
+  "counts": {"see": 2, "answer": 1, "change": 1, "signed_in": 3},
+  "asks": [
+    {
+      "line": "issues-to-prs",
+      "name": "Issues to pull requests",
+      "asks": [
+        {
+          "said": "Dara Okafor",
+          "station": null,
+          "person": "7c1d0c1e-5a4f-4b0e-9d53-0c2e6f3a9b02",
+          "label": "Dara Okafor",
+          "problem": null
+        }
+      ]
+    }
+  ],
+  "server": {
+    "address": "https://genba.example.com",
+    "version": "0.1.0",
+    "sensei": "https://runs.sense-lab.ai",
+    "project": "Acme",
+    "key": {"ok": true, "sentence": "Works for Acme on Sensei."},
+    "lines": {"kept": "folder", "where": "lines", "branch": null, "read_at": null, "problem": null, "count": 1},
+    "behind_proxy": false,
+    "notice": null
+  }
+}
+```
+
+With the lines in a repository, `server.lines` is:
+
+```json
+{
+  "kept": "git",
+  "where": "github.com/acme/lines",
+  "branch": null,
+  "read_at": "2026-12-04T10:00:00.000Z",
+  "problem": null,
+  "count": 1
+}
+```
+
+### POST /api/team/people/:id/level
+
+An admin sets a developer to see only with `{"level": "see"}`, or back with `{"level": "answer"}`. It holds at once for every session of that person and is kept when Genba starts again.
+
+Refused with 400 `bad_level`, 404 `not_found` for someone Genba does not have, 409 `admin_stays` for an admin (an admin is changed on Sensei, not here) and 409 `already_sees` for someone Sensei lets only look.
+
+```
+POST /api/team/people/a4e2b8d0-1c3f-4e6a-b7d9-2f5c8e1a0b03/level
+{"level": "see"}
+```
+
+```json
+{"ok": true, "sentence": "Sam Reed can only see now."}
+```
+
+```
+POST /api/team/people/3b0f6c52-9d1e-4f7a-8a3c-5e2d7b1c0a11/level
+{"level": "see"}
+```
+
+```json
+{
+  "error": {
+    "code": "admin_stays",
+    "sentence": "Ana Lima is an admin on Sensei, and an admin is not lowered here. Change the role on Sensei instead."
+  }
+}
+```
+
+The status is 409.
+
 ## Settings and usage events
 
 Outside `/api`, Genba serves one document as plain text, for the Usage events page to link to: `/docs/telemetry.md`. Nothing else under `docs/` is served.
@@ -2876,6 +3138,32 @@ GET /api/settings
 }
 ```
 
+### POST /api/settings/lines/read
+
+On a server whose lines are kept in a repository: reads the repository now, without waiting for the next reading. A line that is on is sent to Sensei as the repository has it. A file with a problem stops nothing that runs and is shown with its problem. Refused with 409 `not_in_git` when the lines are kept in the folder, and 502 `lines_not_read` with the reason when the repository cannot be read.
+
+```
+POST /api/settings/lines/read
+{}
+```
+
+```json
+{"ok": true, "sentence": "Nothing changed in the repository."}
+```
+
+With the lines in the folder:
+
+```json
+{
+  "error": {
+    "code": "not_in_git",
+    "sentence": "The lines are kept in the folder lines, so there is no repository to read."
+  }
+}
+```
+
+The status is 409.
+
 ### PATCH /api/settings/rules
 
 Send `offer_after`: after how many items in a row that came out without a correction a line is offered its next step. A whole number from 5 to 50. Every line's offer is looked at again: one whose row is now too short is taken back.
@@ -2974,7 +3262,7 @@ PUT /api/telemetry
 
 ### POST /api/telemetry/seen
 
-A page says it was viewed, or that it showed an error. Send `{"page": "<name>"}` with one of `floor`, `station`, `item`, `start`, `try`, `needs_you`, `numbers`, `sources`, `settings`, or `{"error": "<code>"}` with the code of the error. Never send the error's sentence.
+A page says it was viewed, or that it showed an error. Send `{"page": "<name>"}` with one of `floor`, `station`, `item`, `start`, `try`, `needs_you`, `numbers`, `sources`, `settings`, `team`, or `{"error": "<code>"}` with the code of the error. Never send the error's sentence.
 
 ```
 POST /api/telemetry/seen

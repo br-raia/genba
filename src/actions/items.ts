@@ -53,7 +53,7 @@ export async function issueInput(engine: Engine, line: KnownLine, number: number
 /** Starts one item of a line. Genba keeps the line's limits itself here, since no rule of Sensei's is in the way. */
 export async function sendItem(engine: Engine, lineId: string, issue: unknown): Promise<ItemDone> {
   const { ctx } = engine;
-  const client = ctx.must();
+  ctx.must();
   const line = mustLine(engine, lineId);
   const pushed = line.record.pushed;
   if (!pushed || !line.record.on) throw new Refusal("line_is_off", "This line is off. Turn it on, then send it an item.", 409);
@@ -79,7 +79,7 @@ export async function sendItem(engine: Engine, lineId: string, issue: unknown): 
       ...(pushed.request.approve_before_push ? { approve_before_push: true } : {}),
     };
   }
-  const run = await client.start(body);
+  const run = await ctx.write((client) => client.start(body));
   const item = engine.watcher.take(run);
   if (!item) throw new Refusal("genba_problem", "Sensei started the item, but Genba could not read it. It will show on the floor shortly.", 500);
   ctx.telemetry.record("item.sent", { line: line.id, run_id: run.id }, { by: "hand" });
@@ -110,7 +110,7 @@ export async function answerItem(engine: Engine, id: string, request: AnswerRequ
   if (text.length > 20_000) throw new Refusal("text_too_long", "That is too long for Sensei to take. Make it shorter.");
   const kind = item.detail?.question?.kind ?? "approval";
   const waited = item.since ? Math.max(0, Math.round((ctx.now().getTime() - Date.parse(item.since)) / 1000)) : undefined;
-  const run = await ctx.must().answer(id, decision, text || undefined);
+  const run = await ctx.write((client) => client.answer(id, decision, text || undefined));
   ctx.telemetry.record("item.answered", { line: item.line, run_id: id, station: item.station }, { decision, waited_s: waited });
   const now = (await refreshed(engine, id, run)) ?? item;
   const sentence =
@@ -132,7 +132,7 @@ export async function sayToItem(engine: Engine, id: string, text: unknown): Prom
   const words = typeof text === "string" ? text.trim() : "";
   if (!words) throw new Refusal("missing_text", "Say something for the station to read.");
   if (words.length > 4000) throw new Refusal("text_too_long", "That is too long for Sensei to take. Keep it under 4,000 characters.");
-  await ctx.must().say(id, words);
+  await ctx.write((client) => client.say(id, words));
   ctx.telemetry.record("item.said", { line: item.line, run_id: id, station: item.station });
   return { ok: true, sentence: "The station reads it at its next step." };
 }
@@ -140,7 +140,7 @@ export async function sayToItem(engine: Engine, id: string, text: unknown): Prom
 export async function cancelItem(engine: Engine, id: string): Promise<ItemDone> {
   const { ctx } = engine;
   const item = await mustItem(engine, id);
-  const run = await ctx.must().cancel(id);
+  const run = await ctx.write((client) => client.cancel(id));
   ctx.telemetry.record("item.cancelled", { line: item.line, run_id: id, station: item.station });
   const now = (await refreshed(engine, id, run)) ?? item;
   return { ok: true, item: brief(now), sentence: now.state === "cancelled" ? "The item was cancelled." : "The item had already finished." };
@@ -155,7 +155,7 @@ export async function sayOutcome(engine: Engine, id: string, request: OutcomeReq
     throw new Refusal("already_known", "Sensei already knows what became of this pull request.", 409);
   }
   const note = typeof request.note === "string" ? request.note.trim().slice(0, 2000) : "";
-  const run = await ctx.must().outcome(id, request.turned_out === "merged" ? "right" : "wrong", note || undefined);
+  const run = await ctx.write((client) => client.outcome(id, request.turned_out === "merged" ? "right" : "wrong", note || undefined));
   ctx.telemetry.record("item.outcome", { line: item.line, run_id: id }, { turned_out: request.turned_out });
   const now = (await refreshed(engine, id, run)) ?? item;
   ctx.hub.changed("numbers");

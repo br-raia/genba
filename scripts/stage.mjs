@@ -7,6 +7,7 @@
 // an empty environment.
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -37,24 +38,41 @@ export function removeHome() {
 
 const part = (path) => import(pathToFileURL(join(ROOT, "dist", path)).href);
 
+/** The first port from `from` on that nothing on this machine listens on. */
+async function freePort(from) {
+  for (let port = from; port < from + 20; port++) {
+    if (NOT_THESE.has(port)) continue;
+    const free = await new Promise((done) => {
+      const probe = createServer();
+      probe.once("error", () => done(false));
+      probe.listen(port, "127.0.0.1", () => probe.close(() => done(true)));
+    });
+    if (free) return port;
+  }
+  throw new Error(`No port from ${from} on is free.`);
+}
+
 /**
- * Starts a demo and serves it. `scene` is "floor", "many" or "first".
+ * Starts a demo and serves it. `scene` is "floor", "many", "first" or "team".
  * Answers with its address, the demo itself (its fake Sensei is `demo.fake`)
  * and `stop()`. With `readAll` it first looks at its Sensei until nothing is
  * left to read, so a picture shows the charts as they are after a few minutes.
+ * The demo of a server ("team") signs people in through its own address, so
+ * its port is found first; with `kept: "git"` its lines are in a repository.
  */
-export async function startDemo(scene, port = 4811, { readAll = false } = {}) {
+export async function startDemo(scene, port = 4811, { readAll = false, kept = "folder" } = {}) {
   if (!existsSync(join(ROOT, "dist", "web", "index.html"))) throw new Error("There is no build. Run npm run build first.");
   emptyHome();
   const { startDemo: start } = await part("demo/demo.js");
   const { GenbaServer } = await part("server/server.js");
-  const demo = await start({ scene, version: VERSION, env: {} });
-  const server = new GenbaServer(demo.engine, { webDir: join(ROOT, "dist", "web"), docsDir: join(ROOT, "docs") });
-  let from = port;
+  const team = scene === "team" ? await freePort(port) : null;
+  const demo = await start({ scene, version: VERSION, env: {}, ...(team === null ? {} : { address: `http://127.0.0.1:${team}`, kept }) });
+  const server = new GenbaServer(demo.engine, { webDir: join(ROOT, "dist", "web"), docsDir: join(ROOT, "docs"), demoSensei: demo.senseiPage });
+  let from = team ?? port;
   while (NOT_THESE.has(from)) from++;
   let address;
   try {
-    address = await server.listen(from);
+    address = await server.listen(from, team !== null);
   } catch (thrown) {
     demo.stop();
     throw thrown;
@@ -85,6 +103,20 @@ export async function openBrowser() {
     throw new Error(`Playwright's Chromium is not on this machine (${path}). Install it once with: npx playwright install chromium`);
   }
   return chromium.launch({ headless: true });
+}
+
+/**
+ * Signs a made-up person in to the demo of a server, the way a person does:
+ * the sign-in page, then the made-up Sensei's own page, where they pick who
+ * they are. Leaves the page where Genba sends them.
+ */
+export async function signInAs(page, address, name, next = "/") {
+  await page.goto(address + next);
+  await page.waitForSelector("[data-page=team-sign-in]");
+  await page.click("[data-do=sign-in]");
+  await page.waitForSelector("[data-fake-sensei]");
+  await page.locator("[data-fake-sensei] a[data-person]", { hasText: name }).click();
+  await page.waitForSelector("header.bar");
 }
 
 /** A page of the given size, with a made-up clock left alone and motion as the person set it. */

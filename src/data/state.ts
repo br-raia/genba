@@ -58,6 +58,8 @@ export interface StopRecord {
   late: boolean;
   /** Why, in one sentence. */
   why: string;
+  /** On a server: the person the line's file names, who is told it stopped. Their id. */
+  asks?: string | null;
 }
 
 export interface OfferRecord {
@@ -125,11 +127,67 @@ export interface Rules {
   offer_after: number;
 }
 
+/** A person who signed in to a Genba on a server. */
+export interface TeamPerson {
+  id: string;
+  name: string | null;
+  /** The person's Sensei key and refresh token, encrypted. Null: they are asked to sign in again. */
+  kept: string | null;
+  /** When the key ends, as Sensei said it. */
+  key_until: string | null;
+  role: string | null;
+  /** What Sensei last said this person may do. */
+  can: { change: boolean; admin: boolean };
+  /** When Sensei was last asked what they may do. */
+  read_at: string;
+  /** When they first signed in here. */
+  since: string;
+}
+
+export interface TeamSession {
+  person: string;
+  made: string;
+  until: string;
+}
+
+/** What a Genba on a server keeps of its team. A Genba on one machine has none of it. */
+export interface TeamState {
+  /** A word encrypted with the secret, to learn whether the secret is still the same. */
+  check?: string;
+  /** Genba's registration with Sensei. The secret is encrypted. */
+  client?: { id: string; secret: string; redirect: string; sensei: string } | null;
+  people: Record<string, TeamPerson>;
+  /** By a hash of the session id. The id itself is only in the cookie. */
+  sessions: Record<string, TeamSession>;
+  /** The people an admin lowered to seeing only. */
+  lowered: Record<string, { at: string }>;
+  /** The waits a line handed on already: the item's run, and the wait it was. */
+  handed: Record<string, string>;
+  /** What a newer Genba wrote and this one does not know. */
+  [other: string]: unknown;
+}
+
+const record = <T>(value: unknown): Record<string, T> =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, T>) : {};
+
+/** The team as kept, with every part this Genba reads in place. What it does not know stays. */
+function teamOf(kept: unknown): TeamState {
+  const read = record<unknown>(kept);
+  return {
+    ...read,
+    people: record<TeamPerson>(read.people),
+    sessions: record<TeamSession>(read.sessions),
+    lowered: record<{ at: string }>(read.lowered),
+    handed: record<string>(read.handed),
+  } as TeamState;
+}
+
 interface StateFile {
   version: number;
   lines: Record<string, LineRecord>;
   tries: TryRecord[];
   rules?: Partial<Rules>;
+  team?: unknown;
   /** What a newer Genba wrote and this one does not know. */
   [other: string]: unknown;
 }
@@ -312,6 +370,22 @@ export class DataFolder {
       state.rules = { ...state.rules, ...rules };
     });
     return this.rules();
+  }
+
+  /** What is kept of the team. Empty on a Genba that never ran as a server. */
+  team(): TeamState {
+    this.#fresh();
+    return teamOf(this.#state.team);
+  }
+
+  /** Changes what is kept of the team, read fresh from the file first. */
+  changeTeam<T>(work: (team: TeamState) => T): T {
+    return this.#change((state) => {
+      const team = teamOf(state.team);
+      const out = work(team);
+      state.team = team;
+      return out;
+    });
   }
 
   /** Writes down something that happened to a line itself. Only Genba keeps this. */

@@ -24,7 +24,7 @@ npm run build
 node dist/cli/main.js --demo
 ```
 
-`--demo` shows a made-up floor of three lines. It needs no Sensei key and nothing leaves your machine. `--demo=many` shows seventeen lines. `--demo=first` shows the first run: signing in, starting a line, trying it on a few issues and turning it on.
+`--demo` shows a made-up floor of three lines. It needs no Sensei key and nothing leaves your machine. `--demo=many` shows seventeen lines. `--demo=first` shows the first run: signing in, starting a line, trying it on a few issues and turning it on. `--demo=team` shows Genba on a server, with made-up people to sign in as.
 
 To run it on your own work, start it in a folder that holds your lines, without `--demo`:
 
@@ -36,6 +36,7 @@ Genba signs in the way the `sensei` command does. It reads `SENSEI_API_KEY`, or 
 
 ```
 genba                      start Genba here and open it in the browser
+genba serve                start Genba as a server for a team: docs/server.md
 genba status               say how each line is doing
 genba needs                list what waits for you
 genba answer <item> approve|correct|reject [words]
@@ -65,6 +66,8 @@ genba may <line> raise     step up from only proposing
   --demo           show a made-up floor, with no Sensei key
   --demo=many      the same, with seventeen lines
   --demo=first     the first run: no sign-in yet, and no lines
+  --demo=team      the floor on a server: people sign in, each with a level
+  --host <address> with genba serve: where to listen (default: 0.0.0.0)
   --no-open        do not open the browser
   --version        say which Genba this is
 ```
@@ -133,6 +136,18 @@ In a terminal, `genba people` lists who can be asked and `genba ask <item> <pers
 
 [docs/ask.md](docs/ask.md) has the rules in full.
 
+## For a team, on a server
+
+`genba serve` runs Genba on a server: one container, one volume, one secret. Each person signs in with Sensei, and nobody has a password in Genba. What a person may do follows their role on Sensei, in three levels: see, answer and send items, change lines and limits. An answer goes to Sensei as the person who gave it.
+
+![The team and the server: who is signed in, what each may do, who the lines ask, and the server's own state](docs/pictures/team-server-admin.png)
+
+The lines stay in the folder on the volume, or in a git repository the server reads. A change is then a pull request there. A line's file can name who is asked with `asks:`.
+
+Signing in needs Sensei's sign-in for programs, which Sensei has not released as this is written. Until then `genba --demo=team` shows a server with made-up people. On one machine nothing changes: Genba listens on `127.0.0.1` and uses your own key.
+
+[docs/server.md](docs/server.md) says how to start one, upgrade it and back it up. [docs/stage-2.md](docs/stage-2.md) has the design in full.
+
 ## Usage events
 
 Genba records what is done in it (a line turned on, an item answered, a page viewed) and sends that to Sensei, never the text of an issue or a pull request, code, file names, what you typed, or the key. They are on unless you turn them off with `GENBA_TELEMETRY=off` or `DO_NOT_TRACK=1`, and a demo never sends any.
@@ -158,6 +173,7 @@ npm run shots      saves a picture of every page at 1280x800 and at 1024x640
 - [The plan](docs/plan.md)
 - [A line that stops itself, what a line may do, a pull request's fate, the commands](docs/stage-3.md)
 - [Asking someone else about an item that waits](docs/ask.md)
+- [Genba on a server: the design](docs/stage-2.md), and [how to run one](docs/server.md)
 - [The API between the pages and the engine](docs/internal-api.md)
 - [Usage events](docs/telemetry.md)
 - [The mock screens](design/), drawn by `design/build.cjs` (`node design/build.cjs` writes the pages; open any `.html` file)

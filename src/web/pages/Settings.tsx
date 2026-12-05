@@ -6,12 +6,13 @@
 import { useMemo, useState, type ReactNode } from "react";
 import type { Done, LimitView, SettingsResponse, SignedIn, TelemetryResponse, TelemetryState } from "../../shared/api.js";
 import { withQuery } from "../api.js";
-import { Link, useAct, useApp, useLacks, useRead } from "../ctx.js";
+import { Link, useAct, useApp, useLacks, useMay, useRead } from "../ctx.js";
 import { C, Crate } from "../draw.js";
 import { count, eventData, eventWords, moment, money } from "../lib/format.js";
 import { to, type Route } from "../lib/route.js";
-import { Help, Lacks, Loading, PageProblem, Pager, ProblemLine, Seg, Switch } from "../ui.js";
+import { Help, Lacks, Loading, PageProblem, Pager, ProblemLine, Seg, Switch, Unable } from "../ui.js";
 import { Head } from "./parts.js";
+import { SignOut, TeamAndServer } from "./Team.js";
 
 type SettingsRoute = Extract<Route, { page: "settings" }>;
 
@@ -184,6 +185,7 @@ function Limit({ limit, moneyOf = true }: { limit: LimitView & { spent_usd?: num
 /** The two rules Genba goes by, each with its number. The second one's number can be changed. */
 function Rules({ settings }: { settings: SettingsResponse }) {
   const { say } = useApp();
+  const may = useMay();
   const act = useAct();
   const { stop, offer } = settings.rules;
   const change = async (after: number): Promise<void> => {
@@ -210,15 +212,19 @@ function Rules({ settings }: { settings: SettingsResponse }) {
         <span>
           <b>A line is offered its next step</b> after
         </span>
-        <span className="step">
-          <button type="button" aria-label="Five fewer items in a row" disabled={act.busy || offer.after <= offer.least} onClick={() => void change(Math.max(offer.least, offer.after - 5))}>
-            −
-          </button>
+        {may.change ? (
+          <span className="step">
+            <button type="button" aria-label="Five fewer items in a row" disabled={act.busy || offer.after <= offer.least} onClick={() => void change(Math.max(offer.least, offer.after - 5))}>
+              −
+            </button>
+            <b aria-label={`${offer.after} items in a row`}>{offer.after}</b>
+            <button type="button" aria-label="Five more items in a row" disabled={act.busy || offer.after >= offer.most} onClick={() => void change(Math.min(offer.most, offer.after + 5))}>
+              +
+            </button>
+          </span>
+        ) : (
           <b aria-label={`${offer.after} items in a row`}>{offer.after}</b>
-          <button type="button" aria-label="Five more items in a row" disabled={act.busy || offer.after >= offer.most} onClick={() => void change(Math.min(offer.most, offer.after + 5))}>
-            +
-          </button>
-        </span>
+        )}
         <span>items in a row came out without a correction.</span>
         <Help label="How a line gets to do more">
           Genba only offers. A person says yes or no, and can lower a line at any time. Genba keeps both rules, so they hold only while it runs.
@@ -288,14 +294,27 @@ const SYNC_TONE: Record<string, { tone: string; word: string }> = {
 
 function Lines({ settings }: { settings: SettingsResponse }) {
   const list = useWindow(settings.line_files, (one) => `${one.name ?? ""} ${one.file}`);
+  const kept = settings.lines_kept_in;
   return (
     <div className="list" data-list="lines">
       <div className="list-tools">
         <b>Each line and its text</b>
-        <Help label="Where lines are kept">A line is a text in the folder lines, beside where Genba runs. Open a line to read or change its text.</Help>
+        <Help label="Where lines are kept">
+          {kept ? `${kept.sentence} Genba reads them every minute, and a line that is on follows its text by itself.` : "A line is a text in the folder lines, beside where Genba runs. Open a line to read or change its text."}
+        </Help>
+        {kept && (
+          <span className="mute" data-kept-in>
+            kept in {kept.where}
+          </span>
+        )}
         <span className="grow" />
         {list.tools}
       </div>
+      {kept?.problem && (
+        <p className="problem" role="alert" style={{ margin: "0 16px 10px" }}>
+          <span>{kept.problem} The lines that run keep running.</span>
+        </p>
+      )}
       <ul className="rows">
         {list.shown.map((one) => {
           const look = one.problems.length > 0 ? { tone: "bad", word: count(one.problems.length, "problem") } : (SYNC_TONE[one.sync.state] ?? SYNC_TONE.not_known);
@@ -335,6 +354,7 @@ const SENT_WORD: Record<string, string> = { sent: "sent", waiting: "waits to be 
 
 function Usage() {
   const { say, now } = useApp();
+  const may = useMay();
   const lacks = useLacks("usage_events");
   const [cursors, setCursors] = useState<string[]>([]);
   const events = useRead<TelemetryResponse>(withQuery("/api/telemetry", { limit: PAGE, cursor: cursors[cursors.length - 1] }), ["telemetry"]);
@@ -355,7 +375,7 @@ function Usage() {
           <Switch
             on={state.on}
             label="Record usage events"
-            disabled={!state.can_switch || act.busy}
+            disabled={!state.can_switch || act.busy || !may.change}
             change={async (on) => {
               const done = await act.run<TelemetryState>("PUT", "/api/telemetry", { on });
               if (done) say(done.sentence);
@@ -374,6 +394,8 @@ function Usage() {
           </a>
         </p>
         <Lacks sentence={lacks} />
+        {may.server && may.change && <p className="mute">On a server the events are sent with the project's key, and an admin turns them on or off for everyone.</p>}
+        <Unable needs="change" />
         <ProblemLine problem={act.problem} />
       </div>
       <div className="list" data-list="events">
@@ -418,6 +440,8 @@ function Usage() {
 
 export function SettingsPage({ route }: { route: SettingsRoute }) {
   const settings = useRead<SettingsResponse>("/api/settings", ["settings", "session"]);
+  // On a server the first tab is the team and the server, and the page's one action is to sign out.
+  const { server } = useMay();
   return (
     <>
       <Head title="Settings">
@@ -425,14 +449,21 @@ export function SettingsPage({ route }: { route: SettingsRoute }) {
           label="Which settings to show"
           on={route.tab}
           tabs={[
-            { id: "genba", name: "This Genba", to: to.settings("genba") },
+            { id: "genba", name: server ? "Team and server" : "This Genba", to: to.settings("genba") },
             { id: "limits", name: "Limits", to: to.settings("limits") },
             { id: "lines", name: "Lines", to: to.settings("lines") },
             { id: "usage", name: "Usage events", to: to.settings("usage") },
           ]}
         />
+        {server && (
+          <div className="end">
+            <SignOut />
+          </div>
+        )}
       </Head>
-      {route.tab === "usage" ? (
+      {server && route.tab === "genba" ? (
+        <TeamAndServer />
+      ) : route.tab === "usage" ? (
         <Usage />
       ) : !settings.data ? (
         settings.problem ? (

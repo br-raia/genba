@@ -200,8 +200,17 @@ export function levelView(ctx: Context, line: KnownLine): LevelView | null {
   };
 }
 
-export function stopView(stop: StopRecord): StopView {
-  return { at: stop.at, station: stop.station, sentence: stop.why, count: stop.count, code: stop.code ?? (stop.kind !== "step_failed" && stop.kind !== "unknown" ? stop.kind : null), late: stop.late, items: stop.items };
+export function stopView(stop: StopRecord, told?: string | null): StopView {
+  return {
+    at: stop.at,
+    station: stop.station,
+    sentence: stop.why,
+    count: stop.count,
+    code: stop.code ?? (stop.kind !== "step_failed" && stop.kind !== "unknown" ? stop.kind : null),
+    late: stop.late,
+    items: stop.items,
+    ...(told ? { told } : {}),
+  };
 }
 
 /** The numbers behind an offer or a level, in one or two sentences. */

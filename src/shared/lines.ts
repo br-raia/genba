@@ -52,6 +52,16 @@ export interface Limits {
   an_item: number | null;
 }
 
+/** Who a line asks, as its file names them: `asks:` on the line or on a station. */
+export interface Ask {
+  /** The id of the station it is written on. Null: on the line, for every station that names nobody. */
+  station: string | null;
+  /** The person's name as written, or their id. */
+  name: string;
+  /** The line of the file it is written on. */
+  line: number | null;
+}
+
 export interface Line {
   /** The file's name without its ending: stable, and what Sensei's names are made from. */
   id: string;
@@ -64,6 +74,8 @@ export interface Line {
   stations: Station[];
   limits: Limits;
   may: May;
+  /** Who is asked. Left out when the file names nobody. It changes nothing on Sensei by itself. */
+  asks?: Ask[];
 }
 
 /** Something wrong in a file a person can open, with the line to look at. */

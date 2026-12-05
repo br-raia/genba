@@ -44,6 +44,13 @@ const ALLOWED: Record<EventKind, readonly string[]> = {
   "shape.picked": ["shape"],
   "page.viewed": ["page"],
   "error.shown": ["code"],
+  "team.signed_in": ["level", "people"],
+  "team.signed_out": ["reached"],
+  "team.sign_in_refused": ["code"],
+  "team.level_lowered": ["to"],
+  "team.refused": ["needs", "has"],
+  "lines.read": ["ok", "lines", "changed", "problems", "sent"],
+  "line.asked": ["from"],
 };
 
 const CODE = /^[a-z0-9][a-z0-9_.:-]{0,39}$/;

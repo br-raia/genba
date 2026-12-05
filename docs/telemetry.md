@@ -20,6 +20,15 @@ Genba prints one line about usage events each time it starts, so you always know
 
 In a demo (`genba --demo`) events are recorded so that you can look at them, and they are never sent.
 
+### On a server
+
+A Genba that runs on a server for a team (`genba serve`) has one switch for everyone.
+
+- Whoever runs the server turns events off for good with `GENBA_TELEMETRY=off` or `DO_NOT_TRACK=1` in its environment.
+- An admin of the project turns them off or on in Settings, under Usage events. Everyone else sees the switch and the list of events, and cannot change the switch.
+
+Events are sent with the server's own key, never with the key of a person who signed in. An event of a server does not say who did a thing: not their id, not their name, not their session. It says at most which of the three levels they have.
+
 ## What is in an event
 
 Every event has the same eight fields.
@@ -63,6 +72,7 @@ A batch of events also carries Genba's version and an install id. The install id
 | `item.sent` | An item was sent by hand. | `by` |
 | `item.answered` | An item that waited for a person was answered. | `decision` (approve, correct or reject), `waited_s` |
 | `item.asked` | The question of an item that waited was handed to someone else. | `waited_s` (how long the item had waited), `with_note` (whether a note went with it, yes or no, never the note), `handed` (how often this wait was handed on), `people` (how many people could have been asked) |
+| `line.asked` | On a server, a line handed an item's question to the person its file names. | `from` (line or station: where in the file the person is named, never who) |
 | `item.said` | Something was said to a working item. | nothing |
 | `item.cancelled` | An item was cancelled. | nothing |
 | `item.outcome` | A person said how a pull request turned out. | `turned_out` (merged or closed) |
@@ -71,6 +81,12 @@ A batch of events also carries Genba's version and an install id. The install id
 | `shape.picked` | A starting shape was picked. | `shape` |
 | `page.viewed` | A page was opened. | `page` (its name) |
 | `error.shown` | A page showed an error. | `code` (the error's code, never its sentence) |
+| `team.signed_in` | On a server, a person signed in with Sensei. | `level` (see, answer or change), `people` (how many people this Genba holds now) |
+| `team.signed_out` | On a server, a person signed out. | `reached` (whether Sensei could be told) |
+| `team.sign_in_refused` | On a server, a sign-in was refused. | `code` (the code of the reason, such as other_account, never its sentence) |
+| `team.level_lowered` | On a server, an admin changed what a developer may do here. | `to` (see when lowered, answer when put back) |
+| `team.refused` | On a server, something was refused because the person's level was too low. | `needs` (the level it takes), `has` (the level the person has) |
+| `lines.read` | On a server, the lines were read from their repository and something had changed, or the reading failed. | `ok`, `lines`, `changed`, `problems`, `sent` (how many lines were sent to Sensei as the repository has them) |
 
 ## What is never in an event
 
@@ -79,7 +95,8 @@ A batch of events also carries Genba's version and an install id. The install id
 - The instructions of a station.
 - Anything you typed: an answer, what you said to an item, a note.
 - An email address, anyone's name, or the id of a person. When a question is handed to someone, the event does not say to whom.
-- The Sensei key.
+- The Sensei key, or on a server anyone's key, token or session.
+- The address of a server, or of the repository its lines are kept in.
 
 This is not left to care. `data` is built from the list above: a field that is not on the list for its kind is left out, and a value is kept only when it is a number, a yes or no, or a short word made of small letters, digits and a few marks. A sentence cannot pass, and neither can anything that looks like a key. The list is `ALLOWED` in `src/telemetry/telemetry.ts`, and the tests check it.
 
@@ -87,7 +104,7 @@ This is not left to care. `data` is built from the list above: a field that is n
 
 Events are kept in Genba's data folder first, in `.genba/telemetry-events.json`. At most 1,000 are kept, and the oldest goes when there are more. The counts and the switch are in `.genba/telemetry.json`. Both are plain JSON that you can open.
 
-Genba sends what waits to Sensei, with your Sensei key, in batches of at most 200:
+Genba sends what waits to Sensei, with your Sensei key (on a server, with the server's key), in batches of at most 200:
 
 ```
 POST /v1/client-events

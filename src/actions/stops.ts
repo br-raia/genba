@@ -7,6 +7,7 @@ import type { Engine } from "../engine/engine.js";
 import { pausedOf } from "../floor/lines.js";
 import { rowOf, stopRecord } from "../floor/stops.js";
 import { SenseiProblem } from "../sensei/errors.js";
+import { askedFor } from "../team/asks.js";
 import { pauseOnSensei } from "./lines.js";
 
 /**
@@ -44,6 +45,9 @@ export function judgeLine(engine: Engine, id: string): Promise<{ unread: string[
     }
     const now = ctx.now().toISOString();
     const stop = stopRecord(row, line.stations, now);
+    // A line that stops itself names the person its file says is asked, so it is theirs to look at first.
+    const named = askedFor(ctx, line, stop.station);
+    if (named) stop.asks = named.person;
     const ids = new Set(stop.items.map((item) => item.id));
     const saved = ctx.data.changeLine(id, (kept) => {
       // Another Genba on this folder may have stopped the line for these items a moment ago.

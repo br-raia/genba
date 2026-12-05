@@ -12,11 +12,12 @@ import type { AddressInfo } from "node:net";
 import type { FetchLike, FetchResponse } from "@senselab-ai/sensei";
 import type { Agent, Definition, Repo } from "../sensei/types.js";
 import { check } from "./definitions.js";
-import { Refused, Runs } from "./runs.js";
+import { OAuth } from "./oauth.js";
+import { publicName, Refused, Runs } from "./runs.js";
 import { Rules } from "./rules.js";
 import { Schedules } from "./schedules.js";
 import type { FakePerson, Issue, Parts, Pull, PullReads, StepScript } from "./world.js";
-import { ALL_PARTS, PROJECT_ID, World } from "./world.js";
+import { ACCOUNT_ID, ALL_PARTS, World } from "./world.js";
 
 export interface FakeOptions {
   /** The key it accepts. It is made up: it opens nothing anywhere else. */
@@ -46,6 +47,18 @@ interface Call {
 interface Answer {
   status: number;
   body: unknown;
+  headers?: Record<string, string>;
+  /** A page, instead of JSON: the fake's own consent page. */
+  html?: string;
+}
+
+/** One call the fake got, with whose key it came. For tests that look at who a write was made as. */
+export interface SeenCall {
+  call: string;
+  /** The id of the key. `first`: the key the fake was made with. */
+  key: string;
+  /** The person the key is of. Null: the fake's first key. */
+  person: string | null;
 }
 
 type Handler = (call: Call, ...parts: string[]) => Answer;
@@ -59,6 +72,10 @@ export class FakeSensei {
   readonly runs: Runs;
   readonly rules: Rules;
   readonly schedules: Schedules;
+  /** The sign-in: clients, grants and the consent page. */
+  readonly oauth: OAuth;
+  /** Every call that came with a key, newest last, with whose key it was. */
+  readonly calls: SeenCall[] = [];
   /** The usage events it kept, by id. */
   readonly clientEvents = new Map<string, Record<string, unknown>>();
   /** True: the account has usage events off, and Sensei keeps none. */
@@ -82,6 +99,7 @@ export class FakeSensei {
     this.runs = new Runs(this.world);
     this.rules = new Rules(this.world, this.runs);
     this.schedules = new Schedules(this.world, this.runs);
+    this.oauth = new OAuth(this.world);
     this.#routes = this.#table();
   }
 
@@ -131,8 +149,8 @@ export class FakeSensei {
   }
 
   /** Adds a person to the account. Left out: a developer, who can answer. */
-  person(person: { name: string | null; role?: string; id?: string; removed?: boolean }): FakePerson {
-    const full: FakePerson = { id: person.id ?? this.world.id(), name: person.name, role: person.role ?? "developer", removed: person.removed ?? false };
+  person(person: { name: string | null; role?: string; id?: string; removed?: boolean; account?: string }): FakePerson {
+    const full: FakePerson = { id: person.id ?? this.world.id(), name: person.name, role: person.role ?? "developer", removed: person.removed ?? false, ...(person.account ? { account: person.account } : {}) };
     this.world.people.push(full);
     return full;
   }
@@ -186,12 +204,12 @@ export class FakeSensei {
     const target = new URL(url);
     let body: unknown;
     if (init.body && init.body.length > BODY_MAX) return respond({ status: 413, body: errorBody(413, "body_too_large", "The body is too large.") });
+    const headers = Object.fromEntries(Object.entries(init.headers).map(([name, value]) => [name.toLowerCase(), value]));
     try {
-      body = init.body ? JSON.parse(init.body) : undefined;
+      body = readBody(init.body, headers["content-type"]);
     } catch {
       return respond({ status: 400, body: errorBody(400, "invalid_json", "The body is not JSON.") });
     }
-    const headers = Object.fromEntries(Object.entries(init.headers).map(([name, value]) => [name.toLowerCase(), value]));
     return respond(this.handle({ method: init.method, path: target.pathname, query: target.searchParams, headers, body }));
   };
 
@@ -203,22 +221,68 @@ export class FakeSensei {
       this.failing.times -= 1;
       return { status: this.failing.status, body: errorBody(this.failing.status, "fake_failure", "The fake was told to fail.") };
     }
+    // The sign-in has no key yet: a client's secret or a token stands in for one.
+    try {
+      const signIn = this.oauth.handle(call);
+      if (signIn) return signIn;
+    } catch (thrown) {
+      if (thrown instanceof Refused) return { status: thrown.status, body: errorBody(thrown.status, thrown.code, thrown.message) };
+      throw thrown;
+    }
     const given = call.headers.authorization?.replace(/^Bearer /, "") ?? call.headers["x-api-key"];
     if (!given) return { status: 401, body: errorBody(401, "unauthenticated", "No key.") };
-    if (given !== this.key) return { status: 401, body: errorBody(401, "invalid_api_key", "The key is not known.") };
-
-    for (const [method, pattern, handler] of this.#routes) {
-      if (method !== call.method) continue;
-      const hit = pattern.exec(call.path);
-      if (!hit) continue;
-      try {
-        return handler(call, ...hit.slice(1).map(decodeURIComponent));
-      } catch (thrown) {
-        if (thrown instanceof Refused) return { status: thrown.status, body: errorBody(thrown.status, thrown.code, thrown.message) };
-        throw thrown;
+    // A key the sign-in made for a person is taken too, until it ends, is switched off, or its person is removed.
+    const own = given === this.key ? null : this.world.keys.get(given);
+    if (given !== this.key) {
+      const person = own ? this.world.people.find((one) => one.id === own.person && !one.removed) : undefined;
+      if (!own || own.off || own.until <= this.world.clock.now || !person) {
+        return { status: 401, body: errorBody(401, "invalid_api_key", "The key is not known.") };
       }
     }
-    return { status: 404, body: errorBody(404, "not_found", "Not found.") };
+    this.calls.push({ call: `${call.method} ${call.path}`, key: own?.id ?? "first", person: own?.person ?? null });
+    if (this.calls.length > 5000) this.calls.splice(0, 1000);
+
+    // A person whose role changes nothing may read with their key, and write nothing.
+    const role = own ? this.world.people.find((one) => one.id === own.person)?.role : undefined;
+    if (own && call.method !== "GET" && role !== "admin" && role !== "developer") {
+      return { status: 403, body: errorBody(403, "role_cannot_change", "This person's role cannot change anything.") };
+    }
+
+    this.world.acting = own?.person ?? null;
+    try {
+      for (const [method, pattern, handler] of this.#routes) {
+        if (method !== call.method) continue;
+        const hit = pattern.exec(call.path);
+        if (!hit) continue;
+        try {
+          return handler(call, ...hit.slice(1).map(decodeURIComponent));
+        } catch (thrown) {
+          if (thrown instanceof Refused) return { status: thrown.status, body: errorBody(thrown.status, thrown.code, thrown.message) };
+          throw thrown;
+        }
+      }
+      return { status: 404, body: errorBody(404, "not_found", "Not found.") };
+    } finally {
+      this.world.acting = null;
+    }
+  }
+
+  /**
+   * The same as `handle`, for a call that came in over HTTP to another
+   * program's address: the demo puts the fake's consent page under Genba's.
+   */
+  page(method: string, path: string, query: URLSearchParams): Answer {
+    this.tick();
+    return this.oauth.handle({ method, path, query, headers: {}, body: undefined }) ?? { status: 404, body: errorBody(404, "not_found", "Not found.") };
+  }
+
+  /** Switches a person's key off, as they would on Sensei's Keys page: the grant behind it is taken back with it. */
+  switchOff(personId: string): void {
+    for (const key of this.world.keys.values()) {
+      if (key.person !== personId || key.off) continue;
+      key.off = true;
+      if (key.grant) this.oauth.revoke(key.grant);
+    }
   }
 
   /** Puts the fake behind an address on this machine. Returns the address. */
@@ -232,13 +296,17 @@ export class FakeSensei {
         const headers = Object.fromEntries(Object.entries(request.headers).map(([name, value]) => [name, String(value)]));
         let answer: Answer;
         try {
-          const body: unknown = text ? JSON.parse(text) : undefined;
+          const body: unknown = readBody(text, headers["content-type"]);
           answer = this.handle({ method: request.method ?? "GET", path: target.pathname, query: target.searchParams, headers, body });
         } catch {
           answer = { status: 400, body: errorBody(400, "invalid_json", "The body is not JSON.") };
         }
-        response.writeHead(answer.status, { "content-type": "application/json" });
-        response.end(answer.body === undefined ? "" : JSON.stringify(answer.body));
+        if (answer.html !== undefined) {
+          response.writeHead(answer.status, { "content-type": "text/html; charset=utf-8", ...answer.headers });
+          return void response.end(answer.html);
+        }
+        response.writeHead(answer.status, { "content-type": "application/json", ...answer.headers });
+        response.end(answer.body === undefined || answer.body === null ? "" : JSON.stringify(answer.body));
       });
     });
     this.#server = server;
@@ -390,14 +458,29 @@ export class FakeSensei {
     const text = (call: Call, name: string): string | undefined => call.query.get(name) || undefined;
     const ID = "([0-9a-f-]{36})";
     const routes: [string, string, Handler][] = [
-      ["GET", "/v1/me", () => {
+      ["GET", "/v1/me", (call) => {
         part("me");
+        const credits_usd = Math.round(world.credits_usd * 100) / 100;
+        const given = call.headers.authorization?.replace(/^Bearer /, "") ?? call.headers["x-api-key"] ?? "";
+        const own = world.keys.get(given);
+        const person = own ? world.people.find((one) => one.id === own.person) : undefined;
+        if (own && person) {
+          // A key the sign-in made: who the person is, and what they may do.
+          return ok({
+            account: { id: person.account ?? ACCOUNT_ID },
+            project: { ...world.project, team: true },
+            person: { id: person.id, name: publicName(person.name), role: person.role },
+            can: { change: person.role === "admin" || person.role === "developer", admin: person.role === "admin" },
+            key: { id: own.id, prefix: own.key.slice(0, 9), name: own.name, kind: "person", signed_in: true, expires_at: new Date(own.until).toISOString() },
+            credits_usd,
+          });
+        }
         return ok({
-          account: { id: "00000000-0000-4000-8000-0000000acc01" },
-          project: { id: PROJECT_ID, name: "Acme", team: false },
+          account: { id: ACCOUNT_ID },
+          project: { id: world.project.id, name: world.project.name, team: false },
           person: this.#maker(),
           key: { id: "00000000-0000-4000-8000-00000000c0de", prefix: this.key.slice(0, 9) },
-          credits_usd: Math.round(world.credits_usd * 100) / 100,
+          credits_usd,
         });
       }],
 
@@ -562,6 +645,13 @@ const TYPES: Record<number, string> = { 401: "authentication_error", 402: "insuf
 function errorBody(status: number, code: string, message: string): unknown {
   const type = TYPES[status] ?? (status >= 500 ? "server_error" : "invalid_request_error");
   return { error: { message, type, code } };
+}
+
+/** A body as it was sent: JSON, or a form as the sign-in's token route takes it. */
+function readBody(text: string | undefined, type: string | undefined): unknown {
+  if (!text) return undefined;
+  if ((type ?? "").toLowerCase().startsWith("application/x-www-form-urlencoded")) return Object.fromEntries(new URLSearchParams(text));
+  return JSON.parse(text);
 }
 
 function respond(answer: Answer): FetchResponse {

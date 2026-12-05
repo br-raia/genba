@@ -5,7 +5,7 @@
 import type { ItemBrief, ItemDetail, ItemStation, Page, Question, StationRunState } from "../shared/api.js";
 import type { Context, KnownLine } from "../engine/context.js";
 import { sourceOf } from "./lines.js";
-import { waitsView, whoWord } from "./people.js";
+import { mayAnswer, waitsView, whoWord } from "./people.js";
 import { pullRequestView } from "./read.js";
 import { brief, isLive, type Item } from "./store.js";
 
@@ -110,6 +110,8 @@ export function itemDetail(ctx: Context, item: Item): ItemDetail {
   // The wait was measured when the stations were read. An item that still waits has waited on since.
   const since = item.state === "needs_person" && item.detail?.waiting_since ? Math.max(0, Math.round((ctx.now().getTime() - Date.parse(item.detail.read_at)) / 1000)) : 0;
   const measured = item.detail && item.detail.waited_s !== null ? item.detail.waited_s + since : null;
+  // On a server, a person who can only see is offered nothing to do with an item.
+  const acts = mayAnswer(ctx);
   return {
     ...brief(item),
     line_name: line?.name ?? item.line,
@@ -130,13 +132,13 @@ export function itemDetail(ctx: Context, item: Item): ItemDetail {
     read_at: item.detail && item.detail_print === item.fingerprint ? item.detail.read_at : null,
     waits_for: item.state === "needs_person" ? waits : null,
     can: {
-      answer: item.state === "needs_person",
+      answer: acts && item.state === "needs_person",
       // A person can still answer an item they handed to someone else.
-      ask: item.state === "needs_person" && !item.try && ctx.have.ask_someone === true,
-      say: item.state === "working",
-      cancel: isLive(item),
+      ask: acts && item.state === "needs_person" && !item.try && ctx.have.ask_someone === true,
+      say: acts && item.state === "working",
+      cancel: acts && isLive(item),
       // Only when Sensei does not know what became of the pull request, and nobody has said yet.
-      say_outcome: finished && item.state !== "cancelled" && !item.try && item.pr_url !== null && pull?.state === "not_known" && item.outcome === null,
+      say_outcome: acts && finished && item.state !== "cancelled" && !item.try && item.pr_url !== null && pull?.state === "not_known" && item.outcome === null,
     },
   };
 }

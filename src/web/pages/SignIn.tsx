@@ -6,7 +6,9 @@
 import { useState } from "react";
 import type { SignedIn } from "../../shared/api.js";
 import { useAct, useApp } from "../ctx.js";
-import { ProblemLine } from "../ui.js";
+import { C, Glyph, Icon } from "../draw.js";
+import { hostOf } from "../lib/format.js";
+import { Help, ProblemLine } from "../ui.js";
 
 export function SignInPage() {
   const { session, say } = useApp();
@@ -68,6 +70,63 @@ export function SignInPage() {
         </form>
       </div>
       {refused && <p className="mute" style={{ marginTop: 14 }}>Sensei refused the key it was given. Sign in again with either way.</p>}
+    </div>
+  );
+}
+
+/** One step of the sign-in, as a box with its word under it. */
+function Step({ x, icon, name, says, lit = false }: { x: number; icon: "review" | "lock" | "check"; name: string; says: string; lit?: boolean }) {
+  return (
+    <g transform={`translate(${x} 0)`}>
+      <rect x="0.75" y="0.75" width="148.5" height="50.5" rx="12" fill="#fff" stroke={lit ? C.work : "var(--field)"} strokeWidth={lit ? 2 : 1.5} />
+      <Icon name={icon} x={14} y={16} c={lit ? C.work : C.ink} />
+      <text x="44" y="31" className="t13b">
+        {name}
+      </text>
+      <text x="75" y="72" textAnchor="middle" className="t11">
+        {says}
+      </text>
+    </g>
+  );
+}
+
+/**
+ * The first page on a server when nobody is signed in on this browser: one
+ * way in, through Sensei. Genba has no password of its own to ask for.
+ */
+export function TeamSignInPage() {
+  const { session } = useApp();
+  const problem = session.server?.problem ?? null;
+  const host = hostOf(session.where.address);
+  // After the sign-in the person lands on the page they asked for.
+  const next = `${window.location.pathname}${window.location.search}`;
+  return (
+    <div className="signin team" data-page="team-sign-in">
+      <h1>Sign in to Genba</h1>
+      <p className="sub">{host} is for a team. Each person signs in with Sensei.</p>
+      <div className="card signcard">
+        <svg viewBox="0 0 530 80" width="530" height="80" role="img" aria-label="You sign in on Sensei, and Sensei lets Genba work in your name">
+          <path d="M150 26h40M340 26h40" stroke="var(--idle)" strokeWidth="2" strokeDasharray="2 5" strokeLinecap="round" />
+          <Step x={0} icon="review" name="You" says="go to Sensei" />
+          <Step x={190} icon="lock" name="Sensei" says="asks if Genba may work for you" lit />
+          <Step x={380} icon="check" name="Genba" says="opens, in your name" />
+        </svg>
+        {problem && (
+          <p className="problem" role="alert" data-sign-in-problem>
+            <Glyph name="warn" />
+            <span>{problem}</span>
+          </p>
+        )}
+        <div className="signdo">
+          <a className="btn primary big" href={`/auth/sign-in?next=${encodeURIComponent(next)}`} data-do="sign-in">
+            Sign in with Sensei
+          </a>
+          <Help label="What signing in does">
+            Sensei asks whether Genba may work for you, and gives it a key in your name. Genba has no password of its own. An admin or a developer of the project can sign in, and what you may do here follows your role there.
+          </Help>
+        </div>
+        {session.demo && <p className="mute">This is a demo, and its Sensei is made up. Pick who you are on the next page.</p>}
+      </div>
     </div>
   );
 }

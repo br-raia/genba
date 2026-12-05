@@ -13,6 +13,7 @@ import { lineOfAgent } from "../lines/names.js";
 import { fateFrom } from "../sensei/abilities.js";
 import { toProblem } from "../sensei/errors.js";
 import type { Run, RunEvent } from "../sensei/types.js";
+import { KEY_REFUSED_ON_A_SERVER } from "../team/config.js";
 import { PEOPLE_EVERY_MS, peopleDue, readPeople } from "./people.js";
 import { askedOf, detail, fateOf } from "./read.js";
 import { isLive, type Item } from "./store.js";
@@ -34,6 +35,8 @@ export interface WatchOptions {
   judge?: (line: string) => Promise<{ unread: string[] }>;
   /** Looks at a line whose item just finished, and makes or takes back the offer of its next level. It calls nothing. */
   offer?: (line: string) => void;
+  /** On a server: hands the question of a waiting item to the person its line names. */
+  hand?: () => Promise<void>;
 }
 
 /** What Genba keeps of a station run's events: the waits, and what it last said it does. */
@@ -68,7 +71,7 @@ const ASKED_EVERY = 10;
 
 export class Watcher {
   readonly #ctx: Context;
-  readonly #options: Required<Omit<WatchOptions, "judge" | "offer">> & Pick<WatchOptions, "judge" | "offer">;
+  readonly #options: Required<Omit<WatchOptions, "judge" | "offer" | "hand">> & Pick<WatchOptions, "judge" | "offer" | "hand">;
   #timer: NodeJS.Timeout | undefined;
   #running = false;
   #stopped = true;
@@ -111,6 +114,7 @@ export class Watcher {
       details: options.details ?? 4,
       judge: options.judge,
       offer: options.offer,
+      hand: options.hand,
     };
   }
 
@@ -178,6 +182,7 @@ export class Watcher {
       await this.#readFate(seen);
       await this.#readAsked();
       await this.#people();
+      await this.#options.hand?.();
       await this.#judge();
       this.#offers();
       const first = ctx.read_at === null || ctx.stale !== null;
@@ -190,7 +195,7 @@ export class Watcher {
       const problem = toProblem(thrown, "");
       this.#failures += 1;
       if (problem.status === 401 || problem.status === 403) {
-        ctx.signIn = { ...ctx.signIn, state: "refused", sentence: problem.message };
+        ctx.signIn = { ...ctx.signIn, state: "refused", sentence: ctx.team ? KEY_REFUSED_ON_A_SERVER : problem.message };
         this.#topics.add("session");
       }
       ctx.stale = `${problem.message} What is shown may be old.`;

@@ -10,7 +10,7 @@
 // an error then.
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { openBrowser, openPage, removeHome, startDemo } from "./stage.mjs";
+import { openBrowser, openPage, removeHome, signInAs, startDemo } from "./stage.mjs";
 
 const OUT = process.env.GENBA_SHOTS ?? "/tmp/genba/shots";
 const FULL = process.argv.includes("--full");
@@ -314,16 +314,114 @@ async function firstPages(browser, size) {
   }
 }
 
+/** Genba on a server, for a team: the sign-in, the team and the server, and what each level sees. */
+async function teamPages(browser, size) {
+  const stage = await startDemo("team", 4812, { readAll: true });
+  const { address } = stage;
+  try {
+    // Nobody is signed in on this browser.
+    const page = await openPage(browser, size);
+    await page.goto(address + "/");
+    await page.waitForSelector("[data-page=team-sign-in]");
+    await shot(page, size, "team-sign-in");
+
+    // The demo's Sensei has a page of its own, where a person picks who they are.
+    await page.click("[data-do=sign-in]");
+    await page.waitForSelector("[data-fake-sensei]");
+    await shot(page, size, "team-sensei-page");
+
+    // Someone of another account is sent back, with the reason.
+    await page.locator("[data-fake-sensei] a[data-person]", { hasText: "Lee Park" }).click();
+    await page.waitForSelector("[data-sign-in-problem]");
+    await shot(page, size, "team-sign-in-refused");
+
+    // An admin: the floor says who looks at it, and the team and the server have a page.
+    await signInAs(page, address, "Ana Lima");
+    await page.waitForSelector(".lane[data-line]");
+    await shot(page, size, "team-floor");
+    await page.goto(address + "/settings");
+    await page.waitForSelector("[data-team] .person");
+    await shot(page, size, "team-server-admin");
+    await page.locator(".person", { hasText: "Dara Okafor" }).locator("[data-do=lower]").click();
+    await page.waitForSelector("[data-dialog=lower]");
+    await shot(page, size, "team-lower");
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => document.activeElement?.blur());
+
+    // A line whose file names who is asked.
+    await page.goto(address + "/lines/issues-to-prs");
+    await page.waitForSelector(".code textarea");
+    await page.waitForSelector("[data-asks]");
+    await shot(page, size, "team-line-asks");
+    await page.context().close();
+
+    // A developer the lines name: Needs you is hers.
+    const dara = await openPage(browser, size);
+    await signInAs(dara, address, "Dara Okafor");
+    await dara.goto(address + "/needs-you");
+    await dara.waitForSelector(".nqd");
+    await shot(dara, size, "team-needs-you");
+    await dara.goto(address + "/needs-you?at=fix-failing-checks");
+    await dara.waitForSelector("[data-need=fix-failing-checks] [data-told], [data-need=fix-failing-checks] [data-cannot]");
+    await shot(dara, size, "team-needs-stopped");
+    await dara.context().close();
+
+    // Someone an admin set to see only: every page, and nothing to press.
+    const sam = await openPage(browser, size);
+    await signInAs(sam, address, "Sam Reed");
+    await sam.goto(address + "/settings");
+    await sam.waitForSelector("[data-team] .person");
+    await shot(sam, size, "team-server-see");
+    const needs = (await sam.evaluate(async () => (await fetch("/api/needs-you")).json())).items;
+    const waiting = needs.find((need) => need.kind === "item");
+    await sam.goto(`${address}/items/${waiting.item.id}`);
+    await sam.waitForSelector("[data-cannot=answer]");
+    await shot(sam, size, "team-refused");
+    await sam.goto(address + "/needs-you");
+    await sam.waitForSelector(".nqd [data-cannot]");
+    await shot(sam, size, "team-needs-see");
+    await sam.goto(address + "/start");
+    await sam.waitForSelector("[data-refused]");
+    await shot(sam, size, "team-refused-page");
+    await sam.context().close();
+  } finally {
+    await stage.stop();
+  }
+
+  // The same server with its lines kept in a repository.
+  const git = await startDemo("team", 4812, { readAll: true, kept: "git" });
+  try {
+    const page = await openPage(browser, size);
+    await signInAs(page, git.address, "Ana Lima");
+    await page.goto(git.address + "/lines/issues-to-prs");
+    await page.waitForSelector(".code textarea");
+    await page.waitForSelector(".side [data-kept-in]");
+    await shot(page, size, "team-git-line");
+    await page.goto(git.address + "/settings");
+    await page.waitForSelector("[data-server=git] [data-do=read-lines]");
+    await shot(page, size, "team-server-git");
+    await page.goto(git.address + "/settings/lines");
+    await page.waitForSelector("[data-list=lines] .rows li");
+    await shot(page, size, "team-git-lines");
+    await page.context().close();
+  } finally {
+    await git.stop();
+  }
+}
+
 const browser = await openBrowser();
 try {
   for (const size of SIZES) {
     // With names given, only the demos those pictures come from are started.
-    const asked = ONLY.length === 0 || ONLY.some((name) => name.startsWith("ask-"));
-    const rest = ONLY.length === 0 || ONLY.some((name) => !name.startsWith("ask-"));
+    const of = (name) => (name.startsWith("ask-") ? "ask" : name.startsWith("team-") ? "team" : "rest");
+    const asked = ONLY.length === 0 || ONLY.some((name) => of(name) === "ask");
+    const team = ONLY.length === 0 || ONLY.some((name) => of(name) === "team");
+    const rest = ONLY.length === 0 || ONLY.some((name) => of(name) === "rest");
     if (rest) await floorPages(browser, size);
     if (asked) await askPages(browser, size);
     if (rest) await manyPages(browser, size);
     if (rest) await firstPages(browser, size);
+    if (team) await teamPages(browser, size);
   }
 } finally {
   await browser.close();

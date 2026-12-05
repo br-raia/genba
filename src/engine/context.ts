@@ -3,8 +3,12 @@
  * folder, the sign-in, the client, what Sensei can do, and what it last
  * read from Sensei. The read model and the actions all work on this.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { Schedule } from "@senselab-ai/sensei";
 import type { SignIn } from "../shared/api.js";
+import type { Viewer } from "../shared/team.js";
+import type { LinesSource } from "../lines/git.js";
+import type { Team } from "../team/team.js";
 import type { Line, Problem } from "../shared/lines.js";
 import { DataFolder, type LineRecord } from "../data/state.js";
 import type { KeptPeople } from "../floor/people.js";
@@ -12,7 +16,7 @@ import { FloorStore } from "../floor/store.js";
 import { compile, type Compiled, type StationRef } from "../lines/compile.js";
 import { LinesFolder } from "../lines/folder.js";
 import { lineAgent } from "../lines/names.js";
-import { notSignedIn } from "../refusal.js";
+import { notSignedIn, Refusal } from "../refusal.js";
 import { NOTHING_KNOWN, type Have } from "../sensei/abilities.js";
 import type { SenseiClient } from "../sensei/client.js";
 import type { Agent, Me, Rule, Source } from "../sensei/types.js";
@@ -30,6 +34,8 @@ export interface ContextOptions {
   env: Env;
   home: string;
   now?: () => Date;
+  /** Where the lines are read from, when that is not `dir`: the copy of a lines repository. */
+  linesDir?: string;
 }
 
 /** A line as Genba knows it: its file, what it compiles to, and what Genba keeps of it. */
@@ -60,6 +66,13 @@ export class Context {
   readonly store = new FloorStore();
   readonly hub = new Hub();
   readonly now: () => Date;
+
+  /** The team, on a server. Null on one machine: there everything is allowed and nobody signs in to Genba. */
+  team: Team | null = null;
+  /** On a server: the person the request at hand is from. Views read it to say "you". */
+  readonly viewer = new AsyncLocalStorage<Viewer>();
+  /** Set when the lines are kept in a git repository the server reads. */
+  repo: LinesSource | null = null;
 
   signIn: SignIn;
   client: SenseiClient | null = null;
@@ -98,7 +111,7 @@ export class Context {
     this.home = options.home;
     this.now = options.now ?? (() => new Date());
     this.data = new DataFolder(options.dataDir);
-    this.folder = new LinesFolder(options.dir);
+    this.folder = new LinesFolder(options.linesDir ?? options.dir);
     this.telemetry = new Telemetry({
       dir: options.dataDir,
       env: options.env,
@@ -134,6 +147,20 @@ export class Context {
   must(): SenseiClient {
     if (!this.client) throw notSignedIn();
     return this.client;
+  }
+
+  /**
+   * Does what a person does to an item on Sensei: answer, say, ask someone,
+   * cancel, say how it turned out, send an item. On one machine that is the
+   * one client. On a server it goes out with the key of the person the
+   * request is from, and with no other: without a person it is refused, so
+   * a person's write can never go out as the server.
+   */
+  write<T>(work: (client: SenseiClient) => Promise<T>): Promise<T> {
+    if (!this.team) return work(this.must());
+    const viewer = this.viewer.getStore();
+    if (!viewer) return Promise.reject(new Refusal("sign_in_again", "Sign in to do this.", 401));
+    return this.team.as(viewer.id, work);
   }
 
   /**

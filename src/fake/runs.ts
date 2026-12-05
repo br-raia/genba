@@ -89,7 +89,7 @@ export class Runs {
       step_item: null,
       schedule_id: options.schedule_id ?? null,
       // A step is started by whoever started the run it is a step of.
-      started_by: options.parent ? (options.parent.run.started_by ?? null) : world.keyMaker,
+      started_by: options.parent ? (options.parent.run.started_by ?? null) : (world.acting ?? world.keyMaker),
       outcome: null,
       outcome_note: null,
       outcome_at: null,
@@ -501,19 +501,21 @@ export class Runs {
       throw new Refused(409, "nothing_to_approve", "There is no change to push.");
     }
     const kept = decision === "correct";
-    world.emit(leaf.run.id, "answer", { decision, text: words, by: "api", user_id: USER_ID, kept });
+    // A call with a person's own key is written down as that person's.
+    const who = world.acting ?? USER_ID;
+    world.emit(leaf.run.id, "answer", { decision, text: words, by: "api", user_id: who, kept });
     leaf.phase += 1;
 
     if (approval && decision === "reject") {
       leaf.run.status = "cancelled";
       leaf.run.waiting_for = null;
       leaf.run.finished_at = world.clock.iso();
-      world.emit(leaf.run.id, "done", { status: "cancelled", by: "api", user_id: USER_ID });
+      world.emit(leaf.run.id, "done", { status: "cancelled", by: "api", user_id: who });
       this.#moved(leaf);
     } else {
       leaf.run.status = "queued";
       leaf.run.waiting_for = null;
-      world.emit(leaf.run.id, "status", { status: "queued", resume: decision, guidance: words, by: "api", user_id: USER_ID });
+      world.emit(leaf.run.id, "status", { status: "queued", resume: decision, guidance: words, by: "api", user_id: who });
       if (approval && decision === "approve") {
         const status = (leaf.run.result?.verification as { ok?: boolean } | undefined)?.ok === false ? "unverified" : "verified";
         this.#later(leaf, 1500, () => this.#deliver(leaf, status));
@@ -547,7 +549,7 @@ export class Runs {
     if (leaf.run.status !== "waiting" || (leaf.run.waiting_for !== "ask" && leaf.run.waiting_for !== "approval")) {
       throw new Refused(409, "run_not_waiting", "The run is not waiting for an answer.");
     }
-    const found = world.people.find((one) => one.id.toLowerCase() === person.toLowerCase() && !one.removed);
+    const found = world.people.find((one) => one.id.toLowerCase() === person.toLowerCase() && !one.removed && !one.account);
     if (!found) throw new Refused(404, "person_not_found", "No such person in this account.");
     if (found.role !== "admin" && found.role !== "developer") throw new Refused(409, "person_cannot_answer", "This person cannot answer a run.");
     const events = world.events.get(leaf.run.id) ?? [];
@@ -563,7 +565,7 @@ export class Runs {
     const answer = { asked: { id: found.id, name: publicName(found.name) }, run_id: leaf.run.id };
     if (now === found.id) return answer;
     if (since.length >= ASK_CAP) throw new Refused(429, "asked_too_often", "This wait was handed on five times.");
-    world.emit(leaf.run.id, "asked", { user_id: found.id, by_user_id: world.keyMaker, by: "genba", ...(words ? { note: words } : {}) });
+    world.emit(leaf.run.id, "asked", { user_id: found.id, by_user_id: world.acting ?? world.keyMaker, by: "genba", ...(words ? { note: words } : {}) });
     return answer;
   }
 
@@ -574,9 +576,9 @@ export class Runs {
    */
   people(): { object: "list"; data: Record<string, unknown>[]; truncated: boolean } {
     const { world } = this;
-    const maker = world.people.find((one) => one.id === world.keyMaker && !one.removed)?.id ?? null;
+    const maker = world.people.find((one) => one.id === (world.acting ?? world.keyMaker) && !one.removed)?.id ?? null;
     const all = world.people
-      .filter((one) => !one.removed)
+      .filter((one) => !one.removed && !one.account)
       .map((one) => ({ id: one.id, name: publicName(one.name), role: one.role }))
       .sort((a, b) => {
         if ((a.name === null) !== (b.name === null)) return a.name === null ? 1 : -1;
@@ -612,7 +614,7 @@ export class Runs {
     if (working.length === 0) throw new Refused(409, "nothing_working", "Nothing is working.");
     if (working.length > 1) throw new Refused(409, "several_working", "Several steps are working.");
     const leaf = working[0];
-    const event = this.world.emit(leaf.run.id, "said", { text: words, by: "api", user_id: USER_ID });
+    const event = this.world.emit(leaf.run.id, "said", { text: words, by: "api", user_id: this.world.acting ?? USER_ID });
     this.#later(leaf, 2000, () => this.world.emit(leaf.run.id, "heard", { seq: event.seq }));
     return {
       object: "said",
@@ -647,7 +649,7 @@ export class Runs {
     kept.run.waiting_for = null;
     kept.run.finished_at = this.world.clock.iso();
     if (kept.kind === "steps") this.#sumUsage(kept);
-    this.world.emit(kept.run.id, "done", { status: "cancelled", by: "api", user_id: USER_ID });
+    this.world.emit(kept.run.id, "done", { status: "cancelled", by: "api", user_id: this.world.acting ?? USER_ID });
   }
 
   outcome(id: string, outcome: unknown, note: unknown): Run & { learned_from: number } {
@@ -658,7 +660,7 @@ export class Runs {
     kept.run.outcome = said;
     kept.run.outcome_note = typeof note === "string" ? note.slice(0, 2000) : null;
     kept.run.outcome_at = this.world.clock.iso();
-    this.world.emit(id, "outcome", { outcome_type: said, verified_by: "user", note: kept.run.outcome_note, by: "api" });
+    this.world.emit(id, "outcome", { outcome_type: said, verified_by: "user", note: kept.run.outcome_note, by: "api", ...(this.world.acting ? { user_id: this.world.acting } : {}) });
     return { ...this.world.public(kept), learned_from: 1 };
   }
 

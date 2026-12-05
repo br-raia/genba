@@ -121,7 +121,7 @@ export function askSomeone(engine: Engine, id: string, request: AskRequest): Pro
     let asked: { id: string; name: string | null };
     let waitingRun: string;
     try {
-      const answer = await ctx.must().ask(id, person, note || undefined);
+      const answer = await ctx.write((client) => client.ask(id, person, note || undefined));
       asked = { id: typeof answer?.asked?.id === "string" ? answer.asked.id : person, name: cut(answer?.asked?.name, 120) };
       waitingRun = typeof answer?.run_id === "string" ? answer.run_id : (item.detail?.waits_for?.run ?? id);
       // Someone the list does not hold (the account has more than Sensei lists): keep the name Sensei gave.

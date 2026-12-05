@@ -19,7 +19,7 @@ import type { Context, KnownLine } from "../engine/context.js";
 import { questionOf } from "./items.js";
 import { levelView, stopView } from "./levels.js";
 import { count, dotsOf, floorLine, lastDays, limitsOf, money, pausedOf, sourceOf } from "./lines.js";
-import { waitsView, whoWord } from "./people.js";
+import { forOther, mayAnswer, waitsView, whoWord } from "./people.js";
 import { brief, dayOf, isLive, type Bucket, type Item } from "./store.js";
 
 // ---------------------------------------------------------------- needs you
@@ -51,24 +51,36 @@ export function needsYou(ctx: Context, limit: number, cursor: number): NeedsYouR
       item: brief(item),
       question,
       waits_for: waits,
-      can_ask: ctx.have.ask_someone === true,
+      can_ask: ctx.have.ask_someone === true && mayAnswer(ctx),
     });
   }
   for (const known of ctx.lines()) {
     const line = lineOf(known.id);
     if (!line?.needs || line.needs.item !== null) continue;
-    needs.push({ kind: "line", id: line.id, line: line.id, line_name: line.name, since: line.needs.since, sentence: line.needs.sentence, dots: dotsOf(line.stations), stopped: line.stopped });
+    const other = forOther(ctx, line.stopped ? (known.record.stops?.at(-1)?.asks ?? null) : null);
+    needs.push({
+      kind: "line",
+      id: line.id,
+      line: line.id,
+      line_name: line.name,
+      since: line.needs.since,
+      sentence: line.needs.sentence,
+      dots: dotsOf(line.stations),
+      stopped: line.stopped,
+      ...(other ? { for_other: other } : {}),
+    });
   }
   for (const known of ctx.lines()) {
     // An offer waits for a yes or a no. Nothing is raised until a person says so.
     const offer = known.record.offer ? lineOf(known.id)?.offer : null;
     const line = lineOf(known.id);
     if (!offer || !line) continue;
-    needs.push({ kind: "offer", id: offer.id, line: line.id, line_name: line.name, since: offer.at, sentence: offer.sentence, dots: dotsOf(line.stations), offer });
+    const other = forOther(ctx, null);
+    needs.push({ kind: "offer", id: offer.id, line: line.id, line_name: line.name, since: offer.at, sentence: offer.sentence, dots: dotsOf(line.stations), offer, ...(other ? { for_other: other } : {}) });
   }
   // The one that has waited longest comes first. An offer holds nothing up, so offers come after what does.
   // What waits for someone else comes last: it is here to be seen, and can still be answered, but it is not yours to do.
-  const rank = (need: Need): number => (need.kind === "item" && !need.waits_for.you ? 2 : need.kind === "offer" ? 1 : 0);
+  const rank = (need: Need): number => ((need.kind === "item" ? !need.waits_for.you : need.for_other !== undefined) ? 2 : need.kind === "offer" ? 1 : 0);
   needs.sort((a, b) => rank(a) - rank(b) || (a.since ?? "").localeCompare(b.since ?? ""));
   const forOthers = needs.filter((need) => rank(need) === 2).length;
   return {
@@ -222,7 +234,7 @@ export function lineDetail(ctx: Context, line: KnownLine): LineDetail {
     ...floorLine(ctx, line),
     definition: line.line,
     level: levelView(ctx, line),
-    stops: [...(line.record.stops ?? [])].reverse().map(stopView),
+    stops: [...(line.record.stops ?? [])].reverse().map((stop) => stopView(stop)),
     history: ctx.data.history(line.id).map(({ at, what, sentence }) => ({ at, what, sentence })),
   };
 }

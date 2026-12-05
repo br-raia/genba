@@ -1,0 +1,10 @@
+node_modules
+dist
+.git
+.github
+.genba
+design
+docs/pictures
+test
+*.tgz
+.DS_Store

@@ -34,7 +34,7 @@ describe("reading what was typed", () => {
     expect(parseArgs(["--port", "80"])).toEqual({ problem: "Give a port from 1024 to 65535 after --port." });
     expect(parseArgs(["--port"])).toEqual({ problem: "Give a port from 1024 to 65535 after --port." });
     expect(parseArgs(["--dir"])).toEqual({ problem: "Give a folder after --dir." });
-    expect(parseArgs(["--demo=big"])).toEqual({ problem: "The demo is --demo, --demo=many or --demo=first." });
+    expect(parseArgs(["--demo=big"])).toEqual({ problem: "The demo is --demo, --demo=many, --demo=first or --demo=team." });
     expect(parseArgs(["--verbose"])).toEqual({ problem: "Genba does not know --verbose. Try genba --help." });
     expect(parseArgs(["deploy"])).toEqual({ problem: "Genba does not know the command deploy. Try genba --help." });
     expect(parseArgs(["pause"])).toEqual({ problem: "Say which line: genba pause <line>" });
@@ -168,6 +168,72 @@ describe("the command", () => {
     expect(ended.err).toBe("");
     expect(ended.out).not.toContain(fake.key);
     await expect(fetch(`http://127.0.0.1:${port}/api/session`)).rejects.toThrow();
+  }, 60_000);
+
+  it("starts a server only when it is told its address, a secret and a key, and says in one sentence what is missing", async () => {
+    const empty = tempDir("genba-test-home-");
+    const dir = tempDir();
+    const secret = "a-secret-for-tests-0123456789-abcdefghij";
+    const key = "amfs_a_key_that_is_only_for_this_test_0000000000";
+    const base = { HOME: empty, USERPROFILE: empty, GENBA_TELEMETRY: "off" };
+    const serve = async (env: Record<string, string>) => genba(["serve", "--dir", dir, "--host", "127.0.0.1"], { ...base, ...env }).done;
+    const all = { GENBA_URL: "https://genba.example.com", GENBA_SECRET: secret, SENSEI_API_KEY: key };
+    const without = (name: keyof typeof all): Record<string, string> => Object.fromEntries(Object.entries(all).filter(([one]) => one !== name));
+    const cases: [Record<string, string>, string][] = [
+      [without("GENBA_URL"), "A server needs GENBA_URL, the address people open it at, such as https://genba.example.com."],
+      [{ ...all, GENBA_URL: "http://genba.example.com" }, "GENBA_URL must start with https://. Only an address on this machine may be http://."],
+      [without("GENBA_SECRET"), "A server needs GENBA_SECRET to sign sessions and encrypt what it keeps. Make one with: openssl rand -base64 32"],
+      [{ ...all, GENBA_SECRET: "too-short-a-secret" }, "GENBA_SECRET is too short. It needs 32 characters or more. Make one with: openssl rand -base64 32"],
+      [without("SENSEI_API_KEY"), "A server needs SENSEI_API_KEY, a key of the project on Sensei that an admin made."],
+      [{ ...all, GENBA_LINES_REPO: "https://x-access-token:ghp_secret0123456789@github.com/acme/lines" }, "GENBA_LINES_REPO must not hold a name or a token. Give the token as GENBA_LINES_TOKEN."],
+    ];
+    for (const [env, sentence] of cases) {
+      const said = await serve(env);
+      expect(said).toMatchObject({ code: 1, out: "", err: `${sentence}\n` });
+      for (const held of [secret, key, "too-short-a-secret", "ghp_secret0123456789"]) expect(said.err).not.toContain(held);
+    }
+  }, 60_000);
+
+  it("runs as a server at the address it is given, answers the health check, lets nobody in who is not signed in, and prints nothing it holds", async () => {
+    const { fake } = await ready();
+    const empty = tempDir("genba-test-home-");
+    const dir = tempDir();
+    const port = await freePort();
+    const secret = "a-secret-for-tests-0123456789-abcdefghij";
+    const address = `http://127.0.0.1:${port}`;
+    const sensei = await fake.listen();
+    const started = genba(["serve", "--dir", dir, "--host", "127.0.0.1", "--port", String(port)], {
+      HOME: empty,
+      USERPROFILE: empty,
+      GENBA_URL: address,
+      GENBA_SECRET: secret,
+      SENSEI_API_KEY: fake.key,
+      SENSEI_RUNS_URL: sensei,
+    });
+    const until = Date.now() + 20_000;
+    while (!started.out().includes("Usage events") && Date.now() < until) await new Promise((done) => setTimeout(done, 50));
+    expect(started.out()).toBe(
+      [
+        `Genba is at ${address}, listening on 127.0.0.1:${port}`,
+        "Works for Acme on Sensei.",
+        `Lines are kept in ${dir}/lines.`,
+        "Usage events are on. They say what was done in Genba, never what was in an issue, a change or the code. An admin can turn them off in Settings.",
+        "",
+      ].join("\n"),
+    );
+    const health = await fetch(`${address}/healthz`);
+    expect([health.status, await health.text()]).toEqual([200, '{"ok":true}']);
+    const session = (await (await fetch(`${address}/api/session`)).json()) as { where: { kind: string }; version: string; project: unknown; server: { viewer: unknown } };
+    expect(session).toMatchObject({ where: { kind: "server" }, version: "", project: null, server: { viewer: null } });
+    expect((await fetch(`${address}/api/floor`)).status).toBe(401);
+    const signIn = await fetch(`${address}/auth/sign-in`, { redirect: "manual" });
+    expect(signIn.status).toBe(302);
+    expect(signIn.headers.get("location")?.startsWith(`${sensei}/authorize?`)).toBe(true);
+    started.kill();
+    const ended = await started.done;
+    expect(ended.code).toBe(0);
+    expect(ended.err).toBe("");
+    for (const held of [secret, fake.key]) expect(ended.out).not.toContain(held);
   }, 60_000);
 
   it("starts a demo with no key at all, and says it is one", async () => {

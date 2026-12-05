@@ -7,11 +7,11 @@
 import { useState, type CSSProperties } from "react";
 import type { Done, LevelNumbers, LevelView, LineDetail, OfferView } from "../../shared/api.js";
 import { LEVEL_WORDS, LEVELS, STOP_RULE, type Level } from "../../shared/rules.js";
-import { Link, useAct, useApp } from "../ctx.js";
+import { Link, useAct, useApp, useMay } from "../ctx.js";
 import { C, CrateSvg, Glyph } from "../draw.js";
 import { moment } from "../lib/format.js";
 import { to } from "../lib/route.js";
-import { Help, Lacks, ProblemLine } from "../ui.js";
+import { Help, Lacks, ProblemLine, Unable } from "../ui.js";
 import { PlanDialog, type LevelAsk } from "./parts.js";
 
 const enc = encodeURIComponent;
@@ -162,6 +162,8 @@ export function OfferButtons({ offer, name, big = false }: { offer: OfferView; n
 
 function Steps({ line, level }: { line: LineDetail; level: LevelView }) {
   const [ask, setAsk] = useState<LevelAsk | null>(null);
+  // What a line may do is written in its text, so it is changed by whoever changes the text, where the text is kept.
+  const may = useMay();
   const { offer, toward } = level;
   return (
     <div className="card" data-level={level.now}>
@@ -170,7 +172,7 @@ function Steps({ line, level }: { line: LineDetail; level: LevelView }) {
         <Help label="How a line gets to do more">
           {level.rule} Genba never raises a line by itself: it offers, and a person says yes or no. A line can be lowered at any time. Change the number in Settings, under Limits.
         </Help>
-        {offer && (
+        {offer && may.writes && (
           <span className="end">
             <OfferButtons offer={offer} name={line.name} />
           </span>
@@ -180,12 +182,12 @@ function Steps({ line, level }: { line: LineDetail; level: LevelView }) {
       <div className="ladder-do">
         {level.steps.map((step) => (
           <span key={step.id}>
-            {step.can === "lower" && (
+            {may.writes && step.can === "lower" && (
               <button type="button" className="btn small" data-lower={step.id} onClick={() => setAsk(levelAsk(line.name, step.id, "lower"))}>
                 Lower to this
               </button>
             )}
-            {step.can === "raise" && (
+            {may.writes && step.can === "raise" && (
               <button type="button" className="btn small" data-raise={step.id} onClick={() => setAsk(levelAsk(line.name, step.id, "raise"))}>
                 Step up
               </button>
@@ -210,6 +212,7 @@ function Steps({ line, level }: { line: LineDetail; level: LevelView }) {
           <Lacks sentence={level.locked} />
         </div>
       )}
+      <Unable needs="change" text />
       {ask && <PlanDialog line={line.id} name={line.name} level={ask} onClose={() => setAsk(null)} />}
     </div>
   );

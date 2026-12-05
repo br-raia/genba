@@ -4,6 +4,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type AnchorHTMLAttributes, type ReactNode } from "react";
 import type { Ability, AbilityId, Session } from "../shared/api.js";
+import { mayDo, type PersonLevel } from "../shared/team.js";
 import { ApiProblem, read, UNREACHABLE, write } from "./api.js";
 import type { Route } from "./lib/route.js";
 import { Latest, type Readers } from "./lib/stream.js";
@@ -38,6 +39,39 @@ export function useLacks(id: AbilityId): string | null {
   const { abilities } = useApp();
   const ability = abilities.find((one) => one.id === id);
   return ability && ability.have === false && ability.sentence ? ability.sentence : null;
+}
+
+/** What the person looking may do. On one machine everything is theirs. */
+export interface May {
+  /** True: Genba runs on a server, and people sign in. */
+  server: boolean;
+  /** Null on one machine. */
+  level: PersonLevel | null;
+  answer: boolean;
+  change: boolean;
+  /** Who can, in one sentence, for where an action is not shown. */
+  cannot(needs: "answer" | "change"): string;
+  /** Set when the lines are kept in a repository: its address. Their text is not changed here. */
+  keptIn: string | null;
+  /** True: this person makes lines and changes their text here. False for a level below, and when the lines are kept in a repository. */
+  writes: boolean;
+}
+
+export function useMay(): May {
+  const { session } = useApp();
+  return useMemo(() => {
+    const server = session.server;
+    const level = server?.viewer?.level ?? null;
+    return {
+      server: server !== undefined,
+      level,
+      answer: level === null || mayDo(level, "answer"),
+      change: level === null || mayDo(level, "change"),
+      cannot: (needs) => server?.cannot[needs] ?? "",
+      keptIn: server?.lines_kept_in ?? null,
+      writes: (level === null || mayDo(level, "change")) && !server?.lines_kept_in,
+    };
+  }, [session.server]);
 }
 
 export interface Read<T> {

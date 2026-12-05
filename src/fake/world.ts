@@ -137,8 +137,25 @@ export interface FakePerson {
   /** A raw word: `admin`, `developer`, `user`, `ops`, `security`. */
   role: string;
   removed: boolean;
+  /** Set for a person of another account than the fake's own: they can sign in, and are in no list here. */
+  account?: string;
 }
 
+/** A key the fake takes, beside the one it was made with: the key the sign-in made for a person. */
+export interface FakeKey {
+  id: string;
+  key: string;
+  person: string;
+  kind: "person";
+  name: string | null;
+  /** When it ends, on the fake's clock. */
+  until: number;
+  /** True: it was switched off, by a newer key of the same grant, on the Keys page, or at sign out. */
+  off: boolean;
+  grant: string | null;
+}
+
+export const ACCOUNT_ID = "00000000-0000-4000-8000-0000000acc01";
 export const USER_ID = "00000000-0000-4000-8000-00000000a11a";
 export const PROJECT_ID = "00000000-0000-4000-8000-0000000b0b0b";
 
@@ -161,6 +178,11 @@ export class World {
   readonly people: FakePerson[] = [{ id: USER_ID, name: "Ana Lima", role: "admin", removed: false }];
   /** The person who made the key. Null: nobody did. */
   keyMaker: string | null = USER_ID;
+  /** The keys the sign-in made, by their text. */
+  readonly keys = new Map<string, FakeKey>();
+  /** The person whose own key the call at hand came with. Null: it came with the fake's first key. */
+  acting: string | null = null;
+  readonly project = { id: PROJECT_ID, name: "Acme", slug: "acme" };
   /** Seconds a wait takes to show on a run's timeline. More than none: a question asked at once is refused, as on a slow Sensei. */
   waitShowsAfter_s = 0;
   credits_usd = 212.4;

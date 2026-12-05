@@ -8,6 +8,7 @@ import { isLevel, LEVELS, type Level } from "../shared/rules.js";
 
 export type Command =
   | { name: "serve" }
+  | { name: "server" }
   | { name: "status" }
   | { name: "send"; line: string; issue: number | null }
   | { name: "pause"; line: string }
@@ -34,9 +35,12 @@ export interface Args {
   port: number | null;
   demo: SceneName | null;
   open: boolean;
+  /** Only with `genba serve`: the address to listen on. Left out: every address of the machine. */
+  host?: string;
 }
 
 export const HELP = `genba                      start Genba here and open it in the browser
+genba serve                start Genba as a server for a team: docs/server.md
 genba status               say how each line is doing
 genba needs                list what waits for you
 genba answer <item> approve|correct|reject [words]
@@ -66,6 +70,8 @@ genba may <line> raise     step up from only proposing
   --demo           show a made-up floor, with no Sensei key
   --demo=many      the same, with seventeen lines
   --demo=first     the first run: no sign-in yet, and no lines
+  --demo=team      the floor on a server: people sign in, each with a level
+  --host <address> with genba serve: where to listen (default: 0.0.0.0)
   --no-open        do not open the browser
   --version        say which Genba this is`;
 
@@ -84,6 +90,7 @@ export function parseArgs(argv: string[]): Args | { problem: string } {
   const args: Args = { command: { name: "serve" }, dir: null, port: null, demo: null, open: true };
   const words: string[] = [];
   let yes = false;
+  let host: string | undefined;
   for (let at = 0; at < argv.length; at++) {
     const [flag, joined] = argv[at].startsWith("--") ? splitFlag(argv[at]) : [argv[at], undefined];
     const value = (): string | undefined => joined ?? argv[++at];
@@ -103,7 +110,7 @@ export function parseArgs(argv: string[]): Args | { problem: string } {
         break;
       case "--demo": {
         const scene = joined ?? "floor";
-        if (!SCENE_NAMES.includes(scene as SceneName)) return { problem: "The demo is --demo, --demo=many or --demo=first." };
+        if (!SCENE_NAMES.includes(scene as SceneName)) return { problem: "The demo is --demo, --demo=many, --demo=first or --demo=team." };
         args.demo = scene as SceneName;
         break;
       }
@@ -120,9 +127,8 @@ export function parseArgs(argv: string[]): Args | { problem: string } {
         break;
       }
       case "--host": {
-        // There is no choosing the address in this version. The flag is read only to say so plainly.
-        const problem = bindProblem(value() ?? "");
-        if (problem) return { problem };
+        // Only a server chooses its address. What it is good for is looked at once the command is known.
+        host = value() ?? "";
         break;
       }
       default:
@@ -131,6 +137,16 @@ export function parseArgs(argv: string[]): Args | { problem: string } {
     }
   }
   const [name, line, issue, ...more] = words;
+  if (name === "serve") {
+    if (words.length > 1) return { problem: "genba serve takes nothing after it." };
+    if (yes) return { problem: "--yes goes with genba push, genba try and genba may." };
+    if (args.demo) return { problem: "A server is not a demo. For a made-up server use genba --demo=team." };
+    if (host !== undefined && !/^[A-Za-z0-9.:-]{1,253}$/.test(host)) return { problem: "Give an address of this machine after --host, such as 0.0.0.0 or 127.0.0.1." };
+    return { ...args, command: { name: "server" }, ...(host === undefined ? {} : { host }), open: false };
+  }
+  // On one machine Genba holds a person's own key, so it listens on that machine and nowhere else.
+  const problem = host === undefined ? null : bindProblem(host);
+  if (problem) return { problem };
   if (yes && !ASKING.includes(name ?? "")) return { problem: "--yes goes with genba push, genba try and genba may." };
   if (words.length === 0) return args;
 

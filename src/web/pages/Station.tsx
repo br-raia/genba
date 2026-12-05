@@ -7,13 +7,13 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Done, ItemBrief, ItemDone, ItemState, LimitsRequest, LineDetail, LineFileText, Page, StationChart, StationDetail } from "../../shared/api.js";
 import type { Problem } from "../../shared/lines.js";
 import { withQuery } from "../api.js";
-import { Link, useAct, useApp, useLacks, useOpen, useRead, useWidth } from "../ctx.js";
+import { Link, useAct, useApp, useLacks, useMay, useOpen, useRead, useWidth } from "../ctx.js";
 import { C, Crate, Glyph, Icon, MiniLine, Ring, Spark, toneColor } from "../draw.js";
 import { bars } from "../lib/charts.js";
 import { count, cut, itemTone, itemWord, lampTone, lineTone, moment, money, percent, since } from "../lib/format.js";
 import { lettersIn } from "../lib/layout.js";
 import { to, type Route, type StationTab } from "../lib/route.js";
-import { Chips, Dialog, Help, Lacks, Loading, PageProblem, Pager, ProblemLine, Seg, Switch } from "../ui.js";
+import { Cannot, Chips, Dialog, Help, Lacks, Loading, PageProblem, Pager, ProblemLine, Seg, Switch } from "../ui.js";
 import { MayTab } from "./May.js";
 import { PlanDialog } from "./parts.js";
 
@@ -282,6 +282,9 @@ const MAY_WORDS: Record<string, string> = {
 
 function Controls({ line, detail }: { line: LineDetail; detail: StationDetail }) {
   const { say } = useApp();
+  const may = useMay();
+  // The limits are part of the line's text, so they are changed where the text is kept.
+  const limitsHere = may.change && !may.keptIn;
   const act = useAct();
   const [dialog, setDialog] = useState<"send" | "plan" | null>(null);
   const lacks = useLacks("step_policy");
@@ -306,46 +309,62 @@ function Controls({ line, detail }: { line: LineDetail; detail: StationDetail })
       {onSensei ? (
         <div className="row">
           <span>Running</span>
-          <Switch on={detail.controls.running} label="The line is running" disabled={act.busy} change={(on) => void run(on)} />
+          {may.change ? <Switch on={detail.controls.running} label="The line is running" disabled={act.busy} change={(on) => void run(on)} /> : <em>{detail.controls.running ? "Yes" : "No"}</em>}
         </div>
       ) : (
         <div className="row">
           <span>{lineTone(line.state).word}</span>
-          <button type="button" className="btn small primary" onClick={() => setDialog("plan")}>
-            Turn it on
-          </button>
+          {may.change && (
+            <button type="button" className="btn small primary" onClick={() => setDialog("plan")}>
+              Turn it on
+            </button>
+          )}
         </div>
       )}
       <div className="row">
         <span>At once</span>
-        <span className="step">
-          <button type="button" aria-label="One fewer at once" disabled={act.busy || atOnce <= 1} onClick={() => void change({ at_once: atOnce - 1 })}>
-            −
-          </button>
-          <b aria-label={`${atOnce} at once`}>{atOnce}</b>
-          <button type="button" aria-label="One more at once" disabled={act.busy || atOnce >= 20} onClick={() => void change({ at_once: atOnce + 1 })}>
-            +
-          </button>
-        </span>
+        {limitsHere ? (
+          <span className="step">
+            <button type="button" aria-label="One fewer at once" disabled={act.busy || atOnce <= 1} onClick={() => void change({ at_once: atOnce - 1 })}>
+              −
+            </button>
+            <b aria-label={`${atOnce} at once`}>{atOnce}</b>
+            <button type="button" aria-label="One more at once" disabled={act.busy || atOnce >= 20} onClick={() => void change({ at_once: atOnce + 1 })}>
+              +
+            </button>
+          </span>
+        ) : (
+          <em>{atOnce}</em>
+        )}
       </div>
       <div className="row">
         <span>Most an item may cost</span>
-        <MoneyField label="Most an item may cost, in dollars" value={limits.an_item.value} busy={act.busy} save={(value) => void change({ an_item: value })} />
+        {limitsHere ? (
+          <MoneyField label="Most an item may cost, in dollars" value={limits.an_item.value} busy={act.busy} save={(value) => void change({ an_item: value })} />
+        ) : (
+          <em>{limits.an_item.value === null ? "none" : money(limits.an_item.value)}</em>
+        )}
       </div>
       <div className="row">
         <span>
           Most in a day
           {limits.a_day.spent_usd !== null && <span className="of"> · {money(limits.a_day.spent_usd)} spent</span>}
         </span>
-        <MoneyField label="Most the line may spend in a day, in dollars" value={limits.a_day.value} busy={act.busy} save={(value) => void change({ a_day: value })} />
+        {limitsHere ? (
+          <MoneyField label="Most the line may spend in a day, in dollars" value={limits.a_day.value} busy={act.busy} save={(value) => void change({ a_day: value })} />
+        ) : (
+          <em>{limits.a_day.value === null ? "none" : money(limits.a_day.value)}</em>
+        )}
       </div>
       <div className="row">
         <span>A person is asked first</span>
         <em>{detail.controls.asks_a_person ? "Yes" : "No"}</em>
       </div>
-      <button type="button" className="btn wide" disabled={!onSensei} onClick={() => setDialog("send")}>
-        <Glyph name="plus" s={14} w={2} /> Send an item by hand
-      </button>
+      {may.answer && (
+        <button type="button" className="btn wide" disabled={!onSensei} onClick={() => setDialog("send")}>
+          <Glyph name="plus" s={14} w={2} /> Send an item by hand
+        </button>
+      )}
       <p className="kept">
         <Glyph name="lock" s={13} c={C.mute} /> {kept}
         <span className="help left">
@@ -360,6 +379,13 @@ function Controls({ line, detail }: { line: LineDetail; detail: StationDetail })
         </span>
       </p>
       <Lacks sentence={lacks} />
+      {may.change && may.keptIn && (
+        <p className="lacks" data-kept-in>
+          <Glyph name="lock" c="var(--mute)" />
+          <span>The limits are in the line's text, kept in {may.keptIn}. Change them with a pull request there.</span>
+        </p>
+      )}
+      <Cannot words={may.cannot(may.answer ? "change" : "answer")} needs={may.answer ? "change" : "answer"} />
       <ProblemLine problem={act.problem} />
       {dialog === "send" && <SendDialog line={line.id} issues={line.source.kind === "github"} onClose={() => setDialog(null)} />}
       {dialog === "plan" && <PlanDialog line={line.id} name={line.name} onClose={() => setDialog(null)} />}
@@ -508,6 +534,7 @@ function History({ line, station }: { line: LineDetail; station: string | null }
 
 function Editor({ line }: { line: LineDetail }) {
   const { say, go, now } = useApp();
+  const may = useMay();
   const file = useRead<LineFileText>(`/api/lines/${enc(line.id)}/file`, [`line:${line.id}`]);
   const save = useAct();
   const act = useAct();
@@ -553,6 +580,11 @@ function Editor({ line }: { line: LineDetail }) {
   }, [save.problem]);
 
   const onSensei = line.state !== "off" && line.state !== "not_pushed";
+  const keptIn = file.data?.kept_in ?? null;
+  // The text is changed here only by someone who changes lines, and only when it is kept here.
+  const writes = may.change && keptIn === null;
+  const notes = file.data?.notes ?? [];
+  const asks = file.data?.asks ?? [];
   const starts = line.source.label ? `${line.source.text}, label ${line.source.label}` : line.source.text;
 
   return (
@@ -574,14 +606,15 @@ function Editor({ line }: { line: LineDetail }) {
               aria-label={`The text of ${line.name}`}
               spellCheck={false}
               value={shown}
-              onChange={(event) => setText(event.target.value)}
+              readOnly={!writes}
+              onChange={(event) => writes && setText(event.target.value)}
               onScroll={(event) => {
                 if (gutter.current) gutter.current.scrollTop = (event.target as HTMLTextAreaElement).scrollTop;
               }}
               onKeyDown={(event) => {
                 if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
                   event.preventDefault();
-                  if (dirty) void store();
+                  if (dirty && writes) void store();
                 }
               }}
             />
@@ -593,7 +626,9 @@ function Editor({ line }: { line: LineDetail }) {
           <h3>
             The line's text
             <Help>
-              The line is this text. Saving it changes nothing on Sensei: Genba shows the plan first, and you turn it on from there. Genba reads the text again when it changes on disk.
+              {keptIn
+                ? "The line is this text. Genba reads it from the repository every minute, and a line that is on follows it by itself. A line that is new is turned on here once."
+                : "The line is this text. Saving it changes nothing on Sensei: Genba shows the plan first, and you turn it on from there. Genba reads the text again when it changes on disk."}
             </Help>
           </h3>
           {problems.length > 0 ? (
@@ -616,22 +651,47 @@ function Editor({ line }: { line: LineDetail }) {
               {dirty ? "Changed here, not saved yet." : line.sync.sentence}
             </p>
           )}
+          {notes.length > 0 && (
+            <ul className="notes" data-notes aria-label="What to know about the text">
+              {notes.map((note, at) => (
+                <li key={at}>
+                  {note.line !== null && (
+                    <button type="button" className="lnk" onClick={() => jump(note.line)}>
+                      Line {note.line}
+                    </button>
+                  )}{" "}
+                  {note.sentence}
+                </li>
+              ))}
+            </ul>
+          )}
+          {keptIn && (
+            <p className="lacks" data-kept-in>
+              <Glyph name="lock" c="var(--mute)" />
+              <span>{keptIn}</span>
+            </p>
+          )}
           {save.problem && save.problem.problems.length === 0 && <ProblemLine problem={save.problem} />}
-          <div className="row-btns" style={{ justifyContent: "flex-start" }}>
-            <button type="button" className="btn primary" disabled={!dirty || save.busy} onClick={() => void store()}>
-              Save and see the plan
-            </button>
-            {dirty && (
-              <button type="button" className="btn" onClick={() => setText(null)}>
-                Undo
-              </button>
-            )}
-            {!dirty && (
-              <button type="button" className="btn" onClick={() => setDialog("plan")}>
-                {onSensei ? "See the plan" : "Turn it on"}
-              </button>
-            )}
-          </div>
+          <Cannot words={may.cannot("change")} needs="change" />
+          {may.change && (
+            <div className="row-btns" style={{ justifyContent: "flex-start" }}>
+              {writes && (
+                <button type="button" className="btn primary" disabled={!dirty || save.busy} onClick={() => void store()}>
+                  Save and see the plan
+                </button>
+              )}
+              {dirty && (
+                <button type="button" className="btn" onClick={() => setText(null)}>
+                  Undo
+                </button>
+              )}
+              {!dirty && (
+                <button type="button" className={writes ? "btn" : "btn primary"} onClick={() => setDialog("plan")}>
+                  {onSensei ? "See the plan" : "Turn it on"}
+                </button>
+              )}
+            </div>
+          )}
         </div>
         <div className="card" style={{ marginTop: 12 }}>
           <dl className="facts">
@@ -641,9 +701,23 @@ function Editor({ line }: { line: LineDetail }) {
             <dd>{starts}</dd>
             <dt>It may</dt>
             <dd>{line.may === "open_pull_requests" ? "open pull requests" : line.may === "propose_only" ? "only propose" : "not known"}</dd>
+            {asks.length > 0 && (
+              <>
+                <dt>It asks</dt>
+                <dd data-asks>
+                  {asks.map((ask, at) => (
+                    <span key={at} className="asked-who">
+                      <Glyph name="review" s={14} c={ask.found ? C.ask : C.mute} />
+                      {ask.who}
+                      <span className="mute">{ask.station === null ? "for the whole line" : `at ${ask.station}`}</span>
+                    </span>
+                  ))}
+                </dd>
+              </>
+            )}
           </dl>
           <div className="row-btns" style={{ justifyContent: "flex-start", marginTop: 12 }}>
-            {onSensei ? (
+            {!may.change ? null : onSensei ? (
               <button
                 type="button"
                 className="btn small"
@@ -655,11 +729,11 @@ function Editor({ line }: { line: LineDetail }) {
               >
                 Turn it off
               </button>
-            ) : (
+            ) : keptIn === null ? (
               <button type="button" className="btn small danger" onClick={() => setDialog("remove")}>
                 Remove this line
               </button>
-            )}
+            ) : null}
           </div>
           <ProblemLine problem={act.problem} />
         </div>

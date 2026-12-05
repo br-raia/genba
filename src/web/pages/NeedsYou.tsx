@@ -6,13 +6,13 @@
 import { useEffect, useRef, useState } from "react";
 import type { ItemDetail, LineDetail, Need, NeedsYouResponse } from "../../shared/api.js";
 import { withQuery } from "../api.js";
-import { Link, useApp, useRead } from "../ctx.js";
+import { Link, useApp, useMay, useRead } from "../ctx.js";
 import { C, Glyph, Tiny } from "../draw.js";
 import { typingIn } from "../frame.js";
 import { needsSub, since } from "../lib/format.js";
 import { needsYouKey } from "../lib/keys.js";
 import { to, type Route } from "../lib/route.js";
-import { Loading, PageProblem, Pager, ProblemLine } from "../ui.js";
+import { Loading, PageProblem, Pager, ProblemLine, Unable } from "../ui.js";
 import { AskButton, AskedLine } from "./Ask.js";
 import { Ladder, NumberChips, OfferButtons, ResumeButton } from "./May.js";
 import { AnswerButtons, ChangeCard, Checked, Head, Journey, QuestionWords, Strip, type Pressed } from "./parts.js";
@@ -25,6 +25,7 @@ const enc = encodeURIComponent;
 /** An item that waits for an answer. */
 function ItemNeed({ need, pressed }: { need: Extract<Need, { kind: "item" }>; pressed: Pressed | null }) {
   const item = useRead<ItemDetail>(`/api/items/${enc(need.item.id)}`, [`item:${need.item.id}`]);
+  const may = useMay();
   const question = item.data?.question ?? need.question;
   return (
     <div className="card nqd" data-need={need.id}>
@@ -59,9 +60,13 @@ function ItemNeed({ need, pressed }: { need: Extract<Need, { kind: "item" }>; pr
           <QuestionWords question={question} />
           <AskedLine waits={item.data?.waits_for ?? need.waits_for} />
         </div>
-        <div className="act-row across">
-          <AnswerButtons key={need.id} id={need.item.id} question={question} pressed={pressed} big extra={need.can_ask ? <AskButton id={need.item.id} name={need.item.ref} /> : null} />
-        </div>
+        {may.answer ? (
+          <div className="act-row across">
+            <AnswerButtons key={need.id} id={need.item.id} question={question} pressed={pressed} big extra={need.can_ask ? <AskButton id={need.item.id} name={need.item.ref} /> : null} />
+          </div>
+        ) : (
+          <Unable needs="answer" />
+        )}
       </div>
     </div>
   );
@@ -72,6 +77,7 @@ function LineNeed({ need }: { need: Extract<Need, { kind: "line" }> }) {
   const line = useRead<LineDetail>(`/api/lines/${enc(need.line)}`, [`line:${need.line}`]);
   // The item that failed last is the one to look at before the line starts again.
   const last = need.stopped?.items[0] ?? null;
+  const may = useMay();
   return (
     <div className="card nqd" data-need={need.id}>
       <div className="rh">
@@ -85,6 +91,11 @@ function LineNeed({ need }: { need: Extract<Need, { kind: "line" }> }) {
       <div className="nqa">
         <div className="words">
           <p className="qq">{need.sentence}</p>
+          {need.stopped?.told && (
+            <p className="why asked" data-told>
+              {need.for_other ? `The line's file names ${need.stopped.told}, so the stop is theirs to look at first.` : "The line's file names you, so the stop is yours to look at first."}
+            </p>
+          )}
         </div>
         <div className="act-row across">
           {last && (
@@ -92,8 +103,9 @@ function LineNeed({ need }: { need: Extract<Need, { kind: "line" }> }) {
               Look at {last.ref}
             </Link>
           )}
-          <ResumeButton line={need.line} size="big" words="Resume the line" />
+          {may.change && <ResumeButton line={need.line} size="big" words="Resume the line" />}
         </div>
+        <Unable needs="change" />
       </div>
     </div>
   );
@@ -101,6 +113,7 @@ function LineNeed({ need }: { need: Extract<Need, { kind: "line" }> }) {
 
 /** An offer to let a line do more: its numbers, and yes or no. */
 function OfferNeed({ need }: { need: Extract<Need, { kind: "offer" }> }) {
+  const may = useMay();
   return (
     <div className="card nqd" data-need={need.id}>
       <div className="rh">
@@ -119,9 +132,13 @@ function OfferNeed({ need }: { need: Extract<Need, { kind: "offer" }> }) {
           <p className="qq">{need.offer.sentence}</p>
           <p className="why">{need.offer.rule} Nothing changes until you accept.</p>
         </div>
-        <div className="act-row across">
-          <OfferButtons offer={need.offer} name={need.line_name} big />
-        </div>
+        {may.writes ? (
+          <div className="act-row across">
+            <OfferButtons offer={need.offer} name={need.line_name} big />
+          </div>
+        ) : (
+          <Unable needs="change" text />
+        )}
       </div>
     </div>
   );
@@ -206,9 +223,9 @@ export function NeedsYouPage({ route }: { route: NeedsRoute }) {
             {list.map((need, index) => {
               const waited = since(need.since, now);
               // What waits for someone else comes last, under its own few words.
-              const other = need.kind === "item" && !need.waits_for.you;
-              const before = list[index - 1];
-              const first = other && !(before?.kind === "item" && !before.waits_for.you);
+              const isOther = (one: Need | undefined): boolean => (one === undefined ? false : one.kind === "item" ? !one.waits_for.you : one.for_other !== undefined);
+              const other = isOther(need);
+              const first = other && !isOther(list[index - 1]);
               return (
                 <li key={need.id}>
                   {first && (
@@ -217,8 +234,8 @@ export function NeedsYouPage({ route }: { route: NeedsRoute }) {
                     </p>
                   )}
                   <Link
-                    className={`nq ${need.kind === "line" ? "bad" : other ? "other" : "ask"}${open?.id === need.id ? " on" : ""}`}
-                    data-for={need.kind === "item" ? (other ? "other" : "you") : undefined}
+                    className={`nq ${other ? "other" : need.kind === "line" ? "bad" : "ask"}${open?.id === need.id ? " on" : ""}`}
+                    data-for={need.kind === "item" || need.for_other !== undefined ? (other ? "other" : "you") : undefined}
                     to={to.needsYou(need.id)}
                     aria-current={open?.id === need.id ? "true" : undefined}
                     data-need={need.id}
@@ -229,7 +246,9 @@ export function NeedsYouPage({ route }: { route: NeedsRoute }) {
                       <em>{waited}</em>
                     </span>
                     <b>{need.kind === "item" ? `${need.item.ref} ${need.item.title ?? ""}` : need.line_name}</b>
-                    <span title={need.sentence}>{need.kind === "item" ? (other ? `Waits for ${need.waits_for.name} · ${need.line_name}` : need.line_name) : need.sentence}</span>
+                    <span title={need.sentence}>
+                      {need.kind === "item" ? (other ? `Waits for ${need.waits_for.name} · ${need.line_name}` : need.line_name) : need.for_other ? `For ${need.for_other} · ${need.sentence}` : need.sentence}
+                    </span>
                   </Link>
                 </li>
               );

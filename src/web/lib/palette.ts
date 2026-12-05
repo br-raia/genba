@@ -23,6 +23,12 @@ export interface PaletteFacts {
   needsYou: number;
   usageOn: boolean;
   usageCanSwitch: boolean;
+  /** False: the person does not change lines, so what changes them is not listed. Left out: they do. */
+  mayChange?: boolean;
+  /** False: lines are not made here, by this person or at all. Left out: they are. */
+  mayWrite?: boolean;
+  /** True: Genba runs on a server, so its first settings page is the team and the server. */
+  server?: boolean;
 }
 
 /** Every command, in the order shown when nothing is typed. */
@@ -32,14 +38,19 @@ export function commands(facts: PaletteFacts): Command[] {
     { id: "go-needs", label: facts.needsYou > 0 ? `Needs you (${facts.needsYou})` : "Needs you", kind: "Go to", to: to.needsYou(), also: "answer questions waiting approve" },
     { id: "go-numbers", label: "Numbers", kind: "Go to", to: to.numbers(), also: "charts spend cost output" },
     { id: "go-sources", label: "Sources", kind: "Go to", to: to.sources(), also: "repositories issues github" },
-    { id: "go-settings", label: "Settings", kind: "Go to", to: to.settings(), also: "sign-in folder version" },
+    facts.server
+      ? { id: "go-settings", label: "Team and server", kind: "Go to", to: to.settings(), also: "settings people levels sign out who is asked" }
+      : { id: "go-settings", label: "Settings", kind: "Go to", to: to.settings(), also: "sign-in folder version" },
     { id: "go-limits", label: "Settings: limits", kind: "Go to", to: to.settings("limits"), also: "money budget at once" },
     { id: "go-lines", label: "Settings: lines", kind: "Go to", to: to.settings("lines"), also: "files yaml" },
     { id: "go-usage", label: "Settings: usage events", kind: "Go to", to: to.settings("usage"), also: "telemetry privacy" },
-    { id: "do-new", label: "New line", kind: "Do", act: "new_line", also: "start create add" },
-    { id: "do-stop", label: "Stop all lines", kind: "Do", act: "stop_all", also: "pause halt emergency" },
   ];
-  if (facts.usageCanSwitch) {
+  const mayChange = facts.mayChange !== false;
+  if (mayChange) {
+    if (facts.mayWrite !== false) list.push({ id: "do-new", label: "New line", kind: "Do", act: "new_line", also: "start create add" });
+    list.push({ id: "do-stop", label: "Stop all lines", kind: "Do", act: "stop_all", also: "pause halt emergency" });
+  }
+  if (facts.usageCanSwitch && mayChange) {
     list.push(
       facts.usageOn
         ? { id: "do-usage-off", label: "Turn usage events off", kind: "Do", act: "usage_off", also: "telemetry" }
