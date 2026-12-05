@@ -10,6 +10,7 @@ import { floor, needsYouCount } from "../src/floor/lines.js";
 import { mergeWaits } from "../src/floor/merges.js";
 import type { MergeView } from "../src/shared/api.js";
 import { endsIn, mergePath, mergeTone } from "../src/web/lib/merge.js";
+import { tell } from "../src/web/lib/tell.js";
 
 import { detail, merging, mergedByHand, mergedHere, mergeNeeds, out, takenBack } from "./merging.js";
 import { LINE, pass } from "./stage3.js";
@@ -172,6 +173,20 @@ describe("what the server says for the pages", () => {
     // Its open pull requests are no longer offered a merge.
     await out(stage, "passed", 2);
     expect(line().merges).toBeNull();
+  });
+
+  it("says one thing at a line on the floor: its merges to allow, and that a revert lowered it before any merge that still waits", async () => {
+    const stage = await merging();
+    const [first, second] = await mergedByHand(stage, 1, 2);
+    await out(stage, "passed", 3);
+    const line = () => floor(stage.engine.ctx, { limit: 10, cursor: 0 }).items.find((one) => one.id === LINE)!;
+    expect(tell(line())).toMatchObject({ sentence: "1 pull request waits for a person to allow its merge.", tone: "ask", button: "merge" });
+    await takenBack(stage, first.id);
+    // A pull request that takes another change back waits to be allowed: the line still says first that it was lowered.
+    await askRevert(stage.engine, second.id);
+    await pass(stage, 90);
+    expect(line().merges?.to_allow).toBe(1);
+    expect(tell(line())).toMatchObject({ sentence: "The change of #1 was taken back, so this line opens pull requests again and its merges are not offered.", tone: "ask", button: "lowered" });
   });
 
   it("draws a merge that waits as an item through every station, with a last dot that asks, or one that stopped when GitHub refused", async () => {
