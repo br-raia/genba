@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { Engine } from "../engine/engine.js";
 import { FakeSensei } from "../fake/sensei.js";
-import type { StepScript } from "../fake/world.js";
+import type { Kept, StepScript } from "../fake/world.js";
 import type { KnownLine } from "../engine/context.js";
 import { levelOf } from "../lines/levels.js";
 import { lineAgent, lineOfAgent, stationAgent } from "../lines/names.js";
@@ -35,6 +35,8 @@ const PAST = 8 * DAY;
 const WORK_KNOWN_S = 245;
 /** The credit the demo's account shows once its past is made. */
 const CREDIT_SHOWN_USD = 212.4;
+/** A line that may merge gets no new issue while this many of its pull requests are open. */
+const OPEN_AT_MOST = 8;
 /** How often the demo looks whether a line wants a new issue. */
 const FEED_EVERY = 10 * SECOND;
 
@@ -64,6 +66,31 @@ export interface Demo {
 /** What becomes of an item the demo starts. */
 type End = "out" | "sent_back" | "rejected" | "failed" | "waits" | "asks" | "works";
 
+/**
+ * What became of the merge of a pull request before the demo opens, on a
+ * line that may merge. `open`: nobody allowed it. `waiting`: allowed, its
+ * checks still run. `failing`: its checks fail. `refused`: GitHub would
+ * not. `lapsed`: it got a new commit after it was allowed. `merged`: a
+ * person allowed it and GitHub merged it. `revert`: merged, and a pull
+ * request that takes it back is open. `reverted`: merged, and taken back.
+ */
+type MergeRole = "open" | "waiting" | "failing" | "refused" | "lapsed" | "merged" | "revert" | "reverted";
+
+/** The newest pull request first. The ones after the list are merged. */
+const MERGES: Record<NonNullable<SceneLine["merges"]>, MergeRole[]> = {
+  shown: ["open", "waiting", "failing", "refused", "open", "lapsed", "merged", "merged", "revert"],
+  lowered: ["open", "waiting", "merged", "merged", "merged", "merged", "reverted"],
+};
+
+/** What the made-up GitHub says when it will not merge. Long, as such words are. */
+const REFUSED_WITH =
+  "Pull request is not mergeable: the base branch main requires 1 approving review from a code owner, and the review by ines asks for changes. " +
+  "Required status check \"build / test (node 24)\" is expected and has not reported. " +
+  "The branch is 3 commits behind main and must be up to date before merging. See the branch protection rule \"main\" of acme/app.";
+
+/** How long after the demo opens the checks of the pull request that waits pass, so its merge can be watched. */
+const CHECKS_PASS_AFTER = 20 * MINUTE;
+
 interface Planned {
   at: number;
   line: SceneLine;
@@ -75,6 +102,8 @@ interface Planned {
   why?: string;
   /** What becomes of its pull request, where the scene wants one to show. */
   fate?: "closed" | "failing";
+  /** On a line that may merge: what becomes of the merge of its pull request. */
+  merge?: MergeRole;
   /** Not an item: Genba looks at the line here, as it did while this happened. */
   look?: "before" | "after";
 }
@@ -100,19 +129,119 @@ const FILES = ["src/orders/total.ts", "src/orders/total.test.ts", "src/export/ro
 
 class Driver {
   readonly #fake: FakeSensei;
+  /** When the demo opens. What happened before it is laid out against this. */
+  readonly #opens: number;
+  /** The people who allow merges beside the one in front of the demo, by id. */
+  readonly #others: string[];
   readonly #random = randomFrom(20261204);
+  /** The lines that may merge draw from their own source, so the other lines look as they did before there was merging. */
+  readonly #apart = randomFrom(20261205);
+  #draw = this.#random;
   #titles = 0;
+  #apartTitles = 0;
+  #allowed = 0;
 
-  constructor(fake: FakeSensei) {
+  constructor(fake: FakeSensei, scene: Scene, opens: number) {
     this.#fake = fake;
+    this.#opens = opens;
+    const can = (scene.people ?? []).filter((one) => one.name && (one.role === "developer" || one.role === "admin") && !one.lowered && !one.account);
+    this.#others = can.flatMap((one) => fake.world.people.find((known) => known.name === one.name && !known.removed)?.id ?? []);
   }
 
   #between(low: number, high: number): number {
-    return low + this.#random() * (high - low);
+    return low + this.#draw() * (high - low);
   }
 
   #pick<T>(list: readonly T[]): T {
-    return list[Math.floor(this.#random() * list.length)];
+    return list[Math.floor(this.#draw() * list.length)];
+  }
+
+  /**
+   * Does with a pull request what the scene says became of its merge, once
+   * its item is out: a person allows it through Sensei's own route, and
+   * the made-up GitHub does the rest. Nothing is done after the demo opens
+   * but the checks of the one that waits, which pass a while later.
+   */
+  #mergeAs(where: string, number: number, role: MergeRole): void {
+    const fake = this.#fake;
+    const { world, merging } = fake;
+    const { clock } = world;
+    const opens = this.#opens;
+    // The one in front of the demo allowed every second one: null is the key's own person.
+    const turn = this.#allowed++;
+    const other = this.#others.length > 0 ? this.#others[turn % this.#others.length] : null;
+    const who = turn % 2 === 0 ? null : other;
+    const wait = this.#between(5, 40) * MINUTE;
+    const as = (person: string | null, act: () => void): void => {
+      world.acting = person;
+      try {
+        act();
+      } catch {
+        // The person in front of the demo did it first, or it can no longer be done.
+      } finally {
+        world.acting = null;
+      }
+    };
+    /** `ms` from now on the made-up clock, and never after the demo opens. */
+    const after = (ms: number, act: () => void): void => clock.later(Math.max(SECOND, Math.min(ms, opens - 20 * SECOND - clock.now)), act);
+    const at = (time: number, act: () => void): void => after(time - clock.now, act);
+
+    const out = (kept: Kept): void => {
+      const id = kept.run.id;
+      const url = kept.pull as string;
+      const allow = (person: string | null, of?: "revert"): void => as(person, () => merging.allow(id, of ? { of } : {}));
+      const checks = (to: "pending" | "passed" | "failing"): void => as(null, () => fake.pull(url, null, to));
+      if (role === "failing") checks("failing");
+      if (role === "waiting") {
+        checks("pending");
+        at(opens - 12 * MINUTE, () => allow(other));
+        clock.later(Math.max(SECOND, opens + CHECKS_PASS_AFTER - clock.now), () => {
+          if (world.pulls.get(url)?.state === "open") checks("passed");
+        });
+      }
+      if (role === "refused") {
+        checks("pending");
+        at(opens - 3 * HOUR, () => {
+          allow(null);
+          after(MINUTE, () => {
+            as(null, () => merging.refuse(url, REFUSED_WITH));
+            checks("passed");
+          });
+        });
+      }
+      if (role === "lapsed") {
+        checks("pending");
+        after(10 * MINUTE, () => {
+          allow(other);
+          after(15 * MINUTE, () => {
+            as(null, () => merging.push(url));
+            checks("passed");
+          });
+        });
+      }
+      if (role === "merged" || role === "revert" || role === "reverted") {
+        after(wait, () => {
+          allow(who);
+          // Someone asked for the change to be taken back. Its pull request waits to be allowed.
+          if (role === "revert") at(opens - 35 * MINUTE, () => as(other, () => merging.revert(id)));
+          if (role === "reverted") {
+            after(3 * HOUR, () => {
+              as(other, () => merging.revert(id));
+              after(10 * MINUTE, () => allow(null, "revert"));
+            });
+          }
+        });
+      }
+    };
+
+    let looks = 0;
+    const look = (): void => {
+      looks += 1;
+      const kept = [...world.runs.values()].find((one) => !one.run.parent_run_id && one.item?.where === where && one.item.number === number);
+      if (kept?.pull && !world.open.has(kept.run.id)) out(kept);
+      else if (looks < 400) clock.later(10 * SECOND, look);
+    };
+    clock.later(10 * SECOND, look);
   }
 
   /** What the line's stations do with one item. `live` items work long enough to be watched, and `quick` ones only just. */
@@ -146,7 +275,8 @@ class Driver {
     };
     if (plan.end === "failed") Object.assign(change, { end: "fail", why: plan.why ?? "The tests could not start.", seconds: 45, usd: 0.18 });
     // Most pull requests are merged within hours. Some are closed, some stay open with failing checks, the rest stay open.
-    const fate = this.#random();
+    // On a line that may merge nobody merges by hand: each waits for a person to allow it.
+    const fate = line.merges ? 1 : this.#random();
     const steady = line.steady === true;
     if (fate < 0.8) change.fate = { after_s: Math.round(this.#between(1, 8) * 3600), state: "merged" };
     else if (fate < 0.88) change.fate = { after_s: Math.round(this.#between(2, 20) * 3600), state: steady ? "merged" : "closed" };
@@ -160,17 +290,19 @@ class Driver {
   start(plan: Planned, live = false, quick = false): number {
     const fake = this.#fake;
     const { line } = plan;
+    this.#draw = line.merges ? this.#apart : this.#random;
     const taken = fake.world.issues.get(line.repo)?.some((issue) => issue.number === plan.number) ?? false;
     // Issues and pull requests share their numbers, as on GitHub.
     const number = plan.number !== undefined && !taken ? plan.number : fake.world.nextPull(line.repo);
     fake.issue(line.repo, {
       number,
-      title: plan.title ?? TITLES[this.#titles++ % TITLES.length],
+      title: plan.title ?? (line.merges ? (line.titles ?? TITLES)[this.#apartTitles++ % (line.titles ?? TITLES).length] : TITLES[this.#titles++ % TITLES.length]),
       body: "This issue is made up for the demo.\n\nIt says what is wrong, what should happen instead, and how to see it.",
       author: AUTHORS[number % AUTHORS.length],
     });
     this.#scripts(line, number, plan, live, quick);
     fake.label(line.repo, number, line.label);
+    if (plan.merge) this.#mergeAs(line.repo, number, plan.merge);
     if (line.person && (plan.end === "out" || plan.end === "rejected")) {
       // Someone answers: soon on a line that flows while it is watched, after a while in the past.
       const after = live ? 3 : this.#between(2, 20) * 60;
@@ -288,6 +420,8 @@ async function demoIn(dir: string, options: DemoOptions): Promise<Demo> {
   const fake = new FakeSensei({ start: now - PAST });
   for (const repo of scene.repos) fake.repo(repo);
   for (const repo of scene.token_repos ?? []) fake.repo(repo, "token");
+  // An admin switched merging on for these, in Sensei, before the demo's past begins.
+  for (const repo of scene.merging ?? []) fake.merging.switch(repo);
   // The account's made-up people are there before Genba connects, as on an account that has them.
   for (const person of scene.people ?? []) fake.person(person);
   // Eight days of seventeen lines cost more than the credit shown, so the past is made with plenty.
@@ -361,9 +495,16 @@ async function demoIn(dir: string, options: DemoOptions): Promise<Demo> {
     });
   });
 
-  const driver = new Driver(fake);
+  const driver = new Driver(fake, scene, now);
   const random = randomFrom(482);
   const plans = scene.lines.flatMap((line) => planOf(line, now, random)).sort((a, b) => a.at - b.at);
+  // On a line that may merge, the newest pull requests are the ones whose merge is still to be seen.
+  for (const line of scene.lines) {
+    if (!line.merges) continue;
+    const roles = MERGES[line.merges];
+    const outs = plans.filter((plan) => plan.line === line && plan.end === "out").sort((a, b) => b.at - a.at);
+    outs.forEach((plan, at) => (plan.merge = roles[at] ?? "merged"));
+  }
   const numbered = new Set<string>();
   /** The issue of each line's item that asks before it acts. */
   const asking = new Map<string, number>();
@@ -534,6 +675,9 @@ function feed(scene: Scene, engine: Engine, fake: FakeSensei, driver: Driver): v
     // A line someone paused or turned off gets nothing, as on Sensei.
     if (!rule || rule.paused || fake.world.busy() >= 16) continue;
     const here = rule.today.live + rule.today.waiting;
+    // The pull requests of a line that may merge stay open until someone allows them, so it gets no more while a few wait.
+    const open = line.merges ? engine.ctx.store.withOpenPull().filter((item) => item.line === line.id).length : 0;
+    if (line.mood === "flowing" && open >= OPEN_AT_MOST) continue;
     if (line.mood === "flowing" && here < (scene.name === "floor" ? 2 : 1)) {
       driver.start({ at: Date.now(), line, end: Math.random() < 0.12 ? "sent_back" : "out" }, true);
     } else if (line.mood === "needs_person" && here < rule.at_once + 1) {
