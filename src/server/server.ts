@@ -270,13 +270,16 @@ export class GenbaServer {
       response.writeHead(302, { location, "content-length": 0, ...(cookies.length > 0 ? { "set-cookie": cookies } : {}) });
       response.end();
     };
-    const refused = (thrown: unknown, cookies: string[]): void => {
+    // `next`: the page the person was going to. The sign-in page is shown there, so signing in again goes on to it.
+    const refused = (thrown: unknown, cookies: string[], next = "/"): void => {
       const { code } = explain(thrown);
       if (code === "genba_problem") this.#options.onProblem?.(at.where, thrown instanceof Error ? thrown.name : "unknown");
       this.#engine.ctx.telemetry.record("team.sign_in_refused", {}, { code });
+      const to = new URL(next, "http://genba.invalid");
+      to.searchParams.set("sign_in", code);
       // A sentence that names a project is sealed for this person, and goes with the code. The page shows neither as it came.
-      const note = thrown instanceof SignInRefusal ? `&note=${encodeURIComponent(thrown.note)}` : "";
-      away(`/?sign_in=${encodeURIComponent(code)}${note}`, cookies);
+      if (thrown instanceof SignInRefusal) to.searchParams.set("note", thrown.note);
+      away(`${to.pathname}${to.search}${to.hash}`, cookies);
     };
     const forget = cookie(names.flow, "", 0, team.config);
     if (url.pathname !== "/auth/sign-in" && url.pathname !== "/auth/callback") throw new Refusal("not_found", "Genba has nothing at that address.", 404);
@@ -291,16 +294,19 @@ export class GenbaServer {
         const { location, flow } = await team.begin(url.searchParams.get("next"));
         away(location, [cookie(names.flow, flow, 600, team.config)]);
       } catch (thrown) {
-        refused(thrown, [forget]);
+        refused(thrown, [forget], safeNext(url.searchParams.get("next")));
       }
       return;
     }
+    const flow = cookiesOf(request).get(names.flow) ?? null;
     try {
-      // The cookie is taken away with this answer, whatever it is: the same address a second time finds none.
-      const { session, next } = await team.finish(url.searchParams, cookiesOf(request).get(names.flow) ?? null);
+      // The cookie is taken away with the answer it was for: the same address a second time finds none.
+      const { session, next } = await team.finish(url.searchParams, flow);
       away(next, [forget, cookie(names.session, session, SESSION_SECONDS, team.config)]);
     } catch (thrown) {
-      refused(thrown, [forget]);
+      // An answer for another sign-in leaves the cookie: a second tab began after this one, and its own answer is still to come.
+      if (explain(thrown).code === "sign_in_other") return refused(thrown, []);
+      refused(thrown, [forget], team.nextOf(flow));
     }
   }
 

@@ -40,6 +40,8 @@ export const RENEW_BEFORE_MS = 7 * DAY;
 export const RENEW_AGAIN_MS = 10 * MINUTE;
 /** What Sensei's discovery documents said is used this long before they are read again. */
 export const FOUND_FOR_MS = 60 * MINUTE;
+/** Before a browser is sent to Sensei to sign in, they are read again when the last reading is older than this. */
+export const FOUND_TO_GO_MS = MINUTE;
 /** A Sensei with sign-in off, or one that could not be read, is asked again after this long, and not before. */
 export const OFF_FOR_MS = 20_000;
 /** After Sensei could not make a key for now and named no time, a person's next key is asked for after this long, and not before. */
@@ -214,11 +216,16 @@ export class Team {
    * seconds and not before, however many people look at the sign-in page.
    * `pressed`: a person pressed the button. A Sensei that could not be
    * reached a moment ago is then asked again; one that has sign-in off is not.
+   * And before a browser is sent away, a reading older than a minute is
+   * made again: a Sensei that turned sign-in off since would show the
+   * person a bare "not found" of its own, and Genba would not hear of it.
+   * When Sensei does not answer that reading, the one in hand is used.
    */
   #find(pressed = false): Promise<oauth.Found> {
     const now = this.#now;
     const within = (at: number, span: number): boolean => now >= at && now - at < span;
-    if (this.#found && within(this.#found.at, FOUND_FOR_MS)) return Promise.resolve(this.#found.found);
+    const kept = this.#found && within(this.#found.at, FOUND_FOR_MS) ? this.#found : null;
+    if (kept && !(pressed && !within(kept.at, FOUND_TO_GO_MS))) return Promise.resolve(kept.found);
     if (this.#failed && within(this.#failed.at, OFF_FOR_MS) && !(pressed && this.#failed.problem.code !== "off")) return Promise.reject(this.#failed.problem);
     this.#finding ??= (async () => {
       try {
@@ -228,6 +235,7 @@ export class Team {
         return found;
       } catch (thrown) {
         const problem = thrown instanceof oauth.SignInProblem ? thrown : new oauth.SignInProblem("not_expected", 0);
+        if (kept && problem.code !== "off") return kept.found;
         this.#failed = { at: this.#now, problem };
         this.#found = null;
         throw problem;
@@ -338,6 +346,11 @@ export class Team {
     } catch {
       return null;
     }
+  }
+
+  /** Where the sign-in a cookie holds was going. A cookie that is not this Genba's, or is too old, was going nowhere. */
+  nextOf(flowCookie: string | null): string {
+    return safeNext(this.#flow(flowCookie)?.next);
   }
 
   /**
@@ -707,8 +720,10 @@ export class Team {
    * key a refused call went out with: when the one kept is another by now,
    * a new key is in hand and Sensei is not asked. After Sensei could not
    * make one for now, it is not asked again until the time it named.
+   * `early`: the key in hand has not ended. A person whose role gets no
+   * new key then stays with the one they have until it ends.
    */
-  mint(id: string, seen?: string | null): Promise<void> {
+  mint(id: string, seen?: string | null, early = false): Promise<void> {
     if (seen !== undefined && (this.#ctx.data.team().people[id]?.kept ?? null) !== seen) return Promise.resolve();
     const going = this.#minting.get(id);
     if (going) return going;
@@ -745,6 +760,12 @@ export class Team {
           if (thrown.code === "not_known") this.#forgetClient();
           // The role is read by Sensei at this moment: one that cannot connect any more gets no new key.
           const role = thrown.code === "role_cannot_connect";
+          // Asked before the key in hand ended: that key still reads, so the sign-in stays until it ends.
+          // What the person may do is read again at their next request.
+          if (role && early) {
+            this.#readAt.delete(id);
+            throw renewLater(thrown.code);
+          }
           this.#gone(id, { why: role ? "role" : "over" });
           throw signInAgain(role ? oauth.SIGN_IN_SENTENCES.role_changed : SIGN_IN_AGAIN);
         }
@@ -766,7 +787,7 @@ export class Team {
     const tried = this.#renewTried.get(id) ?? -Infinity;
     if (this.#now - tried < RENEW_AGAIN_MS && this.#now >= tried) return;
     this.#renewTried.set(id, this.#now);
-    void this.mint(id).then(
+    void this.mint(id, undefined, true).then(
       () => this.#renewTried.delete(id),
       () => undefined,
     );

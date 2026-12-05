@@ -12,7 +12,7 @@ import { DataFolder } from "../src/data/state.js";
 import type { FakeSensei } from "../src/fake/sensei.js";
 import * as oauth from "../src/signin/oauth.js";
 import { readServerConfig, senseiUrlProblem } from "../src/team/config.js";
-import { FOUND_FOR_MS, MINT_AGAIN_MS, OFF_FOR_MS, ROLE_EVERY_MS } from "../src/team/team.js";
+import { FOUND_FOR_MS, FOUND_TO_GO_MS, MINT_AGAIN_MS, OFF_FOR_MS, ROLE_EVERY_MS } from "../src/team/team.js";
 import { stepOf, waiting } from "./asking.js";
 import { cookiesSet, fakeWith, tempDir, TEAM_SECRET, type Seated } from "./help.js";
 import { events, LINE, pass, send } from "./stage3.js";
@@ -513,9 +513,11 @@ describe("Genba's sign-in, lined up with Sensei as it is built", () => {
     // Not a problem of the person's: the sentence has its own place, and `problem` stays empty.
     expect(server).toEqual({ viewer: null, problem: null, sign_in_off: OFF, lines_kept_in: null, cannot: { answer: "", change: "" } });
     expect(reads()).toBe(2);
-    // Whoever asks for the sign-in anyway lands on the same page. Nothing crashes, and nothing is sent to Sensei's sign-in.
+    // Whoever asks for the sign-in anyway lands on the same page, at the address they were going to. Nothing crashes, and nothing is sent to Sensei's sign-in.
     const pressed = await genba.raw("GET", "/auth/sign-in?next=/needs-you");
-    expect([pressed.status, pressed.headers.location]).toEqual([302, "/?sign_in=sign_in_off"]);
+    expect([pressed.status, pressed.headers.location]).toEqual([302, "/needs-you?sign_in=sign_in_off"]);
+    // Never to another site.
+    expect((await genba.raw("GET", "/auth/sign-in?next=//evil.example")).headers.location).toBe("/?sign_in=sign_in_off");
     const landed = (await genba.api("GET", "/api/session?sign_in=sign_in_off")).json.server;
     expect([landed.problem, landed.sign_in_off]).toEqual([null, OFF]);
     // However often the page is looked at, Sensei is asked once in twenty seconds.
@@ -565,6 +567,52 @@ describe("Genba's sign-in, lined up with Sensei as it is built", () => {
     fake.oauth.on = true;
     fake.advance(OFF_FOR_MS / 1000 + 1);
     expect((await person.api("POST", `/api/items/${item}/answer`, { decision: "approve" })).status).toBe(200);
+  });
+
+  it("reads the documents again before it sends a browser to a Sensei it last read more than a minute ago: with sign-in off since, the person stays on Genba's page", async () => {
+    const { genba, fake, dara } = await team({ line: false });
+    const reads = (): number => fake.seen.filter((call) => call.startsWith("GET /.well-known/")).length;
+    await genba.signIn(dara);
+    expect(reads()).toBe(2);
+    // Within the minute the last reading is used, however many people press the button.
+    for (let press = 0; press < 5; press++) await genba.begin();
+    expect(reads()).toBe(2);
+    // Sensei's deployment turns sign-in off. Its /authorize answers "not found" from then on.
+    fake.oauth.on = false;
+    fake.advance(FOUND_TO_GO_MS / 1000 + 1);
+    const pressed = await genba.raw("GET", "/auth/sign-in?next=/needs-you");
+    expect([pressed.status, pressed.headers.location]).toEqual([302, "/needs-you?sign_in=sign_in_off"]);
+    expect(reads()).toBe(4);
+    expect((await genba.api("GET", "/api/session")).json.server).toMatchObject({ problem: null, sign_in_off: OFF });
+    // A Sensei that does not answer that reading: the one in hand is used, and the sign-in goes on.
+    fake.oauth.on = true;
+    fake.advance(OFF_FOR_MS / 1000 + 1);
+    await genba.begin();
+    fake.advance(FOUND_TO_GO_MS / 1000 + 1);
+    fake.failing = { times: 2, status: 503, only: /GET \/\.well-known\// };
+    const down = await genba.raw("GET", "/auth/sign-in");
+    expect(down.status).toBe(302);
+    expect(String(down.headers.location)).toMatch(/\/authorize\?/);
+    fake.failing = null;
+  });
+
+  it("brings a refused sign-in back to the page the person was going to, so signing in again goes on to it", async () => {
+    const { genba, fake, dara } = await team({ line: false });
+    const started = await genba.raw("GET", "/auth/sign-in?next=%2Fnumbers%3Fline%3Dpath-fixes");
+    const flow = cookiesSet(started).get("__Host-genba-flow") as string;
+    const said = await genba.callback(fake.oauth.cancel(String(started.headers.location)), flow);
+    expect(said.headers.location).toBe("/numbers?line=path-fixes&sign_in=sign_in_denied");
+    // The page takes the code out of the address and keeps the rest: its button asks for the same page again.
+    expect((await genba.api("GET", "/api/session?sign_in=sign_in_denied")).json.server.problem).toBe(oauth.SIGN_IN_SENTENCES.denied);
+    const again = await genba.raw("GET", "/auth/sign-in?next=%2Fnumbers%3Fline%3Dpath-fixes");
+    const back = await genba.callback(fake.oauth.approve(String(again.headers.location), dara), cookiesSet(again).get("__Host-genba-flow") as string);
+    expect(back.headers.location).toBe("/numbers?line=path-fixes");
+    // An answer this browser did not start names no page: its cookie is not read for one.
+    const other = await genba.begin("/numbers");
+    const forged = new URL(fake.oauth.approve(other.location, dara));
+    forged.searchParams.set("state", "not-the-state");
+    expect((await genba.callback(forged.href, other.flow)).headers.location).toBe("/?sign_in=sign_in_other");
+    expect((await genba.callback(fake.oauth.approve(other.location, dara), null)).headers.location).toBe("/?sign_in=sign_in_over");
   });
 
   it("goes straight on for someone who is signed in already: a second tab or the button pressed twice asks Sensei nothing", async () => {

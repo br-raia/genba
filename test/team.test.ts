@@ -22,7 +22,7 @@ import * as oauth from "../src/signin/oauth.js";
 import { ALLOWED_FIELDS } from "../src/telemetry/telemetry.js";
 import { readServerConfig, readUrl } from "../src/team/config.js";
 import { secretProblem, Sealer } from "../src/team/seal.js";
-import { RENEW_AGAIN_MS, RENEW_BEFORE_MS, SESSIONS_EACH, signInSentence } from "../src/team/team.js";
+import { RENEW_AGAIN_MS, RENEW_BEFORE_MS, ROLE_EVERY_MS, SESSIONS_EACH, signInSentence } from "../src/team/team.js";
 import { asked, stepOf } from "./asking.js";
 import { cookiesSet, fakeWith, shapeLine, startTeam, tempDir, TEAM_SECRET, type Seated, type TeamGenba } from "./help.js";
 import { events, fail, LINE, pass, send } from "./stage3.js";
@@ -407,6 +407,32 @@ describe("signing in with Sensei, request by request", () => {
     expect(refused.json.error).toEqual({ code: "signed_out", sentence: "Sign in to use this Genba." });
     expect((await person.api("GET", "/api/session")).json.server.viewer).toBeNull();
     expect((await other.api("GET", "/api/floor")).status).toBe(200);
+  });
+
+  it("leaves someone signed in when the new key asked for early is refused for their role: the key in hand works until it ends", async () => {
+    const { genba, fake, dara, engine } = await team({ line: false });
+    const person = await genba.signIn(dara);
+    const asked = (): number => fake.seen.filter((call) => call === "POST /oauth/key").length;
+    // An admin of the project takes the role away, and the key the person has ends in six days.
+    (fake.world.people.find((one) => one.id === dara) as { role: string }).role = "user";
+    const key = [...fake.world.keys.values()].find((one) => one.person === dara && !one.off)!;
+    key.until = fake.world.clock.now + RENEW_BEFORE_MS - 86_400_000;
+    engine.ctx.data.changeTeam((kept) => void (kept.people[dara].key_until = new Date(key.until).toISOString()));
+    expect((await person.api("GET", "/api/floor")).status).toBe(200);
+    // Sensei is asked for a new key and gives none. The key in hand still reads, so the person stays, and can only look.
+    await vi.waitFor(() => expect(asked()).toBe(2));
+    await new Promise((done) => setTimeout(done, 30));
+    expect(key.off).toBe(false);
+    expect((await person.api("GET", "/api/floor")).status).toBe(200);
+    expect(await levelOf(person)).toBe("see");
+    // It is not asked with every request.
+    for (let count = 0; count < 5; count++) await person.api("GET", "/api/floor");
+    expect(asked()).toBe(2);
+    // The key ends. Now there is nothing to stay with, and the sign-in page says why.
+    key.until = fake.world.clock.now - 1000;
+    fake.advance(ROLE_EVERY_MS / 1000 + 1);
+    expect((await person.api("GET", "/api/floor")).status).toBe(401);
+    expect((await person.api("GET", "/api/session")).json).toMatchObject({ server: { viewer: null, problem: oauth.SIGN_IN_SENTENCES.role_changed } });
   });
 
   it("makes a new key before the one it holds ends, once, without making anyone wait", async () => {

@@ -65,15 +65,34 @@ describe("the pressure tests of a server", () => {
     expect((await again.api("GET", "/api/session")).json.server.viewer).toBeNull();
   });
 
+  it("A forged or replayed callback: two tabs signing in at once leave the person signed in, whichever answer comes first", async () => {
+    const { genba, fake, dara } = await team({ line: false });
+    // Each tab asks to sign in. The browser has one cookie for a sign-in, so the second tab's replaces the first's.
+    const first = await genba.begin();
+    const second = await genba.begin();
+    // The first tab's answer comes first. It is not for the sign-in the cookie holds, and it must not end that one.
+    const early = await genba.callback(fake.oauth.approve(first.location, dara), second.flow);
+    expect(early.headers.location).toBe("/?sign_in=sign_in_other");
+    expect(cookiesSet(early).has(SESSION)).toBe(false);
+    expect(cookiesSet(early).has("__Host-genba-flow")).toBe(false);
+    const late = await genba.callback(fake.oauth.approve(second.location, dara), second.flow);
+    expect(late.headers.location).toBe("/");
+    expect(cookiesSet(late).get(SESSION)).toMatch(/^__Host-genba=.+\..+$/);
+    expect(cookiesSet(late).get("__Host-genba-flow")).toBe("__Host-genba-flow=");
+    expect(Object.keys(stateOf(genba.engine).team.sessions)).toHaveLength(1);
+  });
+
   it("A forged or replayed callback: the state must be this browser's, the cookie is used once, and a code is good once", async () => {
     const { genba, fake, dara, sam } = await team({ line: false });
     const refusedWith = async (address: string, flow: string | null): Promise<string> => {
       const back = await genba.callback(address, flow);
       expect(back.status).toBe(302);
       expect(cookiesSet(back).has(SESSION)).toBe(false);
-      // Whatever the answer, the cookie of the sign-in is taken away with it.
-      expect(cookiesSet(back).get("__Host-genba-flow")).toBe("__Host-genba-flow=");
-      return String(back.headers.location);
+      const where = String(back.headers.location);
+      // An answer for another sign-in leaves this browser's own to finish. Any other answer takes the cookie away.
+      if (where === "/?sign_in=sign_in_other") expect(cookiesSet(back).has("__Host-genba-flow")).toBe(false);
+      else expect(cookiesSet(back).get("__Host-genba-flow")).toBe("__Host-genba-flow=");
+      return where;
     };
 
     const mine = await genba.begin();
