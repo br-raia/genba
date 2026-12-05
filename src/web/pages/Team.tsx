@@ -313,7 +313,7 @@ function WhoIsAsked({ team }: { team: TeamResponse }) {
         </span>
         {team.people.length > 8 && <input className="find" type="search" value={typed} placeholder="Find a person" aria-label="Find a person" onChange={(event) => (setTyped(event.target.value), setMost(WINDOW))} />}
       </div>
-      <div className="asked" style={{ minHeight: height }}>
+      <div className="who-asks" style={{ minHeight: height }}>
         <ol className="askers" aria-label="Lines that name who is asked">
           {lines.map((line) => (
             <AskCard key={line.line} line={line} />

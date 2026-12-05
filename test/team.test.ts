@@ -26,7 +26,7 @@ import { RENEW_BEFORE_MS, SESSIONS_EACH, signInSentence } from "../src/team/team
 import { asked, stepOf } from "./asking.js";
 import { cookiesSet, fakeWith, shapeLine, startTeam, tempDir, TEAM_SECRET, type Seated, type TeamGenba } from "./help.js";
 import { events, fail, LINE, pass, send } from "./stage3.js";
-import { askingLine, callsOf, closeAll, held, levelOf, stateOf, stateText, team, type TeamStage } from "./teaming.js";
+import { askingLine, callsOf, closeAll, held, levelOf, revocable, stateOf, stateText, team, type TeamStage } from "./teaming.js";
 
 afterEach(closeAll);
 
@@ -49,9 +49,15 @@ function listen(genba: TeamGenba, cookie: string): Promise<{ status: number; clo
 
 describe("signing in with Sensei, request by request", () => {
   it("registers once as a confidential client, with the exact address to come back to and a short name, and keeps what it got encrypted", async () => {
-    const { genba, fake, engine } = await team({ line: false });
+    const made = fakeWith();
+    // Sensei takes a moment to register, so the three sign-ins below are under way together.
+    const slow: FetchLike = async (url, init) => {
+      if (init.method === "POST" && url.endsWith("/register")) await new Promise((done) => setTimeout(done, 40));
+      return made.fetch(url, init);
+    };
+    const { genba, fake, engine } = await team({ use: made, fetch: slow, line: false });
     expect(fake.oauth.clients.size).toBe(0);
-    // Two people press the button at the same moment.
+    // Three people press the button at the same moment.
     await Promise.all([genba.begin(), genba.begin(), genba.begin()]);
     expect(fake.oauth.clients.size).toBe(1);
     const [client] = [...fake.oauth.clients.values()];
@@ -229,6 +235,23 @@ describe("signing in with Sensei, request by request", () => {
     expect(await levelOf(await genba.signIn(dara))).toBe("answer");
   });
 
+  it("lets nobody sign in while it does not know which account its own key is of, and takes back what Sensei gave", async () => {
+    const fake = fakeWith();
+    const { fetch, off } = revocable(fake);
+    off.on = true;
+    const { genba, dara, engine } = await team({ use: fake, fetch, line: false });
+    expect(engine.ctx.me).toBeNull();
+    const started = await genba.begin();
+    const answer = await genba.callback(fake.oauth.approve(started.location, dara), started.flow);
+    expect(answer.headers.location).toBe("/?sign_in=sign_in_not_ready");
+    expect(cookiesSet(answer).has(SESSION)).toBe(false);
+    expect((await genba.api("GET", "/api/session?sign_in=sign_in_not_ready")).json.server.problem).toBe(
+      "Genba does not know which account its own Sensei key is of yet, so nobody can sign in. Whoever runs it checks SENSEI_API_KEY.",
+    );
+    expect([...fake.world.keys.values()].filter((key) => key.person === dara && !key.off)).toEqual([]);
+    expect(stateOf(engine).team.people).toEqual({});
+  });
+
   it("shows a refused sign-in by its code: the page never shows words that came in an address", async () => {
     const { genba } = await team({ line: false });
     const problem = async (code: string): Promise<unknown> => (await genba.api("GET", `/api/session?sign_in=${encodeURIComponent(code)}`)).json.server.problem;
@@ -258,6 +281,23 @@ describe("signing in with Sensei, request by request", () => {
     expect(Object.keys(stateOf(engine).team.sessions)).toHaveLength(SESSIONS_EACH);
     expect((await sessions[0].api("GET", "/api/floor")).status).toBe(401);
     for (const session of sessions.slice(1)) expect((await session.api("GET", "/api/floor")).status).toBe(200);
+  });
+
+  it("has no session for a person whose key it does not hold, whatever the data file says of their session", async () => {
+    const { genba, dara, sam, engine } = await team({ line: false });
+    const person = await genba.signIn(dara);
+    const other = await genba.signIn(sam);
+    expect((await person.api("GET", "/api/floor")).status).toBe(200);
+    // The key is gone and the session is still written down, as in a file put back from two copies.
+    engine.ctx.data.changeTeam((kept) => {
+      kept.people[dara] = { ...kept.people[dara], kept: null };
+    });
+    expect(Object.values(stateOf(engine).team.sessions).map((one) => (one as { person: string }).person).sort()).toEqual([dara, sam].sort());
+    const refused = await person.api("GET", "/api/floor");
+    expect(refused.status).toBe(401);
+    expect(refused.json.error).toEqual({ code: "signed_out", sentence: "Sign in to use this Genba." });
+    expect((await person.api("GET", "/api/session")).json.server.viewer).toBeNull();
+    expect((await other.api("GET", "/api/floor")).status).toBe(200);
   });
 
   it("makes a new key before the one it holds ends, once, without making anyone wait", async () => {
@@ -643,6 +683,11 @@ describe("the three levels", () => {
     expect(await needs(asks)).toEqual({ for_you: 1, for_others: 0, can_ask: true, count: 1 });
     expect(await needs(sees)).toEqual({ for_you: 0, for_others: 1, can_ask: false, count: 0 });
     expect(await needs(admin)).toEqual({ for_you: 0, for_others: 1, can_ask: true, count: 0 });
+    // Dara hands it to Sam, who can only see here: it is not his to answer in Genba, and it does not count as his.
+    expect((await asks.api("POST", `/api/items/${item}/ask`, { person: sam })).status).toBe(200);
+    expect((await sees.api("GET", `/api/items/${item}`)).json.waits_for).toMatchObject({ you: false, name: "Sam Reed" });
+    expect(await needs(sees)).toEqual({ for_you: 0, for_others: 1, can_ask: false, count: 0 });
+    expect(await needs(asks)).toEqual({ for_you: 0, for_others: 1, can_ask: true, count: 0 });
     // What a person may not do is said to their page with the session, so it can say who can.
     expect((await sees.api("GET", "/api/session")).json.server.cannot).toEqual({
       answer: "An admin set you to see only here. Ask an admin to change it back. Ana Lima is one.",
@@ -702,6 +747,28 @@ describe("the three levels", () => {
     expect(fake.seen.slice(from)).toEqual([]);
     expect((await admin.api("GET", "/api/abilities?again=1")).status).toBe(200);
     expect(fake.seen.slice(from).length).toBeGreaterThan(0);
+  });
+
+  it("lets nothing through that only an admin may do while Sensei cannot say who is one, and goes by the last reading for the rest", async () => {
+    const { genba, fake, ana, sam, engine } = await team({ line: false });
+    const admin = await genba.signIn(ana);
+    await genba.signIn(sam);
+    fake.down = true;
+    // Within half a minute of the last reading, an admin is an admin.
+    fake.advance(20);
+    expect((await admin.api("POST", `/api/team/people/${sam}/level`, { level: "see" })).status).toBe(200);
+    fake.advance(20);
+    const waits = await admin.api("POST", `/api/team/people/${sam}/level`, { level: "answer" });
+    expect(waits.status).toBe(503);
+    expect(waits.json.error).toEqual({ code: "sensei_unreachable", sentence: "Genba cannot reach Sensei to check what you may do. Try again in a moment." });
+    expect(Object.keys(stateOf(engine).team.lowered)).toEqual([sam]);
+    // Looking goes on, also after five minutes without Sensei, and nobody is signed out.
+    fake.advance(301);
+    expect((await admin.api("GET", "/api/team")).status).toBe(200);
+    expect(await levelOf(admin)).toBe("change");
+    fake.down = false;
+    expect((await admin.api("POST", `/api/team/people/${sam}/level`, { level: "answer" })).status).toBe(200);
+    expect(stateOf(engine).team.lowered).toEqual({});
   });
 });
 
@@ -798,6 +865,49 @@ describe("who a line asks", () => {
     expect(events(engine, "line.asked")).toHaveLength(2);
   });
 
+  it("leaves a question a person handed on where they put it, also when the line's file names someone only afterwards", async () => {
+    const stage = await team();
+    const { fake, engine, genba, ana, sam } = stage;
+    const item = (await send(stage, 1)).id;
+    const step = stepOf(fake, item);
+    const admin = await genba.signIn(ana);
+    expect((await admin.api("POST", `/api/items/${item}/ask`, { person: sam })).status).toBe(200);
+    // The file names Dara now. This wait was never Genba's to hand on, and a person moved it.
+    engine.ctx.folder.write(LINE, askingLine("Dara Okafor"));
+    expect(Object.keys(stateOf(engine).team.handed)).toEqual([]);
+    for (let round = 0; round < 6; round++) {
+      fake.advance(30);
+      await engine.watcher.round();
+    }
+    expect(asked(fake, step).map((event) => event.data.user_id)).toEqual([sam]);
+    expect(callsOf(fake, null).filter((call) => /\/ask$/.test(call))).toEqual([]);
+    expect(events(engine, "line.asked")).toEqual([]);
+    expect(Object.keys(stateOf(engine).team.handed)).toEqual([item]);
+  });
+
+  it("stops handing on at the first question a Sensei without the route does not take", async () => {
+    const made = fakeWith({}, 12);
+    let tried = 0;
+    // A Sensei that lists its people and has no route to hand a question on.
+    const without: FetchLike = async (url, init) => {
+      if (init.method === "POST" && new URL(url).pathname.endsWith("/ask")) {
+        tried += 1;
+        return { status: 404, body: null, text: async () => JSON.stringify({ error: { code: "not_found", message: "Not found." } }) };
+      }
+      return made.fetch(url, init);
+    };
+    const stage = await team({ use: made, fetch: without, line: askingLine("Dara Okafor") });
+    await send(stage, 1);
+    expect(tried).toBe(1);
+    expect(stage.engine.ctx.have.ask_someone).toBe(false);
+    await send(stage, 2);
+    await send(stage, 3);
+    expect(tried).toBe(1);
+    expect(events(stage.engine, "line.asked")).toEqual([]);
+    // The items wait as they did, and are answered as before.
+    expect(stage.engine.ctx.store.allLive().filter((one) => one.state === "needs_person")).toHaveLength(3);
+  });
+
   it("asks the person a station names before the one the line names, and nobody when the name is nobody's", async () => {
     const text = askingLine("Sam Reed", "Review").replace("repo: acme/app", "repo: acme/app\nasks: Dara Okafor");
     const stage = await team({ line: text });
@@ -813,7 +923,7 @@ describe("who a line asks", () => {
     expect(other.fake.seen.filter((call) => /\/ask$/.test(call))).toEqual([]);
   });
 
-  it("does not hand on what already waits for the named person, an item of a try, or anything on a Sensei that cannot ask", async () => {
+  it("does not hand on what already waits for the named person, or anything on a Sensei that cannot ask", async () => {
     // The question waits for the person who made the server's key, and the line names that person.
     const mine = await team({ line: askingLine("Ana Lima") });
     const item = (await send(mine, 1)).id;
@@ -956,6 +1066,16 @@ describe("lines kept in a repository", () => {
     const floor = (await admin.api("GET", "/api/floor")).json;
     expect(floor.items.map((line: { id: string }) => line.id).sort()).toEqual(["another", LINE]);
     expect(events(engine, "lines.read").at(0)?.data).toMatchObject({ ok: true, lines: 2, problems: 2, sent: 0 });
+
+    // A file that reads well and that Sensei would not take, here for a repository it is not connected to: not sent either.
+    makeLinesRepo(repo, [{ id: LINE, text: limited(20).replace("repo: acme/app", "repo: acme/elsewhere") }]);
+    const then = fake.calls.length;
+    expect(await engine.readLines()).toMatchObject({ ok: true, lines: 1 });
+    expect(engine.ctx.line(LINE)?.problems).toEqual([]);
+    expect((await admin.api("GET", `/api/lines/${LINE}/plan`)).json).toMatchObject({ can_turn_on: false, blockers: ["acme/elsewhere is not connected to Sensei. Connect it on Sensei, then turn the line on."] });
+    expect(fake.calls.slice(then).filter((call) => !call.call.startsWith("GET "))).toEqual([]);
+    expect(engine.ctx.data.line(LINE).pushed?.digest).toBe(pushed);
+    expect(events(engine, "lines.read").at(0)?.data).toMatchObject({ ok: true, problems: 0, sent: 0 });
 
     // The file is put right: the line follows again.
     makeLinesRepo(repo, [{ id: LINE, text: limited(9) }]);

@@ -358,8 +358,9 @@ async function teamPages(browser, size) {
     // A developer the lines name: Needs you is hers.
     const dara = await openPage(browser, size);
     await signInAs(dara, address, "Dara Okafor");
-    await dara.goto(address + "/needs-you");
-    await dara.waitForSelector(".nqd");
+    const hers = (await dara.evaluate(async () => (await fetch("/api/needs-you")).json())).items.find((need) => need.kind === "item" && need.waits_for.you);
+    await dara.goto(`${address}/needs-you?at=${hers.id}`);
+    await dara.waitForSelector(".nqd [data-answer=approve]");
     await shot(dara, size, "team-needs-you");
     await dara.goto(address + "/needs-you?at=fix-failing-checks");
     await dara.waitForSelector("[data-need=fix-failing-checks] [data-told], [data-need=fix-failing-checks] [data-cannot]");

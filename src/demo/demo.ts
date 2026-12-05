@@ -393,6 +393,8 @@ async function demoIn(dir: string, options: DemoOptions): Promise<Demo> {
   fake.world.credits_usd = CREDIT_SHOWN_USD;
   if (ctx.client) ctx.me = await ctx.client.me().catch(() => null);
   fake.followRealTime();
+  // A server reads its repository every minute, so the page says it was read just now.
+  if (ctx.repo) await engine.readLines();
   if (ctx.team) await seat(engine, fake, scene);
 
   const feeder = options.feed === false ? undefined : setInterval(() => feed(scene, engine, fake, driver), FEED_EVERY);

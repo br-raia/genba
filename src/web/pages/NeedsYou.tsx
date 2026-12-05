@@ -130,7 +130,9 @@ function OfferNeed({ need }: { need: Extract<Need, { kind: "offer" }> }) {
       <div className="nqa">
         <div className="words">
           <p className="qq">{need.offer.sentence}</p>
-          <p className="why">{need.offer.rule} Nothing changes until you accept.</p>
+          <p className="why">
+            {need.offer.rule} {need.for_other ? `Nothing changes until ${need.for_other} accepts.` : "Nothing changes until you accept."}
+          </p>
         </div>
         {may.writes ? (
           <div className="act-row across">
@@ -156,7 +158,9 @@ export function NeedsYouPage({ route }: { route: NeedsRoute }) {
   const at = list.length === 0 ? -1 : foundAt >= 0 ? foundAt : Math.min(was.current, list.length - 1);
   if (at >= 0) was.current = at;
   const open = at >= 0 ? list[at] : null;
-  const keys = open?.kind === "item" ? open.question.choices.map((choice) => choice.key).join(" ") : "";
+  const may = useMay();
+  // Someone who can only see has no keys that answer.
+  const keys = may.answer && open?.kind === "item" ? open.question.choices.map((choice) => choice.key).join(" ") : "";
   const ids = list.map((need) => need.id).join(" ");
 
   useEffect(() => {
@@ -207,11 +211,13 @@ export function NeedsYouPage({ route }: { route: NeedsRoute }) {
             <kbd>J</kbd>
             <kbd>K</kbd>move
           </span>
-          <span>
-            <kbd>A</kbd>
-            <kbd>C</kbd>
-            <kbd>R</kbd>answer
-          </span>
+          {may.answer && (
+            <span>
+              <kbd>A</kbd>
+              <kbd>C</kbd>
+              <kbd>R</kbd>answer
+            </span>
+          )}
           <span>
             <kbd>Enter</kbd>open
           </span>

@@ -16,7 +16,7 @@ import { HANDED_MOST } from "../src/team/asks.js";
 import { ROLE_EVERY_MS, ROLE_FRESH_MS, safeNext, SESSION_FOR_MS, TEAM_MOST } from "../src/team/team.js";
 import { asked, stepOf } from "./asking.js";
 import { cookiesSet, engineFor, fakeWith, shapeLine, startGenba, startTeam, teamEngine, tempDir, TEAM_SECRET } from "./help.js";
-import { events, LINE, send } from "./stage3.js";
+import { events, fail, LINE, send } from "./stage3.js";
 import { askingLine, callsOf, closeAll, held, levelOf, revocable, stateOf, stateText, team } from "./teaming.js";
 
 afterEach(closeAll);
@@ -106,6 +106,8 @@ describe("the pressure tests of a server", () => {
     const first = await genba.callback(answer, fresh.flow);
     expect(first.headers.location).toBe("/");
     expect(cookiesSet(first).get(SESSION)).toMatch(/^__Host-genba=.+\..+$/);
+    // The cookie of the sign-in goes with the answer that used it.
+    expect(cookiesSet(first).get("__Host-genba-flow")).toBe("__Host-genba-flow=");
     // The same address again, even by someone who kept the cookie: Sensei takes a code once.
     expect(await refusedWith(answer, fresh.flow)).toMatch(/^\/\?sign_in=sign_in_/);
     expect(Object.keys(stateOf(genba.engine).team.sessions)).toHaveLength(1);
@@ -914,6 +916,7 @@ describe("the pressure tests of a server", () => {
 
   it("Local mode after all this: it listens on this machine only, needs no session, and has none of the new routes", async () => {
     const fake = fakeWith();
+    fake.person({ name: "Dara Okafor" });
     const genba = await startGenba(fake);
     try {
       expect(genba.engine.ctx.team).toBeNull();
@@ -941,6 +944,13 @@ describe("the pressure tests of a server", () => {
       const file = (await genba.api("GET", `/api/lines/${LINE}/file`)).json;
       expect(file.problems).toEqual([]);
       expect(file.notes).toEqual([{ line: 4, sentence: "`asks` does nothing on this machine. It names who is asked when Genba runs on a server." }]);
+      // Turned on, the line stops itself: the stop names nobody, and no question was handed to anyone.
+      await turnOn(genba.engine, LINE, (await planLine(genba.engine, LINE)).digest);
+      await fail({ fake, engine: genba.engine }, 1, 2, 3);
+      const stops = genba.engine.ctx.data.line(LINE).stops ?? [];
+      expect(stops).toHaveLength(1);
+      expect(stops[0]).not.toHaveProperty("asks");
+      expect(fake.seen.filter((call) => /\/ask$/.test(call))).toEqual([]);
       const path = join(genba.engine.ctx.data.dir, "state.json");
       expect(existsSync(path) ? JSON.parse(readFileSync(path, "utf8")).team : undefined).toBeUndefined();
     } finally {

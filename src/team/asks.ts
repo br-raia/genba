@@ -20,6 +20,8 @@ import type { AsksView } from "../shared/team.js";
 export const HANDED_MOST = 2000;
 /** How often a hand-on that Sensei could not take for a moment is tried again. */
 const TRIES = 3;
+/** What Sensei says about one run or one person. Anything else it does not find is a route it does not have. */
+const ABOUT_ONE = new Set(["run_not_found", "run_not_waiting", "person_not_found", "person_cannot_answer"]);
 
 export interface ResolvedAsk extends Ask {
   /** The id of the person on Sensei. Null: not found, or the people were not read. */
@@ -136,7 +138,8 @@ const tries = new WeakMap<Context, Map<string, number>>();
 export async function handOn(engine: Engine): Promise<void> {
   const { ctx } = engine;
   const client = ctx.client;
-  if (!ctx.team || !client || ctx.have.ask_someone !== true) return;
+  // On one machine, and on a Sensei that cannot hand a question on, `askedFor` finds nobody: nothing is sent.
+  if (!client) return;
   const tried = tries.get(ctx) ?? new Map<string, number>();
   tries.set(ctx, tried);
   for (const item of ctx.store.allLive()) {
@@ -160,6 +163,13 @@ export async function handOn(engine: Engine): Promise<void> {
       await engine.watcher.readAsked(item.id).catch(() => undefined);
     } catch (thrown) {
       const problem = toProblem(thrown, "");
+      if (problem.missing && !ABOUT_ONE.has(problem.code)) {
+        // A Sensei without the route: nothing is handed on, and nothing is tried again.
+        ctx.have.ask_someone = false;
+        ctx.people = null;
+        ctx.hub.changed("abilities", "floor", "needs_you", "session");
+        return;
+      }
       const count = (tried.get(wait) ?? 0) + 1;
       // Sensei was busy or away, or has not written the wait down yet: the next round tries again, a few times.
       if ((problem.passing || problem.code === "run_not_waiting") && count < TRIES) {

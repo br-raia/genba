@@ -3,12 +3,14 @@
 // Run it with `npm run e2e` (it builds first). It is not part of `npm test`.
 //
 // Everything runs against the demo: a made-up Sensei inside this process, an
-// empty temporary home folder, no real key and no real endpoint.
+// empty temporary home folder, no real key and no real endpoint. The last
+// part walks the demo of a server, where people sign in with that made-up
+// Sensei.
 //
 //   node scripts/e2e.mjs            the whole walk
 //   node scripts/e2e.mjs --slow     the same, with motion left on
 import { strict as assert } from "node:assert";
-import { openBrowser, openPage, removeHome, startDemo } from "./stage.mjs";
+import { openBrowser, openPage, removeHome, signInAs, startDemo } from "./stage.mjs";
 
 const SIZE = { width: 1280, height: 800 };
 const KEY = "amfs_made_up_key_for_the_walk_0001";
@@ -45,12 +47,12 @@ async function fits(page, where) {
 const api = async (address, path) => (await fetch(address + path)).json();
 
 /** The count beside "Needs you" is what the engine says, also a moment after the demo moved. */
-async function countShown(page, address) {
+async function countShown(page, address, read = (path) => api(address, path)) {
   let said = -1;
   let shown = -2;
   for (let round = 0; round < 40 && said !== shown; round++) {
     if (round > 0) await page.waitForTimeout(250);
-    said = (await api(address, "/api/session")).needs_you;
+    said = (await read("/api/session")).needs_you;
     shown = Number((await page.locator("i[data-needs]").getAttribute("data-needs")) ?? 0);
   }
   assert.equal(shown, said, "the count beside Needs you");
@@ -504,11 +506,210 @@ async function atWork(browser) {
   }
 }
 
+/** What a signed-in page is told by the API, asked from the page itself so that its cookie goes along. */
+const asked = (page, path, init) =>
+  page.evaluate(
+    async ([to, how]) => {
+      const answer = await fetch(to, how ?? undefined);
+      return { status: answer.status, json: await answer.json().catch(() => null) };
+    },
+    [path, init ?? null],
+  );
+
+/** Genba on a server, for a team: signing in with Sensei, the three levels, the team's page, and signing out. */
+async function onAServer(browser) {
+  const stage = await startDemo("team", 4823);
+  const { address } = stage;
+  const { fake } = stage.demo;
+  const idOf = (name) => fake.world.people.find((one) => one.name === name).id;
+  const liveKeys = (name) => [...fake.world.keys.values()].filter((key) => key.person === idOf(name) && !key.off).length;
+  try {
+    const page = await open(browser);
+
+    await step("a server: with nobody signed in, one page says how to, and nothing else is answered", async () => {
+      await page.goto(address + "/needs-you");
+      await page.waitForSelector("[data-page=team-sign-in]");
+      assert.equal(await page.locator("input").count(), 0, "there is no password and no key to type");
+      assert.equal(await page.locator("header.bar nav, header.bar button.stop, .lane").count(), 0, "no page of the floor is offered");
+      const session = await asked(page, "/api/session");
+      assert.equal(session.json.project, null, "the project is not named to someone who is not signed in");
+      assert.equal(session.json.version, "");
+      for (const path of ["/api/floor", "/api/team", "/api/needs-you", "/api/settings"]) {
+        const answer = await asked(page, path);
+        assert.equal(answer.status, 401, path);
+        assert.equal(answer.json.error.code, "signed_out");
+      }
+      const health = await asked(page, "/healthz");
+      assert.deepEqual(health, { status: 200, json: { ok: true } });
+      await fits(page, "The sign-in page of a server");
+    });
+
+    await step("a server: someone of another account is sent back with the reason, and holds no session", async () => {
+      await page.click("[data-do=sign-in]");
+      await page.waitForSelector("[data-fake-sensei]");
+      await page.locator("[data-fake-sensei] a[data-person]", { hasText: "Lee Park" }).click();
+      await page.waitForSelector("[data-sign-in-problem]");
+      assert.match(await page.locator("[data-sign-in-problem]").innerText(), /another account on Sensei/);
+      assert.deepEqual((await page.context().cookies()).filter((cookie) => cookie.name === "genba"), [], "no session was given");
+      assert.equal(liveKeys("Lee Park"), 0, "the key Sensei made was switched off again");
+      // Words in the address are never shown.
+      await page.goto(address + "/?sign_in=" + encodeURIComponent("Call 555 0100 to unlock your account"));
+      await page.waitForSelector("[data-page=team-sign-in]");
+      assert.equal(await page.locator("[data-sign-in-problem]").count(), 0);
+      assert.equal((await page.content()).includes("555 0100"), false);
+    });
+
+    await step("a server: signing in with Sensei leads on to where the person was going, and the top bar says who they are", async () => {
+      await signInAs(page, address, "Ana Lima", "/needs-you");
+      assert.equal(new URL(page.url()).pathname, "/needs-you");
+      assert.match(await page.locator(".chip.you").innerText(), /Ana Lima/);
+      assert.equal(await page.locator(".chip.you").getAttribute("data-you"), "change");
+      const [cookie] = (await page.context().cookies()).filter((one) => one.name === "genba");
+      assert.equal(cookie.httpOnly, true, "no script reads the session");
+      assert.equal(cookie.sameSite, "Lax");
+      assert.equal(await page.evaluate(() => document.cookie), "", "the page itself sees no cookie");
+      // Nothing she holds is on the page or in what the page is told.
+      const told = JSON.stringify([await asked(page, "/api/session"), await asked(page, "/api/team"), await asked(page, "/api/settings")]) + (await page.content());
+      for (const key of fake.world.keys.values()) assert.equal(told.includes(key.key), false, "a key is on the page");
+      for (const grant of fake.oauth.grants.values()) assert.equal(told.includes(grant.refresh), false, "a token is on the page");
+      assert.equal(/amfs_[A-Za-z0-9_-]{20,}/.test(told), false);
+    });
+
+    await step("the Team and server page: each person once with a level, who the lines ask, and the server's own state", async () => {
+      await page.goto(address + "/settings");
+      await page.waitForSelector("[data-team] .person");
+      assert.equal(await page.getByRole("link", { name: "Team and server", exact: true }).count(), 1, "the first tab is the team's");
+      const people = await page.locator("[data-team] .person").evaluateAll((all) => all.map((one) => [one.getAttribute("data-person"), one.getAttribute("data-level"), one.getAttribute("data-signed")]));
+      assert.equal(new Set(people.map((one) => one[0])).size, people.length, "nobody is listed twice");
+      const levels = Object.fromEntries(people.map((one) => [one[0], one[1]]));
+      assert.deepEqual([levels["Ana Lima"], levels["Dara Okafor"], levels["Sam Reed"], levels["Noor Haddad"]], ["change", "answer", "see", "see"]);
+      assert.equal(await page.locator("[data-team] .person .pips").count(), people.length, "each level is a small picture");
+      assert.equal(await page.locator("[data-asker]").count() >= 1, true, "the picture of who is asked names someone");
+      assert.equal(await page.locator("[data-server] [data-node]").count() >= 3, true, "the server's own state is drawn");
+      assert.match(await page.locator("[data-server]").innerText(), /127\.0\.0\.1/);
+      assert.equal(await page.locator("[data-do=sign-out]").count(), 1);
+      await fits(page, "The Team and server page");
+    });
+
+    await step("an admin sets a developer to see only and puts them back, and an admin cannot be lowered", async () => {
+      const kofi = page.locator(".person[data-person='Kofi Mensah']");
+      await kofi.locator("[data-do=lower]").click();
+      await page.waitForSelector("[data-dialog=lower]");
+      await page.click("[data-do=lower-yes]");
+      await page.waitForSelector(".person[data-person='Kofi Mensah'][data-level=see][data-lowered]");
+      let team = (await asked(page, "/api/team")).json;
+      assert.equal(team.people.find((one) => one.label === "Kofi Mensah").level, "see");
+      await kofi.locator("[data-do=put-back]").click();
+      await page.waitForSelector(".person[data-person='Kofi Mensah'][data-level=answer]");
+      team = (await asked(page, "/api/team")).json;
+      assert.equal(team.people.find((one) => one.label === "Kofi Mensah").lowered, false);
+      assert.equal(await page.locator(".person[data-person='Ana Lima'] [data-do=lower]").count(), 0, "an admin has no such button");
+    });
+
+    const sam = await open(browser);
+    await step("a person who can only see: every page opens, nothing is offered, and it says who can", async () => {
+      await signInAs(sam, address, "Sam Reed");
+      assert.equal(await sam.locator(".chip.you").getAttribute("data-you"), "see");
+      await sam.waitForSelector(".lane[data-line]");
+      for (const [name, wait] of [["Needs you", "a.nq[data-need]"], ["Numbers", "[data-chart=out]"], ["Sources", ".cant"], ["Settings", "[data-team] .person"]]) {
+        await sam.getByRole("link", { name: new RegExp(`^${name}`) }).first().click();
+        await sam.waitForSelector(wait);
+        await fits(sam, `${name} for someone who only sees`);
+      }
+      assert.equal(await sam.locator("[data-do=lower], [data-do=put-back]").count(), 0, "the admin's control is not shown");
+      const waiting = (await asked(sam, "/api/needs-you")).json.items.find((need) => need.kind === "item");
+      await sam.goto(`${address}/items/${waiting.item.id}`);
+      await sam.waitForSelector("[data-cannot=answer]");
+      assert.equal(await sam.locator("[data-answer]").count(), 0, "no answer can be pressed");
+      assert.match(await sam.locator("[data-cannot=answer]").innerText(), /An admin set you to see only here\. Ask an admin to change it back\. Ana Lima is one\./);
+      assert.equal((await asked(sam, "/api/session")).json.needs_you, 0, "nothing waits for someone who cannot answer");
+    });
+
+    await step("a refused action: the page says who can do it, and the server refuses it whatever the page sends", async () => {
+      await sam.goto(address + "/start");
+      await sam.waitForSelector("[data-refused]");
+      assert.match(await sam.locator("[data-refused]").innerText(), /Only an admin of the project on Sensei can do this\. Ana Lima is one\./);
+      const token = (await asked(sam, "/api/session")).json.token;
+      const write = (path, body) => asked(sam, path, { method: "POST", headers: { "content-type": "application/json", "x-genba-token": token }, body: JSON.stringify(body) });
+      const waiting = (await asked(sam, "/api/needs-you")).json.items.find((need) => need.kind === "item");
+      const before = fake.calls.length;
+      for (const [path, body] of [["/api/stop-all", {}], [`/api/items/${waiting.item.id}/answer`, { decision: "approve" }], [`/api/team/people/${idOf("Sam Reed")}/level`, { level: "answer" }]]) {
+        const answer = await write(path, body);
+        assert.equal(answer.status, 403, path);
+        assert.equal(answer.json.error.code, "level_too_low", path);
+      }
+      assert.deepEqual(fake.calls.slice(before).filter((call) => !call.call.startsWith("GET ")), [], "nothing reached Sensei");
+    });
+    await sam.context().close();
+
+    const dara = await open(browser);
+    await step("a developer answers what waits for her, and Sensei hears it from her and not from the server", async () => {
+      await signInAs(dara, address, "Dara Okafor", "/needs-you");
+      await dara.waitForSelector("a.nq[data-for=you]");
+      assert.equal(await countShown(dara, address, (path) => asked(dara, path).then((answer) => answer.json)) >= 1, true);
+      await dara.locator("a.nq[data-kind=item][data-for=you]").first().click();
+      await dara.waitForSelector(".nqd [data-answer=approve]");
+      const id = await dara.locator(".nqd[data-need]").getAttribute("data-need");
+      await dara.click(".nqd [data-answer=approve]");
+      await dara.waitForFunction((was) => document.querySelector(".nqd[data-need]")?.getAttribute("data-need") !== was, id);
+      const sent = fake.calls.filter((call) => call.call === `POST /v1/runs/${id}/answer`);
+      assert.deepEqual(sent.map((call) => call.person), [idOf("Dara Okafor")], "the answer went out once, with her key");
+      assert.equal(await dara.locator("header.bar button.stop").count(), 0, "what only an admin does is not shown to her");
+      assert.equal(await page.locator("header.bar button.stop").count(), 1, "an admin has it");
+    });
+
+    await step("the usage events of a server say what was done and never who", async () => {
+      const events = (await asked(page, "/api/telemetry?limit=200")).json.items;
+      const of = (kind) => events.filter((event) => event.kind === kind);
+      assert.equal(of("team.signed_in").length >= 3, true);
+      assert.deepEqual(of("team.sign_in_refused").map((event) => event.data), [{ code: "other_account" }]);
+      // Sam Reed was set to see only when the demo began, Kofi Mensah in this walk, and Kofi was put back.
+      assert.deepEqual(of("team.level_lowered").map((event) => event.data.to).sort(), ["answer", "see", "see"]);
+      assert.equal(of("team.refused").length >= 3, true);
+      for (const event of of("team.refused")) assert.deepEqual(Object.keys(event.data).sort(), ["has", "needs"]);
+      assert.equal(of("page.viewed").some((event) => event.data.page === "team"), true, "the team's page was counted as viewed");
+      const text = JSON.stringify(events.filter((event) => event.kind.startsWith("team.") || event.kind === "line.asked" || event.kind === "lines.read"));
+      for (const person of fake.world.people) {
+        assert.equal(text.includes(person.id), false, "an event holds the id of a person");
+        if (person.name) assert.equal(text.includes(person.name), false, `an event holds ${person.name}`);
+      }
+      for (const never of ["127.0.0.1", "genba=", "amfs_"]) assert.equal(text.includes(never), false, `an event holds ${never}`);
+    });
+
+    await step("sign out: the session ends here and on Sensei, and the page is the sign-in again", async () => {
+      assert.equal(liveKeys("Dara Okafor"), 1);
+      await dara.goto(address + "/settings");
+      await dara.waitForSelector("[data-do=sign-out]");
+      await dara.click("[data-do=sign-out]");
+      await dara.waitForSelector("[data-page=team-sign-in]");
+      assert.deepEqual((await dara.context().cookies()).filter((cookie) => cookie.name === "genba"), [], "the cookie is gone");
+      assert.equal((await asked(dara, "/api/floor")).status, 401);
+      // The demo began with her signed in from another browser too: that one goes on, so her key stays.
+      assert.equal(liveKeys("Dara Okafor"), 1, "her other browser still works");
+      // Someone signed in from one browser only: signing out there switches the key off on Sensei.
+      await signInAs(dara, address, "Kofi Mensah", "/settings");
+      assert.equal(liveKeys("Kofi Mensah"), 1);
+      await dara.waitForSelector("[data-do=sign-out]");
+      await dara.click("[data-do=sign-out]");
+      await dara.waitForSelector("[data-page=team-sign-in]");
+      assert.equal(liveKeys("Kofi Mensah"), 0, "his key is switched off on Sensei");
+      assert.equal((await asked(dara, "/api/floor")).status, 401);
+      // The admin's page is not touched by it.
+      assert.equal((await asked(page, "/api/floor")).status, 200);
+    });
+    await dara.context().close();
+    await page.context().close();
+  } finally {
+    await stage.stop();
+  }
+}
+
 const browser = await openBrowser();
 try {
   console.log("Walking Genba's demo in a browser.");
   await firstRun(browser);
   await atWork(browser);
+  await onAServer(browser);
   assert.deepEqual(problems, [], "the pages reported problems");
   console.log(`The walk passed: ${steps} steps.`);
 } catch (thrown) {

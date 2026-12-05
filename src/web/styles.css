@@ -546,7 +546,7 @@ a.chip.you:hover { background: #ebebf1; }
 .team-top { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; margin-bottom: 12px; }
 .team-top h3 { margin: 0; display: flex; align-items: center; gap: 8px; }
 .team-top .legend { margin-left: auto; } .team-top .legend span { display: inline-flex; align-items: center; gap: 6px; }
-.asked { display: grid; grid-template-columns: 270px 96px minmax(0, 1fr); align-items: start; }
+.who-asks { display: grid; grid-template-columns: 270px 96px minmax(0, 1fr); align-items: start; }
 .askers, .persons { list-style: none; margin: 0; padding: 0; min-width: 0; }
 .asker { height: 66px; margin-bottom: 10px; border: 1.5px solid var(--ask-edge); border-radius: 14px; padding: 9px 12px; display: grid; gap: 6px; align-content: center; background: #fff; min-width: 0; }
 .asker.bad { border-color: var(--bad-edge); }
@@ -574,7 +574,7 @@ a.chip.you:hover { background: #ebebf1; }
 @media (max-width: 1140px) {
   .nodes { gap: 0 22px; } .node + .node::before { left: -19px; width: 14px; }
   .node { grid-template-columns: 30px minmax(0, 1fr); gap: 8px; } .node .ico { width: 30px; height: 30px; }
-  .asked { grid-template-columns: 216px 56px minmax(0, 1fr); }
+  .who-asks { grid-template-columns: 216px 56px minmax(0, 1fr); }
   .person { grid-template-columns: 34px minmax(0, 1fr) 100px 76px; gap: 8px; }
   .chip.you .host { display: none; }
   .chip .cut { max-width: 120px; }
