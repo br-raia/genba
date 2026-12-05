@@ -31,6 +31,55 @@ export const SCOPES = "runs key offline_access";
 export const CALLBACK_PATH = "/auth/callback";
 /** Sensei cuts a client's name at this many characters, and takes a key's name of at most as many. */
 export const NAME_MAX = 60;
+const NAME_START = "Genba at ";
+/** What is kept of a host's first label when that label alone is too long. */
+const FIRST_LABEL_MIN = 8;
+
+/**
+ * The name Genba gives itself on Sensei, where a person reads it on the
+ * consent page and on their Keys page: "Genba at" and its host, in the 60
+ * characters Sensei keeps of a name. Sensei cuts a longer name where the
+ * 60 end, in the middle of the host, so Genba cuts its own.
+ *
+ * The whole host when it fits; an IPv6 address always does. A longer one is
+ * cut as a person would cut it: the port stays, the labels at the end stay
+ * (they say whose it is), the first one stays (it says what it is), and
+ * what is between them is "…". A label is whole or gone, unless the first
+ * one alone is too long.
+ */
+export function genbaName(host: string): string {
+  const whole = `${NAME_START}${host}`;
+  if (whole.length <= NAME_MAX) return whole;
+  // The port is after the last colon, and an IPv6 address ends at its bracket.
+  const colon = host.startsWith("[") ? host.indexOf("]") + 1 : host.lastIndexOf(":");
+  const at = colon > 0 ? colon : host.length;
+  const port = host.slice(at);
+  return `${NAME_START}${shortHost(host.slice(0, at), NAME_MAX - NAME_START.length - port.length)}${port}`;
+}
+
+/** A host name in `room` characters: its first label, "…", and as many of its last labels as fit. */
+function shortHost(name: string, room: number): string {
+  const labels = name.split(".");
+  const first = labels[0] ?? "";
+  // From the end, leaving room for the first label (or the start of a long one) and the "…".
+  let tail = "";
+  let from = labels.length;
+  while (from > 1) {
+    const next = labels.slice(from - 1).join(".");
+    if (Math.min(first.length, FIRST_LABEL_MIN) + 1 + next.length > room) break;
+    tail = next;
+    from -= 1;
+  }
+  // From the start, whole labels while they fit.
+  let head = "";
+  for (let to = 1; to < from; to += 1) {
+    const next = labels.slice(0, to).join(".");
+    if (next.length + 1 + tail.length > room) break;
+    head = next;
+  }
+  if (!head) head = first.slice(0, Math.max(0, room - 1 - tail.length));
+  return `${head}…${tail}`;
+}
 /** Where Sensei says which addresses its sign-in has, under its own address. */
 export const SERVER_DOCUMENT = "/.well-known/oauth-authorization-server";
 /** Where Sensei says which server a token is asked for. */

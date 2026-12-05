@@ -428,6 +428,8 @@ button.tp:hover { border-color: #bfbfd0; }
 .nqa .problem { flex-basis: 100%; margin: 0; }
 .hint { color: var(--faint); font-size: 12px; margin-top: 10px; display: flex; gap: 12px; flex-wrap: wrap; } .hint kbd { margin-right: 4px; }
 @media (max-width: 1140px) { .nyg { grid-template-columns: 270px minmax(0, 1fr); gap: 12px; } .nqd { padding: 16px 18px; } .nq2 { gap: 18px; } }
+/* In a short window the two columns give up their empty room, so the answer and what Genba says back to it are in view without a scroll. */
+@media (max-height: 720px) { .nq2 { min-height: 96px; } .nqr { margin-bottom: 12px; } }
 
 /* ------------------------------------------------ sources and settings */
 .cols { display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 16px; align-items: start; }

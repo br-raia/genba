@@ -470,7 +470,7 @@ export function AnswerButtons({
             Send it
           </button>
         </div>
-        <ProblemLine problem={act.problem} />
+        <ProblemLine problem={act.problem} seen />
       </form>
     );
   }
@@ -482,7 +482,7 @@ export function AnswerButtons({
         </button>
       ))}
       {extra}
-      <ProblemLine problem={act.problem} />
+      <ProblemLine problem={act.problem} seen />
     </>
   );
 }

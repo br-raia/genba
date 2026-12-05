@@ -365,9 +365,10 @@ describe("the fake's sign-in, held to Sensei as it is built", () => {
     expect(first.body.prefix).toBe(first.body.key.slice(0, 12));
     expect(Date.parse(first.body.expires_at) - fake.world.clock.now).toBe(90 * 86_400_000);
     expect(first.headers).toMatchObject({ "cache-control": "no-store", pragma: "no-cache", "x-ratelimit-limit": "5", "x-ratelimit-remaining": "4" });
-    // The body may name the key and nothing else. A project is refused in words of its own.
+    // The body may name the key and nothing else. A project is refused in words of its own, and they promise
+    // no other place to move the key: Sensei's Keys page keeps a sign-in's key on the default project too.
     for (const field of ["project", "project_id", "project_slug"]) {
-      expect(keyOf(fake, tokens.access, { [field]: "billing" }), field).toMatchObject({ status: 400, body: { error: "project_not_supported", error_description: expect.stringContaining("default project") } });
+      expect(keyOf(fake, tokens.access, { [field]: "billing" }), field).toMatchObject({ status: 400, body: { error: "project_not_supported", error_description: "A key made here is always on the account's default project. Leave the project out." } });
     }
     fake.advance(61);
     expect(keyOf(fake, tokens.access, { scope: "admin" })).toMatchObject({ status: 400, body: { error: "invalid_request" } });
@@ -1029,7 +1030,51 @@ describe("Genba's sign-in, lined up with Sensei as it is built", () => {
     expect(live(fake, dara)).toEqual([signed.key]);
   });
 
-  it("cuts its own name to the 60 characters Sensei takes, for the registration and for the key, so a Genba at a long address signs in", async () => {
+  it("names itself by its whole host when that fits the 60 characters Sensei keeps: a name, an address with a port, an IPv6 one", () => {
+    for (const host of [
+      "genba.test",
+      "genba.acme-robotics.example.com",
+      "genba.acme-robotics.example.com:8443",
+      "127.0.0.1:4875",
+      "localhost:4801",
+      "[::1]:4801",
+      "[2001:db8:85a3:8d3:1319:8a2e:370:7348]",
+      // The longest an IPv6 address and a port are: 47 characters, under the 51 a host has.
+      "[2001:0db8:85a3:08d3:1319:8a2e:0370:7348]:65535",
+      // Exactly the 51 characters a host has.
+      `${"a".repeat(35)}.example.com:443`,
+    ]) {
+      expect(oauth.genbaName(host)).toBe(`Genba at ${host}`);
+      expect(oauth.genbaName(host).length).toBeLessThanOrEqual(60);
+    }
+  });
+
+  it("cuts a host that is too long where a person would: whole labels, the end and the port kept, never in the middle of a word", () => {
+    // Sensei cuts a name at 60 wherever that falls: "Genba at genba.team-platform.engineering.eu-west-1.internal.".
+    const long = "genba.team-platform.engineering.eu-west-1.internal.acme-robotics.example.com";
+    expect(`Genba at ${long}`.slice(0, 60)).toBe("Genba at genba.team-platform.engineering.eu-west-1.internal.");
+    expect(oauth.genbaName(long)).toBe("Genba at genba…eu-west-1.internal.acme-robotics.example.com");
+    // With a port there is less room for the host, and the port is whole.
+    expect(oauth.genbaName(`${long}:8443`)).toBe("Genba at genba…internal.acme-robotics.example.com:8443");
+    // More of the start is kept when the end leaves room for it.
+    expect(oauth.genbaName("genba.staging.team-platform-engineering-emea.acme-robotics.example.com")).toBe("Genba at genba.staging…acme-robotics.example.com");
+    // One label too long for the name: cut inside it, since there is no other way, with all of the end.
+    expect(oauth.genbaName(`${"a".repeat(55)}.genba.example.com`)).toBe(`Genba at ${"a".repeat(33)}…genba.example.com`);
+    expect(oauth.genbaName(`${"a".repeat(80)}:4875`)).toBe(`Genba at ${"a".repeat(45)}…:4875`);
+    for (const host of [long, `${long}:8443`, `${"a".repeat(55)}.genba.example.com`, `${"a".repeat(80)}:4875`, `${"b".repeat(30)}.${"c".repeat(30)}.${"d".repeat(30)}.example`, "x.".repeat(60) + "com"]) {
+      const name = oauth.genbaName(host);
+      expect(name.length).toBeLessThanOrEqual(60);
+      expect(name.startsWith("Genba at ")).toBe(true);
+      // What stands on each side of the "…" is of the host, from its start and to its end.
+      const [head, tail] = name.slice("Genba at ".length).split("…");
+      expect(host.startsWith(head) && host.endsWith(tail)).toBe(true);
+      // Nothing Sensei would cut, clean away or refuse in a name.
+      expect(name).toBe(name.trim());
+      expect(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name)).toBe(false);
+    }
+  });
+
+  it("gives Sensei the name it made itself, for the registration and for the key, so a Genba at a long address signs in and reads on the Keys page", async () => {
     const host = `${"a".repeat(55)}.genba.example.com`;
     const made = fakeWith();
     const sent: Record<string, { name?: string; client_name?: string }> = {};
@@ -1040,9 +1085,11 @@ describe("Genba's sign-in, lined up with Sensei as it is built", () => {
     const { genba, fake, dara } = await team({ use: made, fetch, line: false, config: { url: `https://${host}`, origin: `https://${host}`, host, https: true } });
     const person = await genba.signIn(dara);
     expect(await levelOf(person)).toBe("answer");
-    const name = `Genba at ${host}`.slice(0, 60);
+    const name = `Genba at ${"a".repeat(33)}…genba.example.com`;
     expect(name).toHaveLength(60);
     expect([sent["/register"].client_name, sent["/oauth/key"].name]).toEqual([name, name]);
+    // Sensei kept all of it: it had nothing to cut.
+    expect([...fake.oauth.clients.values()].map((client) => client.name)).toEqual([name]);
     expect([...fake.world.keys.values()].filter((key) => key.person === dara && !key.off).map((key) => key.name)).toEqual([name]);
   });
 

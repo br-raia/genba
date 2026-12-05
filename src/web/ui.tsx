@@ -147,11 +147,20 @@ export function Chips<T extends string>({ choices, on, pick, label }: { choices:
   );
 }
 
-/** What the engine said when it said no, as it said it. */
-export function ProblemLine({ problem, retry }: { problem: ApiProblem | null; retry?: () => void }) {
+/**
+ * What the engine said when it said no, as it said it. With `seen` the
+ * sentence is brought into the window when it is said: it stands under the
+ * buttons that were just pressed, and those can be the last thing in view.
+ */
+export function ProblemLine({ problem, retry, seen = false }: { problem: ApiProblem | null; retry?: () => void; seen?: boolean }) {
+  const line = useRef<HTMLParagraphElement | null>(null);
+  useEffect(() => {
+    // Only as far as it takes, and not at all when the sentence is in view already.
+    if (seen && problem) line.current?.scrollIntoView?.({ block: "nearest" });
+  }, [seen, problem]);
   if (!problem) return null;
   return (
-    <p className="problem" role="alert">
+    <p className="problem" role="alert" ref={line}>
       <Glyph name="warn" />
       <span>{problem.message}</span>
       {retry && (

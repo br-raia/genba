@@ -471,9 +471,9 @@ export class Team {
     return { session: this.sealer.sign(session), next: flow.next };
   }
 
-  /** The name Sensei shows for this Genba, on its consent page and on its Keys page. The one module cuts it to what Sensei takes. */
+  /** The name Sensei shows for this Genba, on its consent page and on its Keys page: its host, cut to what Sensei takes so that it reads. */
   #keyName(): string {
-    return `Genba at ${this.config.host}`;
+    return oauth.genbaName(this.config.host);
   }
 
   /** Why a person is not of this Genba's account. Null: they are. */

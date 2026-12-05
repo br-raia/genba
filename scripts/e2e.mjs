@@ -13,6 +13,10 @@ import { strict as assert } from "node:assert";
 import { openBrowser, openPage, removeHome, signInAs, startDemo } from "./stage.mjs";
 
 const SIZE = { width: 1280, height: 800 };
+/** The smallest window Genba is drawn for. */
+const SMALL = { width: 1024, height: 640 };
+/** What Genba says when Sensei cannot make a person's key new for now. */
+const WAIT = "Sensei is asked too often, so Genba cannot renew your sign-in yet. Try again in a minute.";
 const KEY = "amfs_made_up_key_for_the_walk_0001";
 const FAILED = "/tmp/genba-e2e-failed.png";
 
@@ -327,6 +331,32 @@ async function atWork(browser) {
       const text = JSON.stringify(events);
       for (const never of ["Sam", "Reed", "Ana", "Lima", "rounding", "🙂"]) assert.equal(text.includes(never), false, `an event holds ${never}`);
       for (const person of stage.demo.fake.world.people) assert.equal(text.includes(person.id), false, "an event holds the id of a person");
+    });
+
+    await step("Needs you: in a small window, what Genba says back to an answer is in view under the buttons", async () => {
+      await page.getByRole("link", { name: /^Needs you/ }).click();
+      await page.locator("a.nq[data-kind=item]").first().click();
+      await page.waitForSelector(".nqd [data-answer=approve]");
+      // Sensei is asked too often, so the answer is not taken and Genba says why. Seen 2026-12-05 against a real
+      // Sensei: the sentence was under the buttons and under the window's edge, and read only after a scroll.
+      await page.route("**/api/items/*/answer", (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: { code: "sensei_unreachable", sentence: WAIT } }) }));
+      // The smallest window, and one too short for the card whatever it holds: there the page moves by itself.
+      for (const size of [SMALL, { ...SMALL, height: 520 }]) {
+        await page.setViewportSize(size);
+        await page.evaluate(() => { document.documentElement.scrollTop = 0; });
+        await Promise.all([page.waitForResponse("**/api/items/*/answer"), page.click(".nqd [data-answer=approve]")]);
+        await page.waitForSelector(".nqa .problem");
+        assert.equal(await page.locator(".nqa .problem span").innerText(), WAIT);
+        const at = await page.evaluate(() => {
+          const box = document.querySelector(".nqa .problem").getBoundingClientRect();
+          return { top: box.top, bottom: box.bottom, window: document.documentElement.clientHeight };
+        });
+        // Under a pixel over is the rounding of where the page stopped.
+        assert.equal(at.top >= 0 && at.bottom < at.window + 1, true, `the sentence is from ${at.top}px to ${at.bottom}px in a window ${at.window}px high`);
+      }
+      await page.unroute("**/api/items/*/answer");
+      await page.setViewportSize(SIZE);
+      await fits(page, "Needs you with a refusal");
     });
 
     await step("Needs you: J and K move, A answers, and the count goes down", async () => {

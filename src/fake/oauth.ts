@@ -570,8 +570,8 @@ export class OAuth {
     if (call.body !== undefined && (typeof call.body !== "object" || call.body === null || Array.isArray(call.body))) return refusal(400, "invalid_json", "Body must be a JSON object.");
     const sent = (call.body ?? {}) as Record<string, unknown>;
     for (const field of Object.keys(sent)) {
-      // The key is always for the account's default project: a body may not name one.
-      if (field.startsWith("project")) return refusal(400, "project_not_supported", "A key made here is on the account's default project. Leave the project out; the key can be moved on the Keys page.");
+      // The key is always for the account's default project: a body may not name one, and the Keys page does not move it either.
+      if (field.startsWith("project")) return refusal(400, "project_not_supported", "A key made here is always on the account's default project. Leave the project out.");
       if (field !== "name") return refusal(400, "invalid_request", `Unknown field '${field.slice(0, 40)}'. The body takes name and nothing else.`);
     }
     let name: string | null = null;
