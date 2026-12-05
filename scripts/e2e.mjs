@@ -437,33 +437,56 @@ async function atWork(browser) {
       await fits(page, "An item with its pull request");
     });
 
-    await step("a merge: a person allows it in Needs you, GitHub merges it, and taking the change back asks first", async () => {
+    await step("a merge: the card reads the commit from Sensei, a person allows it in Needs you, GitHub merges it, and reverting the change asks first", async () => {
+      const { fake } = stage.demo;
       const waits = (await api(address, "/api/needs-you?limit=100")).items.filter((one) => one.kind === "merge" && one.id.startsWith("merge:") && one.merge.state === "none" && one.merge.pull.checks === "passed");
-      assert.equal(waits.length >= 1, true, "a merge waits to be allowed");
-      const [need] = waits;
+      assert.equal(waits.length >= 2, true, "merges wait to be allowed");
+      const [need, moved] = waits;
       const item = () => api(address, `/api/items/${need.item.id}`);
       await page.goto(`${address}/needs-you?at=${encodeURIComponent(need.id)}`);
-      await page.waitForSelector(`.nqd[data-need="${need.id}"] [data-do=allow-merge]`);
+      // The button can be pressed once Sensei read the pull request: the card then says the commit and where it goes.
+      await page.waitForSelector(`.nqd[data-need="${need.id}"] [data-do=allow-merge]:not([disabled])`);
+      const head = fake.world.pulls.get(need.merge.pull.url).head;
+      assert.equal(await page.locator(".nqd [data-commit]").innerText(), head.slice(0, 7), "the commit an allowance would be for");
+      assert.equal(await page.locator(".nqd [data-base]").innerText(), "main", "the branch it goes into");
       const before = await countShown(page, address);
       assert.equal(await page.locator(".nqd [data-will] li").count(), 3, "what will happen, in three lines");
       assert.equal((await item()).merge.state, "none", "reading the card allows nothing");
       await page.click(".nqd [data-do=allow-merge]");
       // Allowed: nothing about it waits for a person, so it leaves Needs you.
       await page.waitForFunction(([was, mine]) => document.querySelectorAll(mine).length === was - 1, [before, MINE], { timeout: 30_000 });
-      assert.equal(["waiting", "merged"].includes((await item()).merge.state), true);
+      // Its checks pass, so GitHub merged it at once, and for the commit the card showed.
+      assert.equal((await item()).merge.state, "merged");
+      assert.equal(fake.world.pulls.get(need.merge.pull.url).allowance.sha, head, "Genba sent the commit it showed");
       await page.goto(`${address}/items/${need.item.id}`);
       await page.waitForSelector("[data-merge=merged]", { timeout: 90_000 });
       assert.match(await page.locator("[data-merge=merged]").innerText(), /Allowed by you/);
       await fits(page, "An item's merge");
-      // Taking it back asks first, and nothing is asked of Sensei until yes.
+      // Reverting asks first, and nothing is asked of Sensei until yes.
+      assert.equal(await page.locator("[data-do=revert]").innerText(), "Revert this change");
       await page.click("[data-do=revert]");
       await page.waitForSelector("[data-dialog=revert]");
-      assert.equal((await item()).taken_back.state, "none", "asking takes nothing back");
+      assert.match(await page.locator("[data-dialog=revert]").innerText(), /Revert #\d+\?/);
+      assert.equal(await page.locator("[data-dialog=revert] [data-do=revert-yes]").innerText(), "Revert this change");
+      assert.equal((await item()).revert.state, "none", "asking reverts nothing");
       await page.click("[data-dialog=revert] [data-do=revert-yes]");
       await page.waitForSelector("[data-revert=proposed] [data-do=allow-merge]");
       const now = (await api(address, "/api/needs-you?limit=100")).items;
-      assert.equal(now.some((one) => one.id === `revert:${need.item.id}`), true, "the pull request that takes it back waits in Needs you");
+      assert.equal(now.some((one) => one.id === `revert:${need.item.id}`), true, "the pull request that reverts it waits in Needs you");
       assert.equal((await api(address, "/api/lines/dependency-updates")).level.now, "merge", "nothing is lowered until the change is gone");
+
+      // A pull request that got a new commit after the card was read: nothing is allowed, the card says why and reads again.
+      await page.goto(`${address}/needs-you?at=${encodeURIComponent(moved.id)}`);
+      await page.waitForSelector(`.nqd[data-need="${moved.id}"] [data-do=allow-merge]:not([disabled])`);
+      const shown = await page.locator(".nqd [data-commit]").innerText();
+      fake.merging.push(moved.merge.pull.url);
+      await page.click(".nqd [data-do=allow-merge]");
+      await page.waitForSelector(".nqd .problem");
+      assert.match(await page.locator(".nqd .problem").innerText(), /got a new commit since you looked at it, so nothing was allowed/);
+      await page.waitForFunction((old) => document.querySelector(".nqd [data-commit]")?.textContent !== old && document.querySelector(".nqd [data-do=allow-merge]:not([disabled])") !== null, shown);
+      assert.equal(await page.locator(".nqd [data-commit]").innerText(), fake.world.pulls.get(moved.merge.pull.url).head.slice(0, 7), "the card says the new commit");
+      assert.equal(fake.world.pulls.get(moved.merge.pull.url).allowance, null, "nothing was allowed");
+      await fits(page, "A merge whose pull request moved");
     });
 
     await step("Numbers: pull requests merged, closed without merging and still open, and the same for each line", async () => {
@@ -476,7 +499,7 @@ async function atWork(browser) {
       assert.equal(await shown("open"), said.open);
       assert.equal(await page.locator("[data-chart=fates] .fl[data-line]").count(), 4, "one bar for each line");
       assert.equal(said.reverted, 0);
-      assert.equal(await page.locator("[data-chart=fates] [data-reverted]").count(), 0, "no change was taken back yet, so the page does not count any");
+      assert.equal(await page.locator("[data-chart=fates] [data-reverted]").count(), 0, "no change was reverted yet, so the page does not count any");
       await fits(page, "Numbers");
     });
 

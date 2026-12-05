@@ -8,7 +8,7 @@ server.
 
 Built after it, and written in `docs/merging.md`: merging and reverts. A
 line can be set so that the merge of each pull request is offered to a
-person in Needs you, a merged change can be taken back, and reverts are
+person in Needs you, a merged change can be reverted, and reverts are
 counted. What is said below about the four levels holds; the fifth is in
 that document.
 
@@ -110,7 +110,7 @@ No offer is made while the line is off, paused, out of step with Sensei (the
 file changed, or someone changed the line there), from `proposes`, at the top,
 or on a Sensei that cannot take a station's own rules. The offer of `merge`
 has its own row to count: pull requests in a row that a person merged, with
-none taken back. On a Sensei that does
+none reverted. On a Sensei that does
 not say how often a person was asked, nothing can be counted, and the page
 says so.
 

@@ -126,19 +126,19 @@ All of this can be done in a terminal too, with the commands above. A command th
 
 ## A merge a person allows
 
-The top step is `may: merge`. A line on it opens pull requests as before, and the merge of each one is offered in Needs you: what it is, its checks in words, and what will happen. A person presses "Allow the merge". GitHub then merges it once the branch's own checks pass. The allowance is for that commit and ends in 24 hours, and the person's name is written in the merge commit. A line never merges by itself, and neither does Genba.
+The top step is `may: merge`. A line on it opens pull requests as before, and the merge of each one is offered in Needs you: what it is, the commit, its checks in words, and what will happen. Genba reads the pull request from Sensei when the card is opened, so the card says the real commit and whether it can be allowed right now. A person presses "Allow the merge". GitHub then merges it once the branch's own checks pass, at once when they pass already. The allowance is for that commit and ends in 24 hours, and the person's name is written in the merge commit. A line never merges by itself, and neither does Genba.
 
 ![Needs you with a merge to allow: the pull request, its checks, what will happen, and one button](docs/pictures/merge-needs-you.png)
 
 It works only into repositories an admin switched on in Sensei, and only where the branch has rules on GitHub. On a server, an admin or a developer may allow a merge. Someone who can only see is shown the state and who can.
 
-A merged change can be taken back from its item's page: Sensei opens the pull request that takes it back, and that one waits in Needs you to be allowed too. When a change a line made was taken back, whoever did it, Genba counts it, shows it on the item, and lowers the line to opening pull requests. The line's page says when, why, and who can raise it again.
+An allowance that still waits can be taken back. A merged change can be reverted from its item's page ("Revert this change"): Sensei opens the pull request that reverts it, and that one waits in Needs you to be allowed too. When a change a line made was reverted, whoever did it, Genba counts it, shows it on the item, and lowers the line to opening pull requests. The line's page says when, why, and who can raise it again.
 
 ![A line a revert lowered: when, why, who can raise it again, and its numbers then](docs/pictures/merge-line-lowered.png)
 
-Genba offers the top step after 20 pull requests in a row were merged by a person, with none taken back.
+Genba offers the top step after 20 pull requests in a row were merged by a person, with none reverted.
 
-There is no command for any of this: a merge is allowed, and a change taken back, by a person on the page. [docs/merging.md](docs/merging.md) has every state and every refusal.
+There is no command for any of this: a merge is allowed, and a change reverted, by a person on the page. [docs/merging.md](docs/merging.md) has every state and every refusal.
 
 [docs/stage-3.md](docs/stage-3.md) has the rules in full.
 
