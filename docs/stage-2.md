@@ -48,7 +48,7 @@ What a person reads when refused:
 
 The pages do not show what a person may not use. Where an action would be, one sentence says who can do it.
 
-**Who is asked.** A line's file can say `asks: <name>` on the line or on a station. The server finds the person in `GET /v1/people` and, when an item of that line starts to wait, hands the question with `POST /v1/runs/{id}/ask`. Once for each wait. A line that stops itself names that person too. Needs you shows each person what waits for them first.
+**Who is asked.** A line's file can say `asks: <name>` on the line or on a station. The server finds the person in `GET /v1/people`. Where Sensei asks a person by itself, their id is sent with the line and Sensei asks them when an item starts to wait, also while no Genba runs. Where it does not, the server hands the question on with `POST /v1/runs/{id}/ask` when it sees the item wait. Once for each wait, by one of the two and never both ([ask.md](ask.md)). A line that stops itself names that person too. Needs you shows each person what waits for them first.
 
 **Lines.** They are in `lines/` on the volume. Or, with `GENBA_LINES_REPO` set, in a git repository the server reads: every minute and on a button. Then a change to a line is a pull request there, and the pages do not edit its text. A line that is on follows its file without asking. A new line is turned on once by an admin.
 
@@ -111,7 +111,7 @@ Where there was a choice, this is what was chosen.
 - Genba speaks plain HTTP and a reverse proxy ends TLS. It believes `X-Forwarded-Proto` and the last entry of `X-Forwarded-For` only with `GENBA_BEHIND_PROXY=1`.
 - Git checks nothing out and follows no redirect. The token goes to git through its environment, as a header for that one address.
 - With the lines in a repository, a line that is on follows its file, and a new line is turned on once by an admin. Making, saving and removing a line and changing its limits or its level are refused on the pages.
-- A name in `asks:` that Sensei does not have is a problem shown at its line of the file. It stops nothing. On one machine `asks:` only says that it does nothing there.
+- A name in `asks:` that Sensei does not have is a problem shown at its line of the file. It stops nothing, and nothing about that person is sent to Sensei. On one machine `asks:` only says that it does nothing there.
 - A line that stops itself and names nobody is for an admin to look at, since only an admin can start it again.
 - The Team and server page lists the people who signed in and the project's other people as Sensei lists them, marked as never signed in.
 - `--host` goes with `genba serve` only. Without `serve`, Genba still listens on 127.0.0.1 and nowhere else.

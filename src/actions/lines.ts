@@ -140,10 +140,24 @@ interface Prepared {
   plan: Plan;
 }
 
+/**
+ * A line that names who is asked is sent with the people as they are now,
+ * not as they were a minute ago: someone who left since is not sent to
+ * Sensei, and the file says so at its line. Does nothing on one machine,
+ * for a line that names nobody, and on a Sensei that does not ask by itself.
+ */
+export async function freshPeople(engine: Engine, id: string): Promise<void> {
+  const { ctx } = engine;
+  if (!ctx.team || !ctx.line(id)?.line?.asks?.length) return;
+  if (ctx.have.asks_policy === null) await engine.abilities();
+  else if (ctx.have.asks_policy === true) await readPeople(ctx).catch(() => null);
+}
+
 async function prepare(engine: Engine, id: string): Promise<Prepared> {
   const { ctx } = engine;
   const client = ctx.must();
   if (ctx.have.step_policy === null || ctx.have.rules === null) await engine.abilities();
+  await freshPeople(engine, id);
   const line = mustLine(engine, id);
   if (!line.compiled) {
     if (line.file === null) throw new Refusal("no_file", "This line has no file in lines/ any more, so there is nothing to send.", 409);

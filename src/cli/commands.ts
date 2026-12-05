@@ -271,7 +271,8 @@ async function draft(engine: Engine, io: Io, command: Extract<Command, { name: "
     view = await draftState(engine, view.id);
   }
   const { line } = view;
-  if (!line) throw new Refusal("no_draft", view.sentence, 409);
+  // A draft that came to nothing can still have cost something, most of all one Sensei stopped at its limit.
+  if (!line) throw new Refusal("no_draft", `${view.sentence}${view.cost_usd ? ` The draft cost ${money(view.cost_usd)}.` : ""}`, 409);
   io.say(line.name);
   const wide = Math.max(...DRAFT_PARTS.map((part) => part.word.length));
   for (const part of DRAFT_PARTS) {

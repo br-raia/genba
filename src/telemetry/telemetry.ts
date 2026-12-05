@@ -33,7 +33,7 @@ const ALLOWED: Record<EventKind, readonly string[]> = {
   "level.raised": ["from", "to"],
   "command.used": ["command", "ok"],
   "line.tried": ["phase", "items", "would_open", "stopped", "failed", "usd", "seconds"],
-  "line.drafted": ["phase", "result", "filled", "noted", "usd", "seconds"],
+  "line.drafted": ["phase", "result", "code", "filled", "noted", "usd", "seconds"],
   "item.sent": ["by"],
   "item.answered": ["decision", "waited_s"],
   "item.asked": ["waited_s", "with_note", "handed", "people"],

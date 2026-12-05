@@ -60,12 +60,12 @@ describe("what is sent to Sensei for a draft", () => {
     expect(DRAFT_DEFINITION.limit).toEqual(DRAFT_BUDGET);
     expect(DRAFT_DEFINITION.output).toEqual({
       about: "a_line | something_else",
-      repo: "text",
+      "repo?": "text",
       starts: "label | by_hand | schedule | something_else | not_said",
-      label: "text",
+      "label?": "text",
       does: "fix | reproduce_first | only_sort | not_said",
       more: "boolean",
-      person: "text",
+      "person?": "text",
       may: "only_propose | pull_requests | pull_requests_unasked | merge | not_said",
       "at_once?": "number",
       "a_day_usd?": "number",

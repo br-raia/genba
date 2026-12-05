@@ -144,7 +144,7 @@ describe("the fake's ask, check by check in Sensei's order", () => {
     expect(ask(stage.fake, item, { person: UNKNOWN })).toMatchObject({ status: 404, code: "person_not_found" });
     const early = ask(stage.fake, item, { person: dara });
     expect(early).toMatchObject({ status: 409, code: "run_not_waiting" });
-    expect(early.body.error.message).toContain("Ask again in a moment");
+    expect(early.body.error.message).toBe("The run is no longer waiting for an answer. If it has only just begun to wait, ask again in a moment.");
     stage.fake.advance(31);
     expect(ask(stage.fake, item, { person: dara })).toMatchObject({ status: 202 });
   });

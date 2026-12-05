@@ -248,3 +248,19 @@ export function needsSub(total: number, forOthers: number): string {
 export function noteCount(length: number, most: number): string {
   return `${length} of ${most}`;
 }
+
+/**
+ * The draft a page shows. The page holds the draft it started, and asks
+ * Genba how it is doing while it is at work. What Genba says of it changes
+ * on the way (it waits for a computer, it is being stopped), so the page
+ * says the newest of that, and takes the draft whole once it is no longer at work.
+ */
+export function draftNow<T extends { id: string; state: string; sentence: string }>(held: T | null, read: T | null | undefined): T | null {
+  if (!held || held.state !== "working" || !read || read.id !== held.id || read.state !== "working") return held;
+  return read.sentence === held.sentence ? held : { ...held, sentence: read.sentence };
+}
+
+/** What a draft that came to nothing cost, when Sensei said and it was not nothing. Null: nothing is said about cost, as for a draft that never got a computer. */
+export function draftCost(draft: { cost_usd: number | null }): number | null {
+  return draft.cost_usd !== null && draft.cost_usd > 0 ? draft.cost_usd : null;
+}

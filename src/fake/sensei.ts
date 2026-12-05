@@ -11,7 +11,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { FetchLike, FetchResponse } from "@senselab-ai/sensei";
 import type { Agent, Definition, Repo } from "../sensei/types.js";
-import { check } from "./definitions.js";
+import { check, kept, type CheckFor } from "./definitions.js";
 import { OAuth } from "./oauth.js";
 import { publicName, Refused, Runs } from "./runs.js";
 import { Rules } from "./rules.js";
@@ -362,11 +362,18 @@ export class FakeSensei {
     };
   }
 
+  /** What the check of a definition needs to know of this Sensei. */
+  #checkFor(): CheckFor {
+    const { parts } = this;
+    return { stepPolicy: parts.step_policy, asks: parts.step_policy && parts.asks_policy, cannotAnswer: (id) => this.world.cannotAnswer(id) };
+  }
+
   #saveAgent(name: string, body: unknown): Answer {
-    const definition = (body as { definition?: Definition } | undefined)?.definition;
-    const checked = check(definition, (other) => this.world.definition(other), this.parts.step_policy);
+    const sent = (body as { definition?: Definition } | undefined)?.definition;
+    const checked = check(sent, (other) => this.world.definition(other), this.#checkFor());
     if (checked.error) throw new Refused(400, "invalid_definition", checked.error);
-    if (!definition || definition.agent !== name) throw new Refused(400, "invalid_definition", "The definition's agent must be the name.");
+    if (!sent || sent.agent !== name) throw new Refused(400, "invalid_definition", "The definition's agent must be the name.");
+    const definition = kept(sent);
     const text = createHash("sha256").update(JSON.stringify(definition)).digest("hex");
     const saved = this.world.agents.get(name) ?? { name, versions: [] };
     const created = saved.versions.length === 0;
@@ -400,7 +407,7 @@ export class FakeSensei {
 
   #checkAgent(body: unknown): Answer {
     const definition = (body as { definition?: Definition } | undefined)?.definition;
-    const checked = check(definition, (other) => this.world.definition(other), this.parts.step_policy);
+    const checked = check(definition, (other) => this.world.definition(other), this.#checkFor());
     if (checked.error) return ok({ ok: false, error: checked.error, missing_tools: [], missing_secrets: [] });
     return ok({
       ok: true,
@@ -501,16 +508,23 @@ export class FakeSensei {
       ["POST", "/v1/runs", (call) => {
         const sent = body(call);
         const input = (sent.input as Record<string, unknown> | undefined) ?? {};
-        const options = { budget: sent.budget as { usd?: number; minutes?: number; steps?: number } | undefined, policy: (sent.policy as Record<string, unknown> | undefined) ?? {} };
+        const options = { budget: sent.budget, policy: (sent.policy as Record<string, unknown> | undefined) ?? {} };
         if (sent.definition !== undefined) {
-          // A definition sent with the request: it is run once. One with a name would be saved too, and Genba sends none.
+          // A definition sent with the request is run once. One with a name is saved as that agent too, unless the request says not to.
           const definition = sent.definition as Definition;
-          const checked = check(definition, (name) => world.definition(name), world.parts.step_policy);
-          if (checked.error) throw new Refused(400, "invalid_definition", checked.error);
-          if (definition.agent !== undefined || checked.kind !== "agent") {
-            throw new Refused(400, "invalid_definition", "The fake Sensei runs a definition sent with a request only when it has no name, no repository and no steps.");
-          }
-          return ok(world.public(runs.start(null, input, { ...options, inline: definition })), 202);
+          const vet = (): string | null => {
+            const checked = check(definition, (name) => world.definition(name), this.#checkFor());
+            if (checked.error) throw new Refused(400, "invalid_definition", checked.error);
+            if (typeof definition.agent === "string" && sent.save !== false) {
+              this.#saveAgent(definition.agent, { definition });
+              return definition.agent;
+            }
+            if (checked.kind !== "agent" || definition.repo !== undefined) {
+              throw new Refused(400, "invalid_definition", "The fake Sensei runs a definition that is not saved only when it has no repository and no steps.");
+            }
+            return null;
+          };
+          return ok(world.public(runs.start(null, input, { ...options, inline: definition, vet })), 202);
         }
         if (typeof sent.agent !== "string") {
           throw new Refused(400, "missing_task", "The fake Sensei runs a saved agent, or a definition sent with the request.");

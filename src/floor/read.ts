@@ -170,6 +170,12 @@ export interface Detail {
   waits_for: WaitsFor | null;
   /** The person who started the run that waits, when Sensei says. An item nobody handed on waits for them. */
   started_by: string | null;
+  /**
+   * True: the station run that waits carries who it asks in its own policy,
+   * so this wait is Sensei's to ask about. Sensei asked that person when the
+   * wait began, or nobody when they had left by then. Genba hands nothing on.
+   */
+  sensei_asks?: boolean;
 }
 
 /** Who a waiting station run waits for, as Sensei defines it. */
@@ -326,6 +332,7 @@ export function detail(run: Run, stations: StationRef[], now: Date, events: Map<
   let waitingSince: string | null = null;
   let waitsFor: WaitsFor | null = null;
   let startedBy: string | null = null;
+  let senseiAsks = false;
   for (const child of children) {
     const asked = ((child.usage?.asked as number | undefined) ?? 0) > 0 || child.status === "waiting";
     if (!asked) continue;
@@ -337,6 +344,7 @@ export function detail(run: Run, stations: StationRef[], now: Date, events: Map<
     if (child.status === "waiting") {
       startedBy = cut(child.started_by ?? run.started_by, 64);
       waitsFor = { run: child.id, ...askedOf(read, startedBy) };
+      senseiAsks = typeof child.policy?.asks === "string" && child.policy.asks !== "";
     }
     const waited = waits(read, now.getTime());
     if (waitedS !== null) waitedS += waited.seconds;
@@ -451,6 +459,7 @@ export function detail(run: Run, stations: StationRef[], now: Date, events: Map<
     waited_s: waitedS,
     waits_for: waitsFor,
     started_by: startedBy,
+    ...(senseiAsks ? { sensei_asks: true } : {}),
   };
 }
 

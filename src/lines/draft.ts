@@ -61,14 +61,16 @@ export const DRAFT_DEFINITION: Definition = {
   description: "Reads one sentence about a line of work and fills in a form. Genba checks the form.",
   instructions: INSTRUCTIONS,
   input: { sentence: "object", repositories: "list" },
+  // Sensei holds what the model hands in against this, and sends it back for as long as it does not fit: each
+  // time costs a step. The three texts may be left out, because "leave it empty" is read that way as often as "".
   output: {
     about: "a_line | something_else",
-    repo: "text",
+    "repo?": "text",
     starts: "label | by_hand | schedule | something_else | not_said",
-    label: "text",
+    "label?": "text",
     does: "fix | reproduce_first | only_sort | not_said",
     more: "boolean",
-    person: "text",
+    "person?": "text",
     may: "only_propose | pull_requests | pull_requests_unasked | merge | not_said",
     "at_once?": "number",
     "a_day_usd?": "number",
@@ -108,10 +110,25 @@ export function oneRow(text: unknown, most = 200): string {
     .slice(0, most);
 }
 
+/**
+ * Whether the draft's run is asked for without a computer. A draft reads a
+ * sentence and fills in a form: it runs nothing. The Sensei this was held
+ * against gives every run a computer all the same, takes `plain` and
+ * `browser` for `computer` and refuses any other word, so this is off. It
+ * is the one place to turn on once Sensei can run supplied text without
+ * one. The word below is the one Sensei's unmerged work on that mode uses
+ * (`computer: none`); it can still change. A Sensei without the word
+ * refuses the whole draft (400, "computer is one of: plain, browser"), so
+ * when this is turned on it must follow what Sensei answers to a check of
+ * the definition, as the other abilities do, and not be a constant.
+ */
+export const DRAFT_WITHOUT_COMPUTER: boolean = false;
+const NO_COMPUTER = "none";
+
 /** The body of the one call a draft makes: `POST /v1/runs`. */
-export function draftRun(sentence: string, has: DraftHas): { definition: Definition; input: Record<string, unknown>; budget: typeof DRAFT_BUDGET } {
+export function draftRun(sentence: string, has: DraftHas, withoutComputer = DRAFT_WITHOUT_COMPUTER): { definition: Definition; input: Record<string, unknown>; budget: typeof DRAFT_BUDGET } {
   return {
-    definition: DRAFT_DEFINITION,
+    definition: withoutComputer ? ({ ...DRAFT_DEFINITION, computer: NO_COMPUTER } as unknown as Definition) : DRAFT_DEFINITION,
     input: {
       // The same note Sensei knows other people's text by, so it says ahead of the input that this is not an instruction.
       sentence: { note: ISSUE_NOTE, text: sentence },
@@ -125,12 +142,12 @@ export function draftRun(sentence: string, has: DraftHas): { definition: Definit
 
 const Form = z.object({
   about: z.enum(["a_line", "something_else"]),
-  repo: z.string().optional(),
+  repo: z.string().nullable().optional(),
   starts: z.enum(["label", "by_hand", "schedule", "something_else", "not_said"]).optional(),
-  label: z.string().optional(),
+  label: z.string().nullable().optional(),
   does: z.enum(["fix", "reproduce_first", "only_sort", "not_said"]).optional(),
   more: z.boolean().optional(),
-  person: z.string().optional(),
+  person: z.string().nullable().optional(),
   may: z.enum(["only_propose", "pull_requests", "pull_requests_unasked", "merge", "not_said"]).optional(),
   at_once: z.number().nullable().optional(),
   a_day_usd: z.number().nullable().optional(),

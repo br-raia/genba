@@ -362,7 +362,7 @@ describe("the pressure tests of a server", () => {
   });
 
   it("A person's key and refresh token both gone: they are asked to sign in again, and their level and who is asked stay", async () => {
-    const stage = await team({ line: askingLine("Dara Okafor") });
+    const stage = await team({ line: askingLine("Dara Okafor"), asks_policy: false });
     const { genba, fake, dara, ana, engine } = stage;
     const admin = await genba.signIn(ana);
     const person = await genba.signIn(dara);
@@ -452,7 +452,7 @@ describe("the pressure tests of a server", () => {
   it("Two servers on one volume: a wait is handed on by one of them only, and each reads what the other wrote", async () => {
     const fake = fakeWith({}, 8);
     const dir = tempDir();
-    const stage = await team({ use: fake, dir, line: askingLine("Dara Okafor"), watch: { hand: async () => undefined } });
+    const stage = await team({ use: fake, dir, line: askingLine("Dara Okafor"), watch: { hand: async () => undefined }, asks_policy: false });
     // Neither has handed anything on yet: the first server's own hand was held back.
     const item = (await send(stage, 1)).id;
     const step = stepOf(fake, item);
@@ -854,7 +854,7 @@ describe("the pressure tests of a server", () => {
       return fake.fetch(url, init);
     };
     stop = true;
-    const first = await team({ use: fake, dir, fetch, line: askingLine("Dara Okafor") });
+    const first = await team({ use: fake, dir, fetch, line: askingLine("Dara Okafor"), asks_policy: false });
     item = (await send(first, 1)).id;
     const step = stepOf(fake, item);
     expect(Object.keys(seen as object)).toEqual([item]);

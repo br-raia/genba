@@ -34,6 +34,12 @@ export interface TeamReady extends TeamOptions {
   line?: false | string;
   /** A fake the test made itself. */
   use?: FakeSensei;
+  /**
+   * False: a Sensei that does not ask the person a line names by itself (no
+   * `asks` in a step's policy), so Genba hands the question on as it did
+   * before there was one. Left out: Sensei as it is now, which asks.
+   */
+  asks_policy?: boolean;
 }
 
 /** The made-up people every test of a team starts with, beside Ana Lima who made the server's key. */
@@ -61,8 +67,9 @@ const open: TeamGenba[] = [];
 
 /** A Genba on a server in front of the fake, with its team and a line that is on. */
 export async function team(options: TeamReady = {}): Promise<TeamStage> {
-  const { issues, line, use, ...rest } = options;
+  const { issues, line, use, asks_policy, ...rest } = options;
   const fake = use ?? fakeWith({}, issues ?? 12);
+  if (asks_policy === false) fake.world.parts.asks_policy = false;
   const crew = people(fake);
   const genba = await startTeam(fake, rest);
   open.push(genba);

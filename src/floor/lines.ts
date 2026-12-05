@@ -20,6 +20,7 @@ import type {
 import type { Context, KnownLine } from "../engine/context.js";
 import type { CompiledStart } from "../lines/compile.js";
 import { drift } from "../lines/plan.js";
+import { baseOf } from "../lines/compile.js";
 import { openOffer, stopView } from "./levels.js";
 import { forOther, nameOf, waitsFor, whoWord } from "./people.js";
 import { brief, dayOf, type Item } from "./store.js";
@@ -270,7 +271,7 @@ export function floorLine(ctx: Context, line: KnownLine): FloorLine {
     out_today: store.bucket(line.id, days[6])?.out ?? 0,
     week: days.map((day) => store.bucket(line.id, day)?.out ?? 0),
     limits,
-    sync: drift(pushed, line.compiled?.digest ?? null, ctx.lists, line.record.on, line.parent),
+    sync: drift(pushed, line.compiled?.digest ?? null, ctx.lists, line.record.on, line.parent, line.compiled ? baseOf(line.compiled) : null),
     may: line.line?.may ?? pushed?.may ?? null,
     paused,
     stopped,

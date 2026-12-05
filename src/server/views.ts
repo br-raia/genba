@@ -18,6 +18,7 @@ import type {
 import type { Context, KnownLine } from "../engine/context.js";
 import { floorLine, limitsOf, needsCount, startOf } from "../floor/lines.js";
 import { drift } from "../lines/plan.js";
+import { baseOf } from "../lines/compile.js";
 import { notFound, Refusal } from "../refusal.js";
 import { describe, WITHOUT } from "../sensei/abilities.js";
 import { OFFER_AFTER_LEAST, OFFER_AFTER_MOST, offerRule, STOP_AFTER, STOP_RULE } from "../shared/rules.js";
@@ -172,7 +173,7 @@ export function abilities(ctx: Context): AbilitiesResponse {
 }
 
 function syncOf(ctx: Context, line: KnownLine) {
-  return drift(line.record.pushed, line.compiled?.digest ?? null, ctx.lists, line.record.on, line.parent);
+  return drift(line.record.pushed, line.compiled?.digest ?? null, ctx.lists, line.record.on, line.parent, line.compiled ? baseOf(line.compiled) : null);
 }
 
 export function settings(ctx: Context, address: string): SettingsResponse {

@@ -255,7 +255,8 @@ describe("a line that stops itself", () => {
     fake.script(TRIAGE, { usd: 1.5 });
     await send(fake, engine, 1, 2, 3);
     expect(paused(fake)).toBe(true);
-    expect(stops(engine)[0]).toMatchObject({ kind: "budget_usd", why: expect.stringContaining("(budget_usd)") });
+    // Sensei stops the step at what the item has left, and the item says which step failed: the step's own error says why.
+    expect(stops(engine)[0]).toMatchObject({ kind: "step_failed", code: "budget_usd", why: expect.stringContaining("(budget_usd)") });
   });
 
   it("does not stop a line twice for the same three items", async () => {

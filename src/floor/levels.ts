@@ -10,6 +10,7 @@ import type { LevelChange, OfferRecord, StopRecord } from "../data/state.js";
 import type { Context, KnownLine } from "../engine/context.js";
 import { levelOf } from "../lines/levels.js";
 import { drift } from "../lines/plan.js";
+import { baseOf } from "../lines/compile.js";
 import { WITHOUT } from "../sensei/abilities.js";
 import { fateOf } from "./read.js";
 import type { Item } from "./store.js";
@@ -116,7 +117,7 @@ function lockedOf(line: KnownLine): string | null {
 export function mayOffer(ctx: Context, line: KnownLine, stand: Standing): boolean {
   if (stand.locked !== null || stand.next === null || line.record.paused) return false;
   if (ctx.have.step_policy !== true) return false;
-  const sync = drift(line.record.pushed, line.compiled?.digest ?? null, ctx.lists, line.record.on, line.parent);
+  const sync = drift(line.record.pushed, line.compiled?.digest ?? null, ctx.lists, line.record.on, line.parent, line.compiled ? baseOf(line.compiled) : null);
   return sync.state === "in_sync" && stand.numbers.in_a_row >= stand.after;
 }
 

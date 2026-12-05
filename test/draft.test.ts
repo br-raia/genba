@@ -72,12 +72,12 @@ const SAID = "Fix issues labelled bug in acme/app, run the tests, and ask Ana be
 const START = SHAPES.find((one) => one.id === "fix-it")!.limits;
 
 describe("asking for a draft", () => {
-  it("says what a draft costs at most before anything is asked of Sensei", async () => {
+  it("says where Sensei stops a draft before anything is asked of Sensei", async () => {
     const { genba, sent } = await stage();
     const before = sent.length;
     const about = await genba.api("GET", "/api/drafts");
     expect(about.status).toBe(200);
-    expect(about.json).toEqual({ can: true, sentence: "A draft costs at most $0.25 on Sensei.", at_most_usd: 0.25, longest: 500, draft: null });
+    expect(about.json).toEqual({ can: true, sentence: "Sensei stops a draft at $0.25.", at_most_usd: 0.25, longest: 500, draft: null });
     expect(sent.length).toBe(before);
   });
 
@@ -383,7 +383,7 @@ describe("who can have a line drafted on one machine", () => {
 describe("the usage events of a draft", () => {
   it("is one kind, with what it may hold, and no field for words", () => {
     expect(EVENT_KINDS).toContain("line.drafted");
-    expect(ALLOWED_FIELDS["line.drafted"]).toEqual(["phase", "result", "filled", "noted", "usd", "seconds"]);
+    expect(ALLOWED_FIELDS["line.drafted"]).toEqual(["phase", "result", "code", "filled", "noted", "usd", "seconds"]);
   });
 
   it("says that a draft was asked for, how it went and whether it was kept, and never the sentence", async () => {
@@ -410,7 +410,10 @@ describe("the usage events of a draft", () => {
   it.each([
     ["a draft with no repository", "Reproduce the bugs and open a pull request", (fake: FakeSensei) => void fake.repo("acme/web"), { result: "not_enough", filled: 2, noted: 2 }],
     ["a sentence that is no line", "What is the weather in Lisbon tomorrow?", () => undefined, { result: "not_a_line", filled: 0, noted: 0 }],
-    ["a form Genba cannot read", SAID, (fake: FakeSensei) => fake.draft({ raw: "sure, here you go", usd: 0.03, seconds: 2 }), { result: "unreadable", filled: 0, noted: 0, usd: 0.03 }],
+    // Only a Sensei that does not hold the output against the form hands this back. Genba's own check is still there.
+    ["a form Genba cannot read", SAID, (fake: FakeSensei) => fake.draft({ raw: "sure, here you go", unchecked: true, usd: 0.03, seconds: 2 }), { result: "unreadable", filled: 0, noted: 0, usd: 0.03 }],
+    // What Sensei does with the same model: it sends the output back until the steps are used up. The code says which limit.
+    ["a model that never hands in the form", SAID, (fake: FakeSensei) => fake.draft({ raw: "sure, here you go", usd: 0.03, seconds: 2 }), { result: "failed", code: "budget_steps", filled: 0, noted: 0, usd: 0.03 }],
     ["a run that failed", SAID, (fake: FakeSensei) => fake.draft({ end: "fail", why: "The model stopped.", usd: 0.01, seconds: 2 }), { result: "failed", filled: 0, noted: 0, usd: 0.01 }],
   ])("says how it went for %s", async (_what, sentence, ready, fields) => {
     const { genba, fake } = await stage();
@@ -505,7 +508,7 @@ describe("genba draft", () => {
     expect(done.refused).toBeNull();
     expect(done.asked).toEqual(["Draft it?"]);
     expect(done.said).toEqual([
-      "A draft costs at most $0.25 on Sensei. Nothing is saved, and nothing is turned on.",
+      "Sensei stops a draft at $0.25. Nothing is saved, and nothing is turned on.",
       "Issues to pull requests",
       "  Repository  acme/app  (from the sentence)",
       "  Starts      when an issue gets the label bug  (from the sentence)",
@@ -523,7 +526,7 @@ describe("genba draft", () => {
 
   it("drafts nothing when the person says no, and asks Sensei for nothing", async () => {
     const done = await run(["draft", SAID], false);
-    expect(done.said).toEqual(["A draft costs at most $0.25 on Sensei. Nothing is saved, and nothing is turned on.", "Nothing was drafted."]);
+    expect(done.said).toEqual(["Sensei stops a draft at $0.25. Nothing is saved, and nothing is turned on.", "Nothing was drafted."]);
     expect(done.fake.world.runs.size).toBe(0);
   });
 
@@ -540,7 +543,7 @@ describe("genba draft", () => {
   it("saves the draft as a line's file only with --save, and turns nothing on", async () => {
     const done = await run(["draft", "Fix issues labelled bug in acme/app and only propose", "--save"]);
     expect(done.refused).toBeNull();
-    expect(done.said[0]).toBe("A draft costs at most $0.25 on Sensei. The draft is saved as a line's file, and nothing is turned on.");
+    expect(done.said[0]).toBe("Sensei stops a draft at $0.25. The draft is saved as a line's file, and nothing is turned on.");
     expect(done.said.at(-1)).toBe("Saved as lines/issues-to-pull-requests.yaml. It is not on. Try it with genba try issues-to-pull-requests <issue>, or turn it on with genba push issues-to-pull-requests.");
     expect(linesIn(done.dir)).toEqual(["issues-to-pull-requests.yaml"]);
     const read = parseLine(readFileSync(join(done.dir, "lines", "issues-to-pull-requests.yaml"), "utf8"), "a", "lines/a.yaml");
@@ -574,7 +577,8 @@ describe("genba draft", () => {
 
   it("says in one sentence why there is no draft, and saves nothing, when the sentence is no line or Sensei is not there", async () => {
     const weather = await run(["draft", "What is the weather in Lisbon tomorrow?", "--save"]);
-    expect(weather).toMatchObject({ code: "no_draft", refused: "That does not read as a line of work. Say where the work comes from and what to do with it." });
+    // A draft that came to nothing still cost what its run cost, and the command says so.
+    expect(weather).toMatchObject({ code: "no_draft", refused: expect.stringMatching(/^That does not read as a line of work\. Say where the work comes from and what to do with it\. The draft cost \$0\.\d\d\.$/) });
     expect(linesIn(weather.dir)).toEqual([]);
     const fake = fakeWith();
     fake.down = true;
@@ -589,8 +593,21 @@ describe("genba draft", () => {
     const fake = fakeWith();
     fake.draft({ seconds: 3600, raw: {} });
     const done = await run(["draft", SAID], true, fake);
-    expect(done).toMatchObject({ code: "no_draft", refused: "Sensei took too long to draft the line, so Genba stopped it. Try again, or pick a starting point below." });
+    expect(done).toMatchObject({ code: "no_draft", refused: expect.stringMatching(/^Sensei took too long to draft the line, so Genba stopped it\. Try again, or pick a starting point below\. The draft cost \$\d+\.\d\d\.$/) });
     expect([...fake.world.runs.values()].at(-1)!.run.status).toBe("cancelled");
+  });
+
+  it("says what a draft cost that Sensei stopped at its limit, and nothing about cost for one that never got a computer", async () => {
+    const fake = fakeWith();
+    // A model that never hands in the form, and is dear: Sensei sees after a turn that the run is past $0.25, and stops it there.
+    fake.draft({ raw: "Here is your line.", seconds: 12, usd: 0.5 });
+    const limit = await run(["draft", SAID], true, fake);
+    expect(limit).toMatchObject({ code: "no_draft", refused: "Sensei stopped the draft at its limit before it was done. Try again, or pick a starting point below. The draft cost $0.33." });
+    expect([...fake.world.runs.values()].at(-1)!.run).toMatchObject({ status: "failed", error: "budget_usd", usage: { usd: 0.3333 } });
+    const full = fakeWith();
+    full.world.computers_full = true;
+    const queued = await run(["draft", SAID], true, full);
+    expect(queued).toMatchObject({ code: "no_draft", refused: "Sensei had no computer free for the draft, so Genba stopped it. Try again in a moment, or pick a starting point below." });
   });
 });
 
@@ -614,31 +631,104 @@ describe("the fake Sensei and a definition sent with a run", () => {
     expect(run.output).toEqual(readSentence({ sentence: { text: "Fix the bugs in acme/app" }, repositories: [] }));
   });
 
-  it("refuses one with a name, a repository or steps, and one that is no definition", async () => {
+  it("saves one that has a name as an agent, as Sensei does, unless the request says not to: the draft has none", async () => {
     const fake = fakeWith();
-    for (const definition of [{ ...DRAFT_DEFINITION, agent: "genba-draft" }, { ...DRAFT_DEFINITION, repo: "acme/app" }, { ...DRAFT_DEFINITION, steps: [{ agent: "another" }] }]) {
-      const refused = await send(fake, body({ definition }));
-      expect(refused.status, JSON.stringify(definition).slice(0, 60)).toBe(400);
-      expect((refused.json as unknown as { error: { code: string } }).error.code).toBe("invalid_definition");
+    const named = await send(fake, body({ definition: { ...DRAFT_DEFINITION, agent: "genba-draft" } }));
+    expect(named.status).toBe(202);
+    expect(named.json).toMatchObject({ agent: "genba-draft", agent_version: 1 });
+    expect([...fake.world.agents.keys()]).toEqual(["genba-draft"]);
+    const unsaved = await send(fake, body({ definition: { ...DRAFT_DEFINITION, agent: "another-draft" }, save: false }));
+    expect(unsaved.status).toBe(202);
+    expect([...fake.world.agents.keys()]).toEqual(["genba-draft"]);
+    // What Genba sends has no name, so there is nothing for Sensei to save.
+    expect(DRAFT_DEFINITION.agent).toBeUndefined();
+    expect(draftRun("Fix the bugs", { sources: [], people: null, server: false })).not.toHaveProperty("save");
+  });
+
+  it("refuses a definition as Sensei does: its own key for a name, in its words, and one that is no definition", async () => {
+    const fake = fakeWith();
+    const refused = await send(fake, body({ definition: { ...DRAFT_DEFINITION, name: "genba-draft" } }));
+    expect(refused.status).toBe(400);
+    expect(refused.json).toMatchObject({
+      error: {
+        code: "invalid_definition",
+        message: "unknown key 'name'. Known: agent, ask_first, check, computer, deliver, description, env, image, input, instructions, limit, order, output, parallel, ref, repo, secrets, services, setup, steps, tasks, together, tools, total",
+      },
+    });
+    // The fake runs no unsaved definition with a repository or with steps. Sensei would; Genba never sends one.
+    for (const definition of [{ ...DRAFT_DEFINITION, repo: "acme/app" }, { ...DRAFT_DEFINITION, steps: [{ agent: "another" }] }]) {
+      const no = await send(fake, body({ definition }));
+      expect(no.status, JSON.stringify(definition).slice(-40)).toBe(400);
+      expect((no.json as unknown as { error: { code: string } }).error.code).toBe("invalid_definition");
     }
     expect(fake.world.runs.size).toBe(0);
     expect((await send(fake, { input: {} })).json).toMatchObject({ error: { code: "missing_task" } });
   });
 
-  it("hands back whatever a test scripts, as it is, and stops a run at its limit", async () => {
+  it("holds the output against the form as Sensei does: one that does not fit is sent back until the steps are used up, and nothing is handed on", async () => {
     const fake = fakeWith();
     fake.draft({ raw: ["not", "a", "form"], usd: 0.01, seconds: 1 });
     const odd = await send(fake, body());
     fake.advance(10);
-    expect(fake.world.runs.get(odd.json.id as string)!.run.output).toEqual(["not", "a", "form"]);
+    const run = fake.world.runs.get(odd.json.id as string)!.run;
+    expect(run).toMatchObject({ status: "failed", error: "budget_steps", output: null, usage: { steps: 6 }, result: { kind: "agent", stopped_on: "steps" } });
+    const sentBack = fake.world.events.get(run.id)!.filter((event) => event.kind === "step");
+    expect(sentBack.length).toBeGreaterThanOrEqual(1);
+    expect(sentBack[0].data).toMatchObject({ tool: "submit", rejected: "The output is not in the shape that was asked for:\n- must be an object with: about, repo, starts, label, does, more, person, may, at_once, a_day_usd, a_month_usd, an_item_usd\nFix it and call submit again." });
 
+    // Text that is the object written out is read as the object, as Sensei reads it.
+    fake.draft({ raw: JSON.stringify({ about: "something_else", starts: "not_said", does: "not_said", more: false, may: "not_said" }), seconds: 1 });
+    const text = await send(fake, body());
+    fake.advance(10);
+    expect(fake.world.runs.get(text.json.id as string)!.run).toMatchObject({ status: "done", output: { about: "something_else", more: false } });
+
+    // Only a test that asks for it gets an output Sensei would never hand back.
+    fake.draft({ raw: ["not", "a", "form"], unchecked: true, seconds: 1 });
+    const unchecked = await send(fake, body());
+    fake.advance(10);
+    expect(fake.world.runs.get(unchecked.json.id as string)!.run).toMatchObject({ status: "done", output: ["not", "a", "form"] });
+  });
+
+  it("takes a limit from the definition and a budget from the run, and the run's goes first, key by key", async () => {
+    const fake = fakeWith();
+    const definition = { ...DRAFT_DEFINITION, limit: { usd: 0.2, minutes: 2, steps: 4 } };
+    expect((await send(fake, body({ definition, budget: { usd: 0.1 } }))).json.budget).toEqual({ usd: 0.1, minutes: 2, steps: 4 });
+    expect((await send(fake, body({ definition, budget: { minutes: 1, steps: 9 } }))).json.budget).toEqual({ usd: 0.2, minutes: 1, steps: 9 });
+    expect((await send(fake, body({ definition, budget: undefined }))).json.budget).toEqual({ usd: 0.2, minutes: 2, steps: 4 });
+    // Neither says: Sensei's own, which is far more than a draft should get. Genba always sends both.
+    const { limit: _limit, ...bare } = DRAFT_DEFINITION;
+    expect((await send(fake, body({ definition: bare, budget: undefined }))).json.budget).toEqual({ usd: 5, minutes: 30, steps: 60 });
+  });
+
+  it("holds the input against the definition before a run is made, in Sensei's words", async () => {
+    const fake = fakeWith();
+    const plain = await send(fake, body({ input: { sentence: "plain text", repositories: [] } }));
+    expect([plain.status, plain.json.error]).toMatchObject([400, { code: "invalid_definition", message: "input: sentence must be an object" }]);
+    const short = await send(fake, body({ input: { sentence: { text: "x" } } }));
+    expect([short.status, short.json.error]).toMatchObject([400, { code: "invalid_definition", message: "input: repositories is missing" }]);
+    expect(fake.world.runs.size).toBe(0);
+    // A list written out as text is read as the list, as Sensei reads what a form or a rule sends.
+    const text = await send(fake, body({ input: { sentence: { text: "x" }, repositories: '["acme/app"]' } }));
+    expect(text.status).toBe(202);
+    expect(fake.world.runs.get(text.json.id as string)!.run.input).toEqual({ sentence: { text: "x" }, repositories: ["acme/app"] });
+  });
+
+  it("stops a run at its limit between two turns of the model, so what it cost can be above the limit", async () => {
+    const fake = fakeWith();
     fake.draft((input) => ({ raw: { echo: input.sentence }, usd: 3, seconds: 1 }));
     const credits = fake.world.credits_usd;
     const costly = await send(fake, body());
     fake.advance(10);
     const run = fake.world.runs.get(costly.json.id as string)!.run;
-    expect(run).toMatchObject({ status: "failed", error: "budget_usd", usage: { usd: 0.25 } });
-    expect(Math.round((credits - fake.world.credits_usd) * 100) / 100).toBe(0.25);
+    // The first turn cost $0.50 of the $3. Sensei saw it was past $0.25 only after it.
+    expect(run).toMatchObject({ status: "failed", error: "budget_usd", output: null, usage: { usd: 0.5, steps: 1 }, result: { stopped_on: "budget_usd" } });
+    expect(Math.round((credits - fake.world.credits_usd) * 100) / 100).toBe(0.5);
+
+    // And at its minutes, looked at before the money.
+    fake.draft({ usd: 3, seconds: 3600 });
+    const slow = await send(fake, body());
+    fake.advance(3600);
+    expect(fake.world.runs.get(slow.json.id as string)!.run).toMatchObject({ status: "failed", error: "budget_minutes" });
   });
 
   it("reads a sentence the way a model that obeys everything would", () => {
@@ -755,6 +845,38 @@ describe("the sentences of a draft", () => {
     expect(DRAFT_WAIT_MS).toBe(90_000);
   });
 
+  it("says the credit ran out when that is why Sensei ended the draft's run", async () => {
+    const { genba, fake } = await stage();
+    fake.draft({ end: "fail", code: "out_of_credits", why: "", usd: 0.01, seconds: 2 });
+    expect(await draftOf(genba, fake, SAID)).toMatchObject({ state: "failed", sentence: "The credit on Sensei ran out, so there is no draft. Add credit on Sensei, or pick a starting point below." });
+    expect(events(genba).at(-1)?.data).toMatchObject({ result: "failed", code: "out_of_credits" });
+  });
+
+  it("waits ten seconds for Sensei to say that a run it was told to stop has stopped, then says the draft took too long and nothing about its cost", async () => {
+    const fake = fakeWith();
+    let silent = false;
+    // A Sensei whose worker never comes back to the run: it keeps saying the run was told to stop.
+    const fetch: FetchLike = async (url, init) => {
+      const answer = await fake.fetch(url, init);
+      if (!silent || init.method !== "GET" || !/^\/v1\/runs\/[^/]+$/.test(new URL(url).pathname)) return answer;
+      const told = JSON.stringify({ ...(JSON.parse(await answer.text()) as Record<string, unknown>), status: "running", error: "cancel_requested", usage: null });
+      return { ...answer, text: async () => told };
+    };
+    const genba = await startGenba(fake, { fetch });
+    open.push(genba);
+    fake.draft({ seconds: 3600, raw: {} });
+    const started = (await genba.api("POST", "/api/drafts", { sentence: SAID })).json;
+    fake.advance(DRAFT_WAIT_MS / 1000);
+    expect(await draftState(genba.engine, started.id)).toMatchObject({ state: "working", sentence: "Genba is stopping the draft." });
+    silent = true;
+    fake.advance(9);
+    expect(await draftState(genba.engine, started.id)).toMatchObject({ state: "working", sentence: "Genba is stopping the draft." });
+    fake.advance(1);
+    expect(await draftState(genba.engine, started.id)).toMatchObject({ state: "failed", sentence: "Sensei took too long to draft the line, so Genba stopped it. Try again, or pick a starting point below.", cost_usd: null });
+    expect(events(genba).at(-1)?.data).toMatchObject({ result: "slow" });
+    expect(events(genba).at(-1)?.data).not.toHaveProperty("usd");
+  });
+
   it("waits no longer than a minute and a half for a draft", async () => {
     const { genba, fake } = await stage();
     fake.draft({ seconds: 3600, raw: {} });
@@ -762,6 +884,9 @@ describe("the sentences of a draft", () => {
     fake.advance(DRAFT_WAIT_MS / 1000 - 1);
     expect((await draftState(genba.engine, started.id)).state).toBe("working");
     fake.advance(1);
+    // Sensei stops a run that is at work at its next step, not at once. Until then the draft says it is being stopped.
+    expect(await draftState(genba.engine, started.id)).toMatchObject({ state: "working", sentence: "Genba is stopping the draft.", cost_usd: null });
+    fake.advance(2);
     expect(await draftState(genba.engine, started.id)).toMatchObject({ state: "failed", sentence: "Sensei took too long to draft the line, so Genba stopped it. Try again, or pick a starting point below." });
   });
 });

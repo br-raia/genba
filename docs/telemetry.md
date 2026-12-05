@@ -69,11 +69,11 @@ A batch of events also carries Genba's version and an install id. The install id
 | `level.raised` | A person stepped a line up from only proposing. | `from`, `to` |
 | `command.used` | A command was run in a terminal. | `command` (its name from Genba's own list, such as push or may.accept, never what was typed after it), `ok` (whether it went through) |
 | `line.tried` | A try started or finished. | `phase`, `items`, `would_open`, `stopped`, `failed` (how many), `usd`, `seconds` |
-| `line.drafted` | A line was drafted from a sentence: it was asked for, it came back, or a line was made from it. Never the sentence. | `phase` (asked, drafted or kept), `result` (how it went), `filled`, `noted` (how many parts), `usd`, `seconds` |
+| `line.drafted` | A line was drafted from a sentence: it was asked for, it came back, or a line was made from it. Never the sentence. | `phase` (asked, drafted or kept), `result` (how it went), `code` (why a draft was stopped, as a short code), `filled`, `noted` (how many parts), `usd`, `seconds` |
 | `item.sent` | An item was sent by hand. | `by` |
 | `item.answered` | An item that waited for a person was answered. | `decision` (approve, correct or reject), `waited_s` |
 | `item.asked` | The question of an item that waited was handed to someone else. | `waited_s` (how long the item had waited), `with_note` (whether a note went with it, yes or no, never the note), `handed` (how often this wait was handed on), `people` (how many people could have been asked) |
-| `line.asked` | On a server, a line handed an item's question to the person its file names. | `from` (line or station: where in the file the person is named, never who) |
+| `line.asked` | On a server, Genba handed an item's question to the person the line's file names. Not sent where Sensei asks that person by itself. | `from` (line or station: where in the file the person is named, never who) |
 | `item.said` | Something was said to a working item. | nothing |
 | `item.cancelled` | An item was cancelled. | nothing |
 | `item.outcome` | A person said how a pull request turned out. | `turned_out` (merged or closed) |

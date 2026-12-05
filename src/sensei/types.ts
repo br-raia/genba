@@ -30,6 +30,11 @@ export interface StepPolicy {
   pr?: PolicyValue;
   approve_before_push?: PolicyValue;
   open_pr?: PolicyValue;
+  /**
+   * The person Sensei asks itself when the step waits: their id written
+   * out, never an expression. Only on a Sensei that has the key.
+   */
+  asks?: string;
 }
 
 export interface LineStep extends Omit<SdkStep, "agent"> {
@@ -73,6 +78,8 @@ export interface PullRequest {
 
 export interface Run extends Omit<SdkRun, "steps"> {
   started_by?: string | null;
+  /** On a queued run that needs a computer: `computer`, or `computer_starting` while a host is started for it. */
+  waiting_on?: string;
   rule_id?: string | null;
   item?: RunItem | null;
   pull_request?: PullRequest | null;
@@ -151,6 +158,8 @@ export interface Rule extends Omit<RuleSpec, "name" | "start"> {
   start: { agent: string } | null;
   draft?: boolean;
   paused: boolean;
+  /** The person the rule's runs ask when they wait. Null: nobody named. The key is missing on a Sensei that cannot ask by itself. */
+  asks?: string | null;
   /** `by a person`, or `its source lapsed`. */
   paused_why: string | null;
   today: { started: number; live: number; waiting: number; spent_usd: number };

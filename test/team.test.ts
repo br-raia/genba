@@ -776,6 +776,8 @@ describe("the three levels", () => {
   });
 });
 
+// Genba's own asking: what it does on a Sensei that does not ask the person a line names by itself, and what
+// stays behind the Sensei that does. `test/asks-policy.test.ts` holds the Sensei that asks.
 describe("who a line asks", () => {
   it("reads asks on the line and on a station, and says at its line of the file what it cannot read", () => {
     const text = askingLine("Dara Okafor");
@@ -834,7 +836,7 @@ describe("who a line asks", () => {
   });
 
   it("hands the question to the person the line names when an item starts to wait: once for each wait, never over a person, and again at the next wait", async () => {
-    const stage = await team({ line: askingLine("Dara Okafor") });
+    const stage = await team({ line: askingLine("Dara Okafor"), asks_policy: false });
     const { fake, engine, dara, sam, genba } = stage;
     const item = (await send(stage, 1)).id;
     const step = stepOf(fake, item);
@@ -900,7 +902,7 @@ describe("who a line asks", () => {
       }
       return made.fetch(url, init);
     };
-    const stage = await team({ use: made, fetch: without, line: askingLine("Dara Okafor") });
+    const stage = await team({ use: made, fetch: without, line: askingLine("Dara Okafor"), asks_policy: false });
     await send(stage, 1);
     expect(tried).toBe(1);
     expect(stage.engine.ctx.have.ask_someone).toBe(false);
@@ -914,14 +916,14 @@ describe("who a line asks", () => {
 
   it("asks the person a station names before the one the line names, and nobody when the name is nobody's", async () => {
     const text = askingLine("Sam Reed", "Review").replace("repo: acme/app", "repo: acme/app\nasks: Dara Okafor");
-    const stage = await team({ line: text });
+    const stage = await team({ line: text, asks_policy: false });
     const { fake, sam, engine } = stage;
     const item = (await send(stage, 1)).id;
     expect(asked(fake, stepOf(fake, item)).map((event) => event.data.user_id)).toEqual([sam]);
     expect(events(engine, "line.asked").map((event) => event.data)).toEqual([{ from: "station" }]);
 
     // A station that names nobody Sensei has: the question stays with whoever it waited for, and nothing is sent.
-    const other = await team({ line: askingLine("Nobody Here", "Review").replace("repo: acme/app", "repo: acme/app\nasks: Dara Okafor") });
+    const other = await team({ line: askingLine("Nobody Here", "Review").replace("repo: acme/app", "repo: acme/app\nasks: Dara Okafor"), asks_policy: false });
     const second = (await send(other, 1)).id;
     expect(asked(other.fake, stepOf(other.fake, second))).toEqual([]);
     expect(other.fake.seen.filter((call) => /\/ask$/.test(call))).toEqual([]);
@@ -929,7 +931,7 @@ describe("who a line asks", () => {
 
   it("does not hand on what already waits for the named person, or anything on a Sensei that cannot ask", async () => {
     // The question waits for the person who made the server's key, and the line names that person.
-    const mine = await team({ line: askingLine("Ana Lima") });
+    const mine = await team({ line: askingLine("Ana Lima"), asks_policy: false });
     const item = (await send(mine, 1)).id;
     expect(mine.fake.seen.filter((call) => /\/ask$/.test(call))).toEqual([]);
     expect(Object.keys(stateOf(mine.engine).team.handed)).toEqual([item]);
@@ -1178,7 +1180,8 @@ describe("the usage events of a server", () => {
   it("records a sign-in, a sign-out, a refusal, a lowering, a reading of the lines and a question handed on, each with counts, codes and levels and never who", async () => {
     const repo = tempDir("genba-test-repo-");
     makeLinesRepo(repo, [{ id: LINE, text: askingLine("Dara Okafor") }]);
-    const stage = await team({ line: false, config: { repo: { url: repo, shown: "example.com/acme/lines", token: null, branch: null, folder: "" } } });
+    // On a Sensei that asks the person by itself Genba hands nothing on, so there is no such event (test/asks-policy.test.ts).
+    const stage = await team({ line: false, asks_policy: false, config: { repo: { url: repo, shown: "example.com/acme/lines", token: null, branch: null, folder: "" } } });
     const { genba, fake, ana, dara, sam, lee, engine } = stage;
     await engine.readLines();
     const admin = await genba.signIn(ana);

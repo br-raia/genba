@@ -24,6 +24,10 @@ import { DRAFT_AT_MOST_USD, DRAFT_LONGEST, DRAFTED_SAYS } from "../shared/draft.
 
 /** How long Genba waits for a draft before it stops the run. */
 export const DRAFT_WAIT_MS = 90_000;
+/** How long Genba then waits for Sensei to say the run has stopped, and what it cost. A run at work stops at its next step, not at once. */
+export const DRAFT_STOP_MS = 10_000;
+/** A run that has waited this long for a computer says so. Every run waits a moment for one. */
+export const DRAFT_QUEUED_MS = 10_000;
 /** Sensei is asked how the draft is doing at most this often, however often a page asks Genba. */
 export const DRAFT_LOOK_MS = 1000;
 /** A draft nobody kept is forgotten after this long. */
@@ -31,21 +35,43 @@ export const DRAFT_KEPT_MS = 30 * 60_000;
 
 /** What a person is told when no draft can be made. Each ends with what there is instead. */
 export const DRAFT_SAYS = {
-  cost: `A draft costs at most ${money(DRAFT_AT_MOST_USD)} on Sensei.`,
+  // Sensei looks at the limit between two calls of the model, so a draft can end a little past it. "At most" would not be true.
+  cost: `Sensei stops a draft at ${money(DRAFT_AT_MOST_USD)}.`,
   working: "Sensei is drafting the line.",
+  // Sensei gives every run a computer, also one that only reads a sentence, and has a few of them.
+  queued: "Sensei has no computer free yet. The draft starts when one is.",
+  stopping: "Genba is stopping the draft.",
   drafted: DRAFTED_SAYS.plain,
   drafted_noted: DRAFTED_SAYS.noted,
   drafted_no_repo: DRAFTED_SAYS.no_repo,
   not_a_line: "That does not read as a line of work. Say where the work comes from and what to do with it.",
   unreadable: "Sensei did not hand back a draft Genba could read. Try again, or pick a starting point below.",
   failed: "Sensei could not draft the line. Try again, or pick a starting point below.",
+  limit: "Sensei stopped the draft at its limit before it was done. Try again, or pick a starting point below.",
+  no_credit: "The credit on Sensei ran out, so there is no draft. Add credit on Sensei, or pick a starting point below.",
   slow: "Sensei took too long to draft the line, so Genba stopped it. Try again, or pick a starting point below.",
+  no_computer: "Sensei had no computer free for the draft, so Genba stopped it. Try again in a moment, or pick a starting point below.",
   unreachable: "Genba cannot reach Sensei, so it cannot draft a line now. Pick a starting point below.",
   role: "Your role on Sensei cannot start work, so Genba cannot draft a line for you. Pick a starting point below.",
   already: "Genba is drafting a line for you already. Wait for it to come back.",
 } as const;
 
 type Result = "ok" | "not_enough" | "not_a_line" | "unreadable" | "failed" | "slow" | "not_started";
+
+/** The reasons Sensei gives for a run it stopped at one of its limits. */
+const AT_LIMIT = ["budget_usd", "budget_minutes", "budget_steps"];
+
+/** The code a failed run's error starts with, as Sensei writes one: `budget_steps`, `budget_minutes during setup`, `no_action`. */
+function codeOf(error: unknown): string | null {
+  return typeof error === "string" ? (/^[a-z][a-z0-9_]{0,39}/.exec(error)?.[0] ?? null) : null;
+}
+
+/** What a person is told about a run that did not end with a form. */
+function whyFailed(code: string | null): string {
+  if (code !== null && AT_LIMIT.includes(code)) return DRAFT_SAYS.limit;
+  if (code === "out_of_credits") return DRAFT_SAYS.no_credit;
+  return DRAFT_SAYS.failed;
+}
 
 interface Held {
   id: string;
@@ -60,6 +86,8 @@ interface Held {
   sentence: string;
   cost_usd: number | null;
   line: DraftLine | null;
+  /** Set once Genba told Sensei to stop the run and Sensei has not said yet that it stopped: when, how it is counted, and what is said. */
+  stopping?: { since_ms: number; result: Result; sentence: string };
 }
 
 /** The drafts a Genba holds, by who they are for. In memory only: a draft is gone when Genba stops. */
@@ -185,9 +213,10 @@ async function begin(ctx: Context, owner: string, said: string): Promise<DraftVi
 }
 
 /** The draft comes to an end: what it is now, and one usage event that says how it went. */
-function settle(ctx: Context, draft: Held, result: Result, state: DraftState, sentence: string, run: Run | null): void {
+function settle(ctx: Context, draft: Held, result: Result, state: DraftState, sentence: string, run: Run | null, code?: string): void {
   draft.state = state;
   draft.sentence = sentence;
+  delete draft.stopping;
   draft.cost_usd = typeof run?.usage?.usd === "number" ? run.usage.usd : draft.cost_usd;
   ctx.telemetry.record(
     "line.drafted",
@@ -195,6 +224,8 @@ function settle(ctx: Context, draft: Held, result: Result, state: DraftState, se
     {
       phase: "drafted",
       result,
+      // Why Sensei ended a run that failed, as its code and never its words.
+      code: code ?? (result === "failed" && run?.status === "failed" ? (codeOf(run.error) ?? undefined) : undefined),
       filled: draft.line?.filled.length ?? 0,
       noted: draft.line?.notes.length ?? 0,
       usd: draft.cost_usd ?? undefined,
@@ -216,8 +247,17 @@ async function look(ctx: Context, draft: Held): Promise<void> {
     // Sensei did not answer this time. The draft may still come: it is asked again until the wait is over.
   }
   if (draft.state !== "working") return;
+  // Genba told Sensei to stop it. A run at work stops at its next step: what it cost is known once it has.
+  const stopping = draft.stopping;
+  if (stopping) {
+    if (run && isFinished(run)) return settle(ctx, draft, stopping.result, "failed", stopping.sentence, run);
+    // Sensei has not said in time. The person is told now, and what it cost is left unsaid.
+    if (now - stopping.since_ms >= DRAFT_STOP_MS || now < stopping.since_ms) settle(ctx, draft, stopping.result, "failed", stopping.sentence, null);
+    return;
+  }
   if (run && isFinished(run)) {
-    if (run.status !== "done") return settle(ctx, draft, "failed", "failed", DRAFT_SAYS.failed, run);
+    // A run that did not end `done` has no form: Sensei hands one back only when it fits what was asked for.
+    if (run.status !== "done") return settle(ctx, draft, "failed", "failed", whyFailed(run.status === "failed" ? codeOf(run.error) : null), run);
     const checked = checkDraft(run.output, draft.said, draft.has);
     if (checked.kind === "unreadable") return settle(ctx, draft, "unreadable", "failed", DRAFT_SAYS.unreadable, run);
     if (checked.kind === "not_a_line") return settle(ctx, draft, "not_a_line", "refused", DRAFT_SAYS.not_a_line, run);
@@ -229,10 +269,21 @@ async function look(ctx: Context, draft: Held): Promise<void> {
   }
   // It waits for a person, or it has taken too long: a draft does neither, so it is stopped.
   if (run?.status === "waiting" || now - draft.started_ms >= DRAFT_WAIT_MS) {
+    const waits = run?.status === "waiting";
+    // A run that never got a computer did not take long to draft: it never began, and it cost nothing.
+    const queued = run?.status === "queued";
+    const [result, sentence]: [Result, string] = waits ? ["failed", DRAFT_SAYS.failed] : queued ? ["slow", DRAFT_SAYS.no_computer] : ["slow", DRAFT_SAYS.slow];
     const stopped = await ctx.write((client) => client.cancel(draft.run)).catch(() => null);
     if (draft.state !== "working") return;
-    settle(ctx, draft, run?.status === "waiting" ? "failed" : "slow", "failed", run?.status === "waiting" ? DRAFT_SAYS.failed : DRAFT_SAYS.slow, stopped ?? run);
+    // A run that waited or was queued is stopped at once. One at work only says it was told to stop.
+    if (stopped && !isFinished(stopped)) {
+      draft.stopping = { since_ms: now, result, sentence };
+      draft.sentence = DRAFT_SAYS.stopping;
+      return;
+    }
+    return settle(ctx, draft, result, "failed", sentence, stopped ?? run, queued ? "no_computer" : undefined);
   }
+  if (run) draft.sentence = run.status === "queued" && now - draft.started_ms >= DRAFT_QUEUED_MS ? DRAFT_SAYS.queued : DRAFT_SAYS.working;
 }
 
 /** A person's own draft. While it is being made, Sensei is asked how it is doing. Anyone else's is not found. */

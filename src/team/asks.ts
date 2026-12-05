@@ -147,6 +147,8 @@ export async function handOn(engine: Engine): Promise<void> {
     const wait = waitOf(item);
     const waits = item.detail?.waits_for;
     if (!wait || !waits) continue;
+    // The run that waits carries who it asks: Sensei asked when the wait began, and a second ask is never Genba's.
+    if (item.detail?.sensei_asks) continue;
     const named = askedFor(ctx, ctx.line(item.line), item.station);
     if (!named) continue;
     if (ctx.data.team().handed[item.id] === wait) continue;

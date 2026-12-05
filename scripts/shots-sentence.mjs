@@ -80,12 +80,45 @@ async function onePages(browser, size) {
     await shot(page, size, "7-sensei-unreachable");
     stage.demo.fake.down = false;
 
-    // A model can hand back anything. What is not the form is not read.
+    // What the demo's Sensei does with a sentence, to go back to after a made-up answer.
+    const usual = stage.demo.fake.world.oneOff;
+
+    // A model can hand back anything. Sensei sends back what is not the form, a step each time, and stops the run at its limit.
     stage.demo.fake.draft({ raw: "Sure. Here is a line that fixes bugs.", seconds: 1, usd: 0.03 });
     await page.reload();
     await page.waitForSelector(BOX);
     await draft(page, "Fix issues labelled bug in acme/app", "[data-state=failed]");
-    await shot(page, size, "14-not-the-form");
+    await shot(page, size, "14-stopped-at-its-limit");
+    // The dearest a draft gets is one that came to nothing: the page says what it cost.
+    const cost = (await page.textContent("[data-state=failed] [data-cost]"))?.trim();
+    if (cost !== "The draft cost $0.03.") throw new Error(`A draft Sensei stopped at its limit says "${cost}" about its cost.`);
+
+    // A Sensei that hands back what is not the form all the same: Genba reads none of it.
+    stage.demo.fake.draft({ raw: "Sure. Here is a line that fixes bugs.", seconds: 1, usd: 0.03, unchecked: true });
+    await draft(page, "Fix issues labelled bug in acme/app", "[data-state=failed]");
+    await shot(page, size, "14b-not-the-form");
+
+    // Sensei gives every run a computer and has a few. A draft that waits for one says so.
+    stage.demo.fake.world.oneOff = usual;
+    stage.demo.fake.world.computers_full = true;
+    await page.fill(BOX, "Fix issues labelled bug in acme/app");
+    await page.click("[data-do=draft]");
+    await page.waitForFunction(() => document.querySelector("[data-state=working]")?.textContent?.includes("no computer free"), null, { timeout: 30_000 });
+    await shot(page, size, "16-waits-for-a-computer");
+    stage.demo.fake.world.computers_full = false;
+    await page.waitForSelector("[data-draft-line] svg", { timeout: 30_000 });
+    await page.click("[data-do=drop]");
+
+    // A draft that takes too long is stopped after 90 seconds. Sensei stops a run at work at its next step,
+    // and the page says so until it has. Then it says what the run cost.
+    stage.demo.fake.draft({ seconds: 600, usd: 0.2 });
+    await page.fill(BOX, "Fix issues labelled bug in acme/app");
+    await page.click("[data-do=draft]");
+    await page.waitForFunction(() => document.querySelector("[data-state=working]")?.textContent?.includes("stopping the draft"), null, { timeout: 120_000 });
+    await shot(page, size, "17-stopping");
+    await page.waitForSelector("[data-state=failed]", { timeout: 30_000 });
+    await shot(page, size, "18-took-too-long");
+    stage.demo.fake.world.oneOff = usual;
 
     // A role on Sensei that cannot start work.
     const { ctx } = stage.demo.engine;

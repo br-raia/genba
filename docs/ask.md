@@ -9,9 +9,10 @@ Everything here is tested against the fake Sensei in `src/fake/`. None of it
 has run against a real Sensei: the two routes it needs are not on a server
 yet.
 
-Not in this piece: naming in a line's file who is asked by default, roles
-deciding what a person may do in Genba, a team server, asking an address
-outside the account.
+A line's file can also name who is asked, so that nobody has to hand each
+item on. "A line that names who is asked" below has that.
+
+Not in this piece: asking an address outside the account.
 
 ## What Sensei gives
 
@@ -104,6 +105,86 @@ Each refusal has one sentence that says what to do:
 
 Asking the person an item already waits for changes nothing, and the answer
 says so: `It already waits for Dara Okafor.`
+
+## A line that names who is asked
+
+A line's file names a person with `asks:`, on the line or on a station, by
+name or by id (`docs/stage-2.md`). It counts on a server. There
+are two ways the person gets asked, and for one wait it is always one of
+them, never both.
+
+**Sensei asks.** Sensei has a policy word for it: `asks`, the id of a person
+of the account. On a run, on a rule, or on a step of a definition. When a
+run with it begins to wait, Sensei writes `asked` right after `waiting`
+(`by: "policy"`) and tells the person. Nobody has to have Genba open.
+
+Genba writes it on the step. A line compiles to one definition with a step
+for each station (`src/lines/compile.ts`), and the step that can wait is the
+one that changes the repository. Its policy gets `asks: <id>`: the person
+the file names on the station an item shows at while it waits (the person
+station right after it, else the step's own), else the person the line
+names. The id is written out, never a name and never an expression.
+Nothing goes on the rule or on a run: a schedule takes no policy, a run
+started by hand would need it again each time, and a person named on a run
+who has left makes Sensei refuse the whole run. The step is one place for
+every way a line starts.
+
+**Genba asks.** On a Sensei without the word, Genba does what it did before:
+when its server sees an item wait, it hands the question on with
+`POST /v1/runs/{id}/ask`. That happens only while the server runs and reads.
+
+**How Genba tells.** The ability `asks_policy`, read when Genba connects,
+like the others.
+
+- When the project has a rule, the rule shows it: on a Sensei with the word
+  every rule carries `asks`, null where nobody is named.
+- When it has none, Genba asks Sensei to check one definition whose step
+  names a person (`POST /v1/agents/check`). A check saves nothing, starts no
+  run and asks nobody. Taken, or refused for who the person is: the word is
+  there. Refused as an unknown key, with the keys Sensei does know: it is
+  not.
+- When neither could be read, it is not known. Genba sends nothing about who
+  is asked and asks as before.
+
+Telling costs no run, and it is done before a line is sent, so no line is
+ever half made over it.
+
+**Never both.** The run says which it is. A step that carries a person
+makes a run whose policy carries `asks`, and Genba reads that on the run
+that waits. Such a wait is Sensei's to ask about, and Genba hands nothing on
+for it, whoever the file names by then. Every other wait is Genba's, once.
+The hand-on by a person ("Ask someone") is as it was, on either Sensei.
+
+What Genba does in each case, each held by a test in
+`test/asks-policy.test.ts`:
+
+| Case | What happens |
+| --- | --- |
+| Sensei has the word | The id goes on the step when the line is turned on. Sensei asks the person when an item starts to wait. Genba makes no call to the ask route and records no `line.asked` event. |
+| Nobody has Genba open | Sensei asks all the same. |
+| Sensei does not have the word | Nothing about who is asked is sent, and the line compiles exactly as before. The plan says "This Sensei cannot ask the person a line names by itself yet, so Genba asks them, which it does only while it runs." Genba hands the question on. |
+| Genba could not tell | A line turned on then is sent as without the word, and the plan says "Genba could not check whether this Sensei asks the person a line names by itself, so Genba asks them, which it does only while it runs." A line that is on already keeps what it sent last: it does not read as changed because Sensei could not be asked, and a wait whose run carries a person is still Sensei's. |
+| The file names nobody Sensei has, two people, or someone whose role cannot answer | The file says so at that line as soon as it is saved, in the sentences it had before. That step is sent without a person. The line can still be turned on. Nobody is asked by name there, and the wait is the starter's. |
+| An id from another account, in a file someone copied | The same: nobody of this project has the id, the file says so at its line, and the id is never sent. Sensei would refuse it too, and says why in the same way. |
+| The person leaves after the line is on | Sensei reads the person again when a run begins to wait. It asks nobody by policy, and the wait is the starter's as before. Genba does not ask in their place. Once Genba has read the people again, the file says so at its line and the line reads "Sensei does not have who this line asks as it is now. Turn it on again to send it." The line keeps working meanwhile. |
+| The person leaves between the reading of the people and the send | Genba reads the people again right before a line is sent. If they left before that, the plan is not the one shown and the send is refused (`plan_changed`). If they left in the moment after, Genba's check of the definition catches it before anything is saved: 409 `cannot_ask`, "Sensei cannot ask someone this line names: they left the project, or their role can no longer answer. The line on Sensei is as it was. Look at the plan again." |
+| A line that compiles to a batch | No line of Genba does: every line is a definition with steps. Sensei takes no `asks` for a batch, on a run or on a step, because a batch never stops to ask. Genba never writes `asks` on a run. |
+| Several stations that name different people | Each step that can wait carries its own person: the one named on the station an item shows at while it waits, else the line's. A station that names someone who cannot be asked asks nobody; the line's person is not put in their place. It is the same reading Genba's own hand-on uses, and a test holds the two against each other. |
+| The line is changed while its runs wait | A run that waits keeps who it was made with. Genba asks nobody a second time for it. Until the line is turned on again it reads "Sensei does not have who this line asks as it is now. Turn it on again to send it." After that, new items ask the new person. Where the lines are kept in a repository, the server sends the change by itself. |
+| A line that was on before Sensei had the word | Its runs carry no person, so Genba hands their waits on as before, once each. The line reads as changed until it is turned on again, and from then on Sensei asks. |
+| A try of a line | A try pushes nothing, so no change of it waits for a person, and nobody the line names is asked. Its runs are the person's who tried. A line that is on and whose asks moved is not tried until it is turned on again, and one sentence says so. |
+| Genba on one machine | A name does nothing there, as the file already says. Nothing about who is asked is sent, whatever Sensei can do. |
+| Genba's own ask after Sensei's | There is none. Sensei's ask is one of the five of a wait, so four are left for people to hand the question on. Genba spends none of them. |
+
+**Not fully closed.**
+
+A try asks nobody because nothing of a try waits: a station of Genba has no
+tools, and a change is never pushed in a dry run. Sensei drops the person a
+rule names for a try, and does not drop the one a step names. If stations
+get tools one day, a try's wait would ask the person the step names.
+
+No usage event says that Sensei asked by policy. `line.asked` counts only
+what Genba handed on, so on a Sensei with the word it stays at nothing.
 
 ## Bounds
 

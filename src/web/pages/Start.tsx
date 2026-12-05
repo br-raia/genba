@@ -26,7 +26,7 @@ import { LINE_NAMES } from "../../shared/draft.js";
 import { withQuery, write } from "../api.js";
 import { useAct, useApp, useLacks, useRead, useWidth } from "../ctx.js";
 import { C, Glyph, MarkSvg, MiniLine } from "../draw.js";
-import { count, money } from "../lib/format.js";
+import { count, draftNow, money } from "../lib/format.js";
 import { to } from "../lib/route.js";
 import { Help, Lacks, Loading, Pager, ProblemLine } from "../ui.js";
 import { Head, PlanDialog } from "./parts.js";
@@ -325,7 +325,7 @@ export function StartPage() {
   return (
     <>
       <Head title="Start a line" sub="Try it on real issues before it is turned on." />
-      <DraftCard about={drafts.data} typed={typed} setTyped={setTyped} busy={drafting.busy} problem={drafting.problem ?? (draft?.state === "working" ? going.problem : null)} draft={draft} line={line} onDraft={() => void draftIt()} onDrop={dropIt} />
+      <DraftCard about={drafts.data} typed={typed} setTyped={setTyped} busy={drafting.busy} problem={drafting.problem ?? (draft?.state === "working" ? going.problem : null)} draft={draftNow(draft, going.data)} line={line} onDraft={() => void draftIt()} onDrop={dropIt} />
       <div className="steps">
         <section className="stp" aria-label="Step 1: where the work comes from">
           <h3>

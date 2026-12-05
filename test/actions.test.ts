@@ -154,6 +154,31 @@ describe("items", () => {
     await expect(cancelItem(engine, "not-an-id")).rejects.toMatchObject({ code: "not_found", status: 404 });
   });
 
+  it("says Sensei is stopping an item whose run a worker holds at that moment, and that it was cancelled once it has stopped", async () => {
+    const fake = fakeWith({}, 12);
+    // Sensei cancels a run with steps at once when it is parked between them. In the moment a worker holds it,
+    // it stays `running` with `cancel_requested` until its next step.
+    let held = true;
+    const engine = engineFor(fake, {
+      fetch: async (url, init) => {
+        if (!held || init.method !== "POST" || !new URL(url).pathname.endsWith("/cancel")) return fake.fetch(url, init);
+        const run = JSON.parse(await (await fake.fetch(url.replace(/\/cancel$/, ""), { ...init, method: "GET", body: undefined })).text()) as Record<string, unknown>;
+        return { status: 202, body: null, text: async () => JSON.stringify({ ...run, status: "running", error: "cancel_requested" }) };
+      },
+    });
+    await engine.connect();
+    engine.ctx.folder.write(LINE, shapeLine().text);
+    await turnOn(engine, LINE, (await planLine(engine, LINE)).digest);
+    const { item } = await sendItem(engine, LINE, 1);
+    await pass(fake, engine, 30);
+    const stopping = await cancelItem(engine, item.id);
+    expect(stopping.sentence).toBe("Sensei is stopping the item.");
+    expect(engine.ctx.store.get(item.id)?.state).not.toBe("cancelled");
+    // Its next step: Sensei has stopped it.
+    held = false;
+    expect(await cancelItem(engine, item.id)).toMatchObject({ sentence: "The item was cancelled.", item: { state: "cancelled" } });
+  });
+
   it("lets a person say how a pull request turned out only when Sensei cannot", async () => {
     const without = await ready({ parts: { pull_request: false } });
     const { item } = await sendItem(without.engine, LINE, 1);

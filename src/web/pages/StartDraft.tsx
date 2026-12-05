@@ -13,7 +13,7 @@ import { LEVEL_WORDS } from "../../shared/rules.js";
 import type { ApiProblem } from "../api.js";
 import { useWidth } from "../ctx.js";
 import { C, Glyph, LinePicture } from "../draw.js";
-import { money } from "../lib/format.js";
+import { draftCost, money } from "../lib/format.js";
 import { draftedSays, draftHasRepo, draftStations, limitTyped } from "../lib/draft.js";
 import { laneLayout } from "../lib/layout.js";
 import { Help, Lacks, ProblemLine } from "../ui.js";
@@ -239,7 +239,7 @@ export function DraftCard({
           </button>
           {can && (
             <span className="mute small" data-cost>
-              <Glyph name="coin" s={13} c={C.mute} /> At most {money(about?.at_most_usd ?? 0.25)}
+              <Glyph name="coin" s={13} c={C.mute} /> Stops at {money(about?.at_most_usd ?? 0.25)}
             </span>
           )}
         </div>
@@ -257,18 +257,27 @@ export function DraftCard({
       {draft?.state === "failed" && (
         <p className="problem" role="alert" data-state="failed">
           <Glyph name="warn" />
-          <span>{draft.sentence}</span>
+          <span>
+            {draft.sentence}
+            {draftCost(draft) && <span data-cost> The draft cost {money(draftCost(draft) as number)}.</span>}
+          </span>
         </p>
       )}
       {draft?.state === "refused" && (
         <p className="say-state" role="status" data-state="refused">
           <Glyph name="q" c={C.ask} /> {draft.sentence}
+          {draftCost(draft) && (
+            <span className="mute" data-cost>
+              The draft cost {money(draftCost(draft) as number)}.
+            </span>
+          )}
         </p>
       )}
       {draft?.state === "drafted" && line && <DraftedState draft={draft} line={line} onDrop={onDrop} />}
     </section>
   );
 }
+
 
 function DraftedState({ draft, line, onDrop }: { draft: DraftView; line: Drafted; onDrop(): void }) {
   const says = draftedSays(draftHasRepo(line.sources, line.source, line.repoTyped), line.notes.length, line.saved);

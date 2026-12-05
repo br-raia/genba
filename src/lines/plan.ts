@@ -11,7 +11,8 @@ import type { Pushed } from "../data/state.js";
 import type { Have } from "../sensei/abilities.js";
 import type { SenseiClient } from "../sensei/client.js";
 import type { Agent, Definition, Rule, RuleSpec, Source } from "../sensei/types.js";
-import type { Compiled } from "./compile.js";
+import { Refusal } from "../refusal.js";
+import { baseOf, type Compiled } from "./compile.js";
 
 /** What Sensei has of one line, as far as it was read. */
 export interface OnSensei {
@@ -235,6 +236,9 @@ export async function push(
   /** False for a try: the stations are saved, and nothing that starts the line is touched. */
   startToo = true,
 ): Promise<Pushed> {
+  // A person the line names may have left in the moment since they were read. Sensei is asked first, so the stations
+  // are not saved for a line it then refuses.
+  if (compiled.asks) await mustAsk(client, compiled);
   const versions: Record<string, number> = {};
   for (const definition of compiled.agents) {
     const saved = await client.saveAgent(definition as Definition);
@@ -275,7 +279,24 @@ export async function push(
     stations: compiled.stations,
     request: compiled.request,
     takes_issue: compiled.takes_issue,
+    ...(compiled.asks ? { asks: compiled.asks, base: baseOf(compiled) } : {}),
   };
+}
+
+/** What a person is told when Sensei would not ask someone the line names. Nothing was saved. */
+export const CANNOT_ASK = "Sensei cannot ask someone this line names: they left the project, or their role can no longer answer. The line on Sensei is as it was. Look at the plan again.";
+
+/**
+ * Asks Sensei whether it would take the line with the people it names,
+ * before anything is saved. A check saves nothing and starts nothing, and
+ * Sensei looks at the people a definition names before it looks up the
+ * agents its steps name, so the stations need not be there yet. Only a
+ * refusal about who is asked stops the push: anything else is said by the
+ * save itself, as it always was.
+ */
+async function mustAsk(client: SenseiClient, compiled: Compiled): Promise<void> {
+  const checked = await client.checkAgent(compiled.agents.at(-1) as Definition).catch(() => null);
+  if (checked && checked.ok === false && /\.policy(\.asks)?: asks /.test(checked.error ?? "")) throw new Refusal("cannot_ask", CANNOT_ASK, 409);
 }
 
 // ---------------------------------------------------------------- drift
@@ -297,9 +318,18 @@ const SYNC: Record<SyncState["state"], string> = {
   not_known: "Genba has not heard from Sensei, so it cannot tell whether the line there matches the file.",
 };
 
-/** `digest` is the file's compiled digest now, or null when the file has problems or is gone. */
-export function drift(pushed: Pushed | null, digest: string | null, lists: SenseiLists, on: boolean, parent: string): SyncState {
-  const say = (state: SyncState["state"]): SyncState => ({ state, sentence: SYNC[state], pushed_at: pushed?.at ?? null });
+/** What is said when the file is as it was sent, and only who Sensei asks is not. */
+export const ASKS_MOVED = "Sensei does not have who this line asks as it is now. Turn it on again to send it.";
+
+/**
+ * `digest` is the file's compiled digest now, or null when the file has
+ * problems or is gone. `base` is the same with nobody asked: when that is
+ * as it was sent, the file did not change, and who Sensei asks did (a
+ * person left, or Sensei can ask by itself now).
+ */
+export function drift(pushed: Pushed | null, digest: string | null, lists: SenseiLists, on: boolean, parent: string, base: string | null = null): SyncState {
+  const asksOnly = pushed !== null && digest !== pushed.digest && base !== null && base === baseOf(pushed);
+  const say = (state: SyncState["state"]): SyncState => ({ state, sentence: state === "file_changed" && asksOnly ? ASKS_MOVED : SYNC[state], pushed_at: pushed?.at ?? null });
   if (!pushed) {
     // A line of this name that this Genba did not send: another machine did, or the data folder is new.
     if (lists.agents?.some((agent) => agent.name === parent)) {
