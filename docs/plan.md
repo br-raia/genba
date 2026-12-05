@@ -18,7 +18,7 @@ todos:
     content: "Stage 2: for a team: the container, sign-in with Sensei, roles, lines from a git repository, who is asked"
     status: pending
   - id: stage3
-    content: "Stage 3: trust levels up to merging, reverts counted, a line that stops itself, more starting points, a line from a sentence"
+    content: "Stage 3: trust levels up to a merge a person allows, reverts counted, a line that stops itself, more starting points, a line from a sentence"
     status: pending
 ---
 
@@ -90,7 +90,7 @@ Where Genba can be ahead:
 | Limits | Runs an hour, monthly credit caps a person | Dollars an item and a day, items at once |
 | A try that changes nothing | Not found | On your own last issues, priced first |
 | The line | Kept in their app | A file, reviewed like code |
-| Earning more freedom | Autonomy levels a person sets | Offered with the line's own numbers; a revert takes it back |
+| Earning more freedom | Autonomy levels a person sets | Offered with the line's own numbers; a revert takes it back. At the top the merge is offered to a person: a line never merges by itself |
 | What each item cost and why | Analytics by person and model | A receipt for each item: stations, evidence, cost, outcome |
 | Learns the project | Not found | Outcomes are told to Sensei; the project's model is trained on verified work |
 | Price | $20 a person a month and up, or free with your own inference | Free; pay Sensei for the runs |
@@ -204,6 +204,8 @@ limits:
 may: open_pull_requests   # propose_only | open_pull_requests | merge
 ```
 
+`may: merge` does not mean the line merges. It means the merge of each pull request is offered in Needs you, a person allows it, and GitHub merges it when the branch's own rules are met. `docs/merging.md` has all of it.
+
 **Turning a line on writes it to Sensei.** The stations become one saved agent with steps. What starts it becomes a schedule, or a label on the repository. From then on Sensei runs it.
 
 **An item is one run of that agent.** Each station is a step: a run of its own, with its evidence, its cost and its page on Sensei. A step that waits for a person is a question in Needs you, and in the person's email or Slack.
@@ -313,7 +315,7 @@ Checked today in their documentation: Linear's agents (assign and mention, `acto
 
 **Stage 2. For a team.** The container, sign-in with Sensei, the three levels of what a person may do, lines from a git repository, who is asked, the Team and server page.
 
-**Stage 3. Trust and reach.** What a line may do, up to merging, offered with its numbers. Reverts counted. A line that stops itself. Jira. The Numbers tab. A line drafted from a sentence. The commands in a terminal.
+**Stage 3. Trust and reach.** What a line may do, offered with its numbers, up to the step where the merge of each pull request is offered to a person (built: `docs/merging.md`). A line never merges by itself. Reverts counted, and a revert takes the top step back (built). A line that stops itself. Jira. The Numbers tab. A line drafted from a sentence. The commands in a terminal.
 
 **Later, maybe.** One line feeding another. Starting points from other people. Sensei as the model inside the other open-source projects below.
 

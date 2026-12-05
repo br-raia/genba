@@ -11,6 +11,7 @@ import { C, Crate, CrateSvg, Glyph, LinePicture, MarkSvg, Spark, toneColor } fro
 import { count, itemTone, lineTone, since } from "../lib/format.js";
 import { drawnInFull, laneLayout, moves, moveX, queueSpots, type LaneLayout, type Places } from "../lib/layout.js";
 import { href, to, type Route } from "../lib/route.js";
+import { tell, type TellDo } from "../lib/tell.js";
 import { Lacks, Loading, PageProblem, Pager, Unable } from "../ui.js";
 import { ResumeButton } from "./May.js";
 import { Head, PlanDialog, Strip } from "./parts.js";
@@ -18,24 +19,6 @@ import { Head, PlanDialog, Strip } from "./parts.js";
 type FloorRoute = Extract<Route, { page: "floor" }>;
 
 const PAGE = 60;
-
-type TellDo = "answer" | "why" | "plan" | "fix" | "resume" | "offer" | null;
-
-/** What a line that is not simply flowing says, and the one thing to do about it. */
-function tell(line: FloorLine): { sentence: string; tone: "ask" | "bad" | "idle"; button: TellDo } | null {
-  if (line.problems.length > 0) return { sentence: line.problems[0].sentence, tone: "bad", button: "fix" };
-  if (line.state === "needs_person") return { sentence: line.sentence, tone: "ask", button: "answer" };
-  // A line that stopped itself says why in one sentence, at the station that stopped. The way on is the button.
-  if (line.state === "stopped" && line.stopped) return { sentence: `This line stopped itself: ${line.stopped.sentence}`, tone: "bad", button: "resume" };
-  if (line.state === "stopped") return { sentence: line.sentence, tone: "bad", button: line.paused?.by === "person" ? "resume" : "why" };
-  if (line.state === "not_pushed" || line.state === "off") return { sentence: line.sentence, tone: "idle", button: "plan" };
-  if (line.stopping) return { sentence: line.sentence, tone: "bad", button: null };
-  const drifted = line.sync.state !== "in_sync" && line.sync.state !== "not_known" && line.sync.state !== "not_pushed";
-  if (drifted) return { sentence: line.sync.sentence, tone: "idle", button: "plan" };
-  if (line.offer) return { sentence: line.offer.sentence, tone: "ask", button: "offer" };
-  if (line.state === "quiet") return { sentence: line.sentence, tone: "idle", button: null };
-  return null;
-}
 
 function TellButton({ line, button, small = true, onPlan }: { line: FloorLine; button: TellDo; small?: boolean; onPlan(): void }) {
   const size = small ? "btn small" : "btn";
@@ -66,6 +49,21 @@ function TellButton({ line, button, small = true, onPlan }: { line: FloorLine; b
     return (
       <Link className={size} to={to.line(line.id, "may")}>
         See the offer
+      </Link>
+    );
+  }
+  if (button === "merge") {
+    const yours = line.merges?.for_other === undefined;
+    return (
+      <Link className={yours ? `${size} primary` : size} to={to.needsYou(line.merges?.first ?? null)}>
+        {yours ? (line.merges?.to_allow === 1 ? "See the merge" : "See the merges") : "Open it"}
+      </Link>
+    );
+  }
+  if (button === "lowered") {
+    return (
+      <Link className={size} to={to.line(line.id, "may")}>
+        See why
       </Link>
     );
   }
@@ -276,7 +274,17 @@ function Tile({ line }: { line: FloorLine }) {
           <Crate key={box.id} x={box.x} y={4} c={box.c} />
         ))}
       </svg>
-      <span className="ton">{line.on_the_line} on the line</span>
+      {line.lowered ? (
+        <span className="ton ask" data-lowered title={line.lowered}>
+          lowered by a revert
+        </span>
+      ) : line.merges ? (
+        <span className="ton ask" data-merges={line.merges.to_allow}>
+          {line.merges.to_allow === 1 ? "1 merge to allow" : `${line.merges.to_allow} merges to allow`}
+        </span>
+      ) : (
+        <span className="ton">{line.on_the_line} on the line</span>
+      )}
     </Link>
   );
 }

@@ -52,7 +52,7 @@ const FileShape = z.strictObject({
       an_item: Money.optional(),
     })
     .optional(),
-  may: z.enum(["propose_only", "open_pull_requests"]).optional(),
+  may: z.enum(["propose_only", "open_pull_requests", "merge"]).optional(),
   asks: z.string().trim().min(1).max(120).optional(),
 });
 
@@ -90,7 +90,7 @@ const MUST: Record<string, string> = {
   "limits.a_day": "must be an amount in dollars, such as 25 or $25",
   "limits.a_month": "must be an amount in dollars, such as 300 or $300",
   "limits.an_item": "must be an amount in dollars, such as 4 or $4",
-  may: "must be propose_only or open_pull_requests",
+  may: "must be propose_only, open_pull_requests or merge",
   asks: "must be the name of one person of the project on Sensei, or their id",
 };
 
@@ -133,14 +133,6 @@ function fromIssue(issue: z.core.$ZodIssue, raw: unknown, at: (path: Path, key?:
       line: at(path, key),
       sentence: `Genba does not know \`${key}\` ${path.length === 0 ? "in a line" : `in ${label(path)}`}. Remove it, or check how it is written.`,
     }));
-  }
-  if (path.join(".") === "may" && valueAt(raw, path) === "merge") {
-    return [
-      {
-        line: at(path),
-        sentence: "Merging is not in this version of Genba. Write open_pull_requests: the line opens it and a person merges.",
-      },
-    ];
   }
   const must = MUST[path.map((part) => (typeof part === "number" ? "*" : part)).join(".").replace(/(input|output)\.[^.]+$/, "$1.*")];
   const missing = valueAt(raw, path) === undefined;

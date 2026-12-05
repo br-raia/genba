@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import type { LevelNumbers, PausedBy, TryEstimate } from "../shared/api.js";
 import type { May } from "../shared/lines.js";
-import { LEVELS_KEPT, OFFER_AFTER, OFFER_AFTER_LEAST, OFFER_AFTER_MOST, STOPS_KEPT, type Level } from "../shared/rules.js";
+import { LEVELS_KEPT, OFFER_AFTER, OFFER_AFTER_LEAST, OFFER_AFTER_MOST, REVERTS_KEPT, STOPS_KEPT, type Level } from "../shared/rules.js";
 import type { Compiled, CompiledStart, StationRef } from "../lines/compile.js";
 import { appendLine, onlyOwner, OWNER_FILE, OWNER_FOLDER, readJson, readLines, writeJson } from "./files.js";
 
@@ -75,8 +75,36 @@ export interface LevelChange {
   at: string;
   from: Level | null;
   to: Level;
-  by: "offer" | "person" | "file";
+  /** `revert`: Genba lowered the line because a change it made was reverted. */
+  by: "offer" | "person" | "file" | "revert";
   numbers: LevelNumbers | null;
+  /** For `revert`: the number of the item whose change was reverted, as `#482` is said. Null when it has none. */
+  item?: string | null;
+}
+
+/** One change of a line that was reverted, as Genba counted it. Each is counted once, by the item's id. */
+export interface RevertRecord {
+  /** The item's run on Sensei. */
+  run: string;
+  /** How the item is named on a page: `#482`. */
+  ref: string;
+  /** When Sensei says it was reverted, and when Genba saw it. */
+  at: string | null;
+  seen_at: string;
+  /** True when this one lowered the line. */
+  lowered: boolean;
+}
+
+/** A line a revert holds below the top step, until a person raises it again. */
+export interface HeldRecord {
+  at: string;
+  /** The item whose change was reverted. */
+  run: string;
+  ref: string;
+  from: Level;
+  to: Level;
+  /** The line's numbers when it was lowered, before the count started again. Left out by an older Genba. */
+  numbers?: LevelNumbers | null;
 }
 
 export interface LineRecord {
@@ -102,6 +130,10 @@ export interface LineRecord {
   offers_made?: number;
   /** What the line was allowed and why, oldest first. */
   levels?: LevelChange[];
+  /** The line's changes that were reverted, oldest first. An id that is here is not counted or acted on again. */
+  reverts?: RevertRecord[];
+  /** Set while a revert holds the line below the top step. A person raising the line again takes it away. */
+  held?: HeldRecord | null;
 }
 
 export interface TryRecord {
@@ -344,6 +376,7 @@ export class DataFolder {
       const next = { ...before, ...change };
       if (next.stops) next.stops = next.stops.slice(-STOPS_KEPT);
       if (next.levels) next.levels = next.levels.slice(-LEVELS_KEPT);
+      if (next.reverts) next.reverts = next.reverts.slice(-REVERTS_KEPT);
       state.lines[id] = next;
       return next;
     });

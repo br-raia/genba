@@ -67,6 +67,15 @@ A batch of events also carries Genba's version and an install id. The install id
 | `level.declined` | A person declined an offer. | `from`, `to`, `waited_s` |
 | `level.lowered` | A person lowered what a line may do. | `from`, `to` |
 | `level.raised` | A person stepped a line up from only proposing. | `from`, `to` |
+| `level.merge_set` | A line was set to offer the merge of its pull requests. | `from` (the level before), `by` (offer, person or file) |
+| `level.lowered_by_revert` | A merged change of a line was reverted, and Genba lowered the line from offering merges. | `from`, `to` |
+| `merge.allowed` | A person allowed a merge. | `of` (change or revert), `again` (whether an earlier allowance had lapsed, been refused or taken back), `already` (whether somebody had allowed it already) |
+| `merge.taken_back` | A person took an allowance back before GitHub merged. | `of`, `waited_s` (how long it had waited) |
+| `merge.merged` | Genba saw that GitHub merged what a person allowed, at the press or later. | `of`, `waited_s` (from the allowance to the merge) |
+| `merge.refused` | Genba saw that GitHub refused a merge a person allowed, at the press or later. | `of` (never GitHub's words) |
+| `merge.lapsed` | Genba saw that an allowance ended before GitHub merged. | `of`, `because` (the code Sensei gave for why it ended, or that it gave none; never Sensei's or GitHub's words) |
+| `revert.asked` | A person asked for the pull request that reverts a merged change. | `already` (whether one was open already) |
+| `revert.seen` | Genba saw that a merged change was reverted. Once for each change. | `asked_here` (whether it was asked for through Sensei), `lowered` (whether the line was lowered for it) |
 | `command.used` | A command was run in a terminal. | `command` (its name from Genba's own list, such as push or may.accept, never what was typed after it), `ok` (whether it went through) |
 | `line.tried` | A try started or finished. | `phase`, `items`, `would_open`, `stopped`, `failed` (how many), `usd`, `seconds` |
 | `item.sent` | An item was sent by hand. | `by` |

@@ -13,6 +13,7 @@ import { needsYouKey } from "../lib/keys.js";
 import { to, type Route } from "../lib/route.js";
 import { Cannot, Dialog, Loading, PageProblem, ProblemLine, Seg } from "../ui.js";
 import { AskButton, AskedLine } from "./Ask.js";
+import { ItemMerge } from "./Merge.js";
 import { AnswerButtons, ChangeCard, Checked, FateLine, Journey, QuestionWords, type Pressed } from "./parts.js";
 
 type ItemRoute = Extract<Route, { page: "item" }>;
@@ -331,6 +332,7 @@ export function ItemPage({ route }: { route: ItemRoute }) {
               {found.read_at !== null && <span className="mute end">read {moment(found.read_at, now)}</span>}
             </div>
           </div>
+          <ItemMerge item={found} />
           <div className="three">
             <div className="card">
               <Checked item={found} most={4} />

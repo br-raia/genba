@@ -136,7 +136,7 @@ the note. `docs/telemetry.md` has the fields.
 ## The demo
 
 The demo's account has a few made-up people: some who can answer, one who
-cannot, one with no name. On the floor with three lines, #485 of "Issues to
+cannot, one with no name. On the floor with four lines, #485 of "Issues to
 pull requests" waits at Triage and was handed to Dara Okafor four minutes
 before the demo opens, so the state is seen right away, at any hour.
 `npm run shots` takes the pictures of it.

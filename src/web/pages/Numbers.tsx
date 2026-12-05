@@ -308,6 +308,11 @@ function PullRequests({ numbers, days }: { numbers: NumbersResponse; days: Days 
               </span>
             ))}
           </div>
+          {fates.reverted !== null && fates.reverted > 0 && (
+            <p className="mute small" data-reverted>
+              {fates.reverted === 1 ? "1 merged change was reverted." : `${fates.reverted} merged changes were reverted.`}
+            </p>
+          )}
           {fates.checks_failing > 0 && <p className="mute small">{fates.checks_failing === 1 ? "1 open one has failing checks." : `${fates.checks_failing} open ones have failing checks.`}</p>}
           {lines.length > 1 && (
             <div className="fls">

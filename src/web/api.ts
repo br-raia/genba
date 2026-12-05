@@ -12,6 +12,8 @@ export class ApiProblem extends Error {
     sentence: string,
     /** For a line's text that could not be saved: what is wrong, and on which line. */
     readonly problems: Problem[] = [],
+    /** What Sensei said itself, with GitHub's words in it. Other people's text. */
+    readonly said: string | null = null,
   ) {
     super(sentence);
   }
@@ -42,7 +44,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   if (!response.ok) {
     const error = (answer as ApiError | null)?.error;
     if (error && SIGNED_OUT.includes(error.code) && path !== "/api/session") window.dispatchEvent(new Event(SESSION_ENDED));
-    throw new ApiProblem(error?.code ?? "genba_problem", error?.sentence ?? "Genba had a problem of its own. Try again.", error?.problems ?? []);
+    throw new ApiProblem(error?.code ?? "genba_problem", error?.sentence ?? "Genba had a problem of its own. Try again.", error?.problems ?? [], error?.said ?? null);
   }
   return answer as T;
 }

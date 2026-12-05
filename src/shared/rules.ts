@@ -18,9 +18,15 @@ export const RECENT_ITEMS = 60;
 /** How many stops and how many level changes of a line are kept. */
 export const STOPS_KEPT = 20;
 export const LEVELS_KEPT = 50;
+/** How many of a line's changes that were reverted are kept, so each is counted once. */
+export const REVERTS_KEPT = 200;
 
-/** What a line may do by itself, lowest first. Merging is not a level. */
-export const LEVELS = ["proposes", "asks", "draft", "opens"] as const;
+/**
+ * What a line may do, lowest first. On the last step the line still only
+ * opens the pull request: what is added is that its merge is offered to a
+ * person in Needs you. A line never merges by itself.
+ */
+export const LEVELS = ["proposes", "asks", "draft", "opens", "merge"] as const;
 export type Level = (typeof LEVELS)[number];
 
 export interface LevelWords {
@@ -58,6 +64,12 @@ export const LEVEL_WORDS: Record<Level, LevelWords> = {
     sentence: "It pushes the change and opens a pull request that is ready for review.",
     on_sensei: "The pull request opens ready for review, and nobody is asked first.",
   },
+  merge: {
+    id: "merge",
+    name: "Offers the merge",
+    sentence: "It opens the pull request, and the merge is offered in Needs you. GitHub merges it once a person allows it and its checks pass. The line never merges by itself.",
+    on_sensei: "Nothing changes on Sensei: the pull request opens as before, and Genba offers its merge to a person.",
+  },
 };
 
 export const isLevel = (value: unknown): value is Level => typeof value === "string" && (LEVELS as readonly string[]).includes(value);
@@ -72,10 +84,15 @@ export function compareLevels(a: Level, b: Level): number {
   return LEVELS.indexOf(a) - LEVELS.indexOf(b);
 }
 
-/** The rule of an offer, as a page says it. */
-export function offerRule(after: number): string {
+/** The rule of an offer, as a page says it. The last step is earned by what people merged. */
+export function offerRule(after: number, to?: Level | null): string {
+  if (to === "merge") return `Offered after ${after} pull requests in a row were merged by a person, with none reverted.`;
   return `Offered after ${after} items in a row came out without a correction.`;
 }
+
+/** What a revert does to a line, as a page says it. */
+export const REVERT_RULE =
+  "When a change this line made is reverted, the line goes back to opening pull requests, and its merges are no longer offered. Genba applies this when it is open and reads Sensei.";
 
 /** The rule of a stop, as a page says it. */
 export const STOP_RULE =

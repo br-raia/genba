@@ -19,7 +19,7 @@ import { lineAgent } from "../lines/names.js";
 import { notSignedIn, Refusal } from "../refusal.js";
 import { NOTHING_KNOWN, type Have } from "../sensei/abilities.js";
 import type { SenseiClient } from "../sensei/client.js";
-import type { Agent, Me, Rule, Source } from "../sensei/types.js";
+import type { Agent, Me, Repo, Rule, Source } from "../sensei/types.js";
 import type { Env } from "../signin/config.js";
 import { Telemetry } from "../telemetry/telemetry.js";
 import { Hub } from "./hub.js";
@@ -87,6 +87,8 @@ export class Context {
     schedules: null,
     sources: null,
   };
+  /** The repositories as Sensei lists them, read for one thing: whether merging is switched on for each. Null: not read. */
+  repos: Repo[] | null = null;
   /** The account's people, as last read. Null: not read, or Sensei has no such list. */
   people: KeptPeople | null = null;
   /** Names Sensei gave for people its list does not hold: the few asked from here beyond the 200 listed. Bounded. */

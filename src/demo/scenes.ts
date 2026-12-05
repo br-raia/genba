@@ -2,13 +2,15 @@
  * The made-up floors `genba --demo` shows. Everything here is invented:
  * the repositories, the issues, the lines and what happened on them.
  *
- * `floor` is three lines on one repository, as on the first design screen.
+ * `floor` is four lines on one repository: the three of the first design
+ * screen, and one whose merges a person allows.
  * `many` is seventeen lines over four repositories.
  * `first` is the first run: no sign-in yet and no lines, with issues that wait.
  * `team` is the floor on a server: people sign in, and each may do what their role allows.
  */
 import { parseDocument, stringify } from "yaml";
 import type { ShapeId } from "../shared/api.js";
+import { levelText } from "../lines/levels.js";
 import { shapeText } from "../lines/shapes.js";
 
 export type SceneName = "floor" | "many" | "first" | "team";
@@ -40,6 +42,17 @@ export interface SceneLine {
   steady?: boolean;
   /** True: one of its pull requests was closed without merging, and one has failing checks. */
   fates?: boolean;
+  /**
+   * Set on a line that may merge. `shown`: its newest pull requests wait to
+   * be allowed, wait for their checks, were refused or lapsed, and one
+   * merged change is being reverted. `lowered`: one of its changes was
+   * reverted, so Genba lowers the line when it opens.
+   */
+  merges?: "shown" | "lowered";
+  /** The titles of its made-up issues, when the usual ones do not fit the line. */
+  titles?: readonly string[];
+  /** True: its station opens the pull request ready for review, not as a draft. A line that may merge does too. */
+  opens?: boolean;
 }
 
 /** A question that was handed to someone else before the demo opens: to whom, how long ago, and the note that went with it. */
@@ -86,6 +99,8 @@ export interface SceneIssue {
 export interface Scene {
   name: SceneName;
   repos: string[];
+  /** Repositories an admin switched merging on for, in Sensei. A merge can be allowed only there. */
+  merging?: string[];
   /** Repositories connected with a token: Sensei can read them, and nothing starts there. */
   token_repos?: string[];
   lines: SceneLine[];
@@ -147,7 +162,7 @@ function customText(line: Custom): string {
 
 const idOf = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
 
-type Rest = Pick<SceneLine, "mood" | "week" | "waits" | "asks" | "fails_with" | "steady" | "fates">;
+type Rest = Pick<SceneLine, "mood" | "week" | "waits" | "asks" | "fails_with" | "steady" | "fates" | "merges" | "titles" | "opens">;
 
 function shaped(id: string, shape: ShapeId, name: string, repo: string, label: string, rest: Rest): SceneLine {
   const stations = { "fix-it": ["triage", "build"], "reproduce-first": ["reproduce", "fix"], "only-sort": ["triage", null] }[shape];
@@ -164,9 +179,11 @@ function shaped(id: string, shape: ShapeId, name: string, repo: string, label: s
 }
 
 function custom(id: string, line: Custom, rest: Rest): SceneLine {
+  const text = rest.merges || rest.opens ? levelText(customText(line), "opens") : customText(line);
   return {
     id,
-    text: customText(line),
+    // A line that may merge says so in its file. The rest of the file is that of a line that opens pull requests.
+    text: rest.merges ? levelText(text, "merge") : text,
     repo: line.repo,
     label: line.label,
     first: idOf(line.first.name),
@@ -219,6 +236,47 @@ function direct(id: string, name: string, repo: string, label: string, finds: st
   );
 }
 
+/** Titles of made-up issues that ask for a dependency to be updated. */
+const UPDATES: readonly string[] = [
+  "Update the date library to 4.2",
+  "Update the test runner to 3.1",
+  "Update the http client to 2.8",
+  "Update the csv parser to 5.0",
+  "Update the lint rules to 9.4",
+  "Update the pdf writer to 1.12",
+  "Update the image resizer to 0.9",
+  "Update the yaml reader to 2.6",
+  "Update the queue client to 7.3",
+  "Update the markdown renderer to 14.1",
+  "Update the logger to 6.2",
+  "Update the router to 4.5",
+  "Update the form checker to 3.9",
+  "Update the chart drawer to 11.0",
+  "Update the mail sender to 6.10",
+  "Update the cache client to 5.4",
+  "Update the date picker to 8.2",
+  "Update the table sorter to 2.3",
+  "Update the file uploader to 1.7",
+  "Update the search index to 4.0",
+  "Update the build tool to 7.1",
+  "Update the type checker to 5.9",
+  "Update the icon set to 3.0",
+  "Update the money rounding to 2.2",
+];
+
+/** Updates one dependency an issue names. Its pull requests are small, so it is a line whose merges a person allows here. */
+function updates(id: string, repo: string, rest: Rest): SceneLine {
+  return direct(
+    id,
+    "Dependency updates",
+    repo,
+    "deps",
+    "Read which dependency is to be updated, and hand on its old and new version.",
+    "Update the dependency and change the code its new version needs.",
+    { titles: UPDATES, ...rest },
+  );
+}
+
 // ---------------------------------------------------------------- the scenes
 
 const WHY_CHECKS_FAIL = "The tests could not start: installing the dependencies failed with exit code 1.";
@@ -227,6 +285,7 @@ function floorScene(): Scene {
   return {
     name: "floor",
     repos: ["acme/app"],
+    merging: ["acme/app"],
     people: DEMO_PEOPLE,
     lines: [
       shaped("issues-to-prs", "fix-it", "Issues to pull requests", "acme/app", "genba", {
@@ -249,6 +308,8 @@ function floorScene(): Scene {
         steady: true,
       }),
       checks("fix-failing-checks", "acme/app", { mood: "stopped", week: [3, 4, 2, 3, 1, 0, 0], fails_with: WHY_CHECKS_FAIL }),
+      // It comes last, so the three lines before it are as they were before there was merging.
+      updates("dependency-updates", "acme/app", { mood: "flowing", week: [1, 2, 1, 2, 2, 3, 4], merges: "shown" }),
     ],
   };
 }
@@ -284,15 +345,16 @@ function asking(line: SceneLine, who: string, station?: string): SceneLine {
  */
 function teamScene(): Scene {
   const floor = floorScene();
-  const [issues, bugs, checks] = floor.lines;
+  const [issues, bugs, checks, updates] = floor.lines;
   // Nobody handed the question on before the demo opens: the line's file does it.
   const unhanded = { ...issues, asks: issues.asks ? { ...issues.asks, handed: undefined } : undefined };
   return {
     name: "team",
     repos: floor.repos,
+    merging: floor.merging,
     people: TEAM_PEOPLE,
     server: true,
-    lines: [asking(unhanded, "Dara Okafor"), asking(bugs, "Kofi Mensah", "Review"), asking(checks, "Dara Okafor")],
+    lines: [asking(unhanded, "Dara Okafor"), asking(bugs, "Kofi Mensah", "Review"), asking(checks, "Dara Okafor"), updates],
   };
 }
 
@@ -301,6 +363,8 @@ function manyScene(): Scene {
   return {
     name: "many",
     repos: ["acme/app", "acme/web", "acme/billing", "acme/docs"],
+    // Merging is switched on for two of the four, so a line on each side of that is there to see.
+    merging: ["acme/web", "acme/billing"],
     people: DEMO_PEOPLE,
     lines: [
       // Three need someone.
@@ -333,10 +397,13 @@ function manyScene(): Scene {
       direct("web-accessibility-fixes", "Accessibility fixes", "acme/web", "a11y", "Read which element fails which rule, and hand on where it is.", "Fix the element so the rule passes, and change nothing else on the page.", flowing([2, 1, 2, 3, 2, 2, 3])),
       checks("web-fix-failing-checks", "acme/web", flowing([1, 2, 1, 3, 2, 3, 4])),
       direct("web-visual-checks", "Visual checks", "acme/web", "visual", "Read which screen changed, and hand on what differs from before.", "Fix what made the screen change, unless the issue says the change was wanted.", flowing([1, 1, 2, 1, 2, 2, 2])),
-      direct("web-translations", "Translations", "acme/web", "i18n", "Read which texts lack a translation, and hand on their keys.", "Add the missing translations, keeping the placeholders as they are.", flowing([3, 4, 2, 4, 5, 3, 5])),
+      // It may merge, and one of its changes was reverted: Genba lowers it when it opens.
+      direct("web-translations", "Translations", "acme/web", "i18n", "Read which texts lack a translation, and hand on their keys.", "Add the missing translations, keeping the placeholders as they are.", { ...flowing([3, 4, 2, 4, 5, 3, 5]), merges: "lowered" }),
       shaped("billing-bugs-reproduced", "reproduce-first", "Bugs, reproduced first", "acme/billing", "bug", flowing([2, 2, 3, 2, 4, 3, 4])),
-      direct("billing-dependency-updates", "Dependency updates", "acme/billing", "deps", "Read which dependency is to be updated, and hand on its old and new version.", "Update the dependency and change the code its new version needs.", flowing([1, 0, 2, 1, 1, 2, 2])),
-      direct("billing-missing-tests", "Missing tests", "acme/billing", "tests", "Read which behaviour has no test, and hand on where it is.", "Write tests for the behaviour as it is now. Do not change the behaviour.", flowing([2, 3, 1, 2, 3, 2, 3])),
+      // It may merge: its newest pull requests wait for a person to allow them.
+      updates("billing-dependency-updates", "acme/billing", { ...flowing([1, 0, 2, 1, 1, 2, 2]), merges: "shown" }),
+      // People merged what it opened and reverted none, so it is on its way to an offer of the top step.
+      direct("billing-missing-tests", "Missing tests", "acme/billing", "tests", "Read which behaviour has no test, and hand on where it is.", "Write tests for the behaviour as it is now. Do not change the behaviour.", { ...flowing([2, 3, 1, 2, 3, 2, 3]), steady: true, opens: true }),
       direct("docs-broken-links", "Broken links", "acme/docs", "links", "Read which link is broken, and hand on the page it is on.", "Point the link at the right page, or remove it when there is none.", flowing([5, 6, 4, 7, 6, 8, 8])),
 
       // Two are quiet.

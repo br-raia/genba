@@ -594,6 +594,10 @@ describe("the three levels", () => {
     "GET /api/lines/:line/level/plan": "change",
     "POST /api/lines/:line/level": "change",
     "POST /api/lines/:line/offer/decline": "change",
+    // The top step, where the merge is offered, is one a developer may set too.
+    "GET /api/lines/:line/merge-level/plan": "answer",
+    "POST /api/lines/:line/merge-level": "answer",
+    "POST /api/lines/:line/merge-level/decline": "answer",
     "GET /api/tries/:id": "see",
     "POST /api/stop-all": "change",
     "GET /api/items": "see",
@@ -605,6 +609,11 @@ describe("the three levels", () => {
     "POST /api/items/:id/say": "answer",
     "POST /api/items/:id/cancel": "answer",
     "POST /api/items/:id/outcome": "answer",
+    // Allowing a merge, taking the allowance back, and asking for a revert: an admin or a developer, never a viewer.
+    "GET /api/items/:id/merge": "answer",
+    "POST /api/items/:id/merge": "answer",
+    "DELETE /api/items/:id/merge": "answer",
+    "POST /api/items/:id/revert": "answer",
     "GET /api/needs-you": "see",
     "GET /api/numbers": "see",
     "GET /api/sources": "see",

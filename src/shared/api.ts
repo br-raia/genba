@@ -23,6 +23,8 @@ export interface ApiError {
     sentence: string;
     /** For a line's file that could not be read. */
     problems?: Problem[];
+    /** What Sensei said itself, with GitHub's words in it, cut. Other people's text: shown apart from the sentence. */
+    said?: string;
   };
 }
 
@@ -101,7 +103,7 @@ export interface SignedIn extends Done {
 
 // ---------------------------------------------------------------- abilities
 
-export type AbilityId = "step_policy" | "sources" | "rules" | "whoami" | "pull_request_fate" | "usage_events" | "ask_someone";
+export type AbilityId = "step_policy" | "sources" | "rules" | "whoami" | "pull_request_fate" | "usage_events" | "ask_someone" | "merge";
 
 export interface Ability {
   id: AbilityId;
@@ -254,6 +256,113 @@ export interface PullRequestView {
   sentence: string;
 }
 
+/** Where the merge of a pull request stands. `none`: nobody allowed it yet. `not_known`: Sensei says a word this Genba does not know. */
+export type MergeState = "none" | "waiting" | "merged" | "refused" | "lapsed" | "taken_back" | "not_known";
+
+/**
+ * The merge of an item's pull request, or of the pull request that takes
+ * its change back: what it is, where it stands, and what this person can
+ * do about it. A person allows each merge. GitHub does it once its checks
+ * pass. Nothing here merges by itself.
+ */
+export interface MergeView {
+  /** `change`: the item's own pull request. `revert`: the one that reverts it. */
+  of: "change" | "revert";
+  pull: {
+    url: string;
+    number: number | null;
+    /** The branch the change is on. Null when Genba has not read it. */
+    branch: string | null;
+    /** The branch it merges into, as Sensei read it from GitHub for the card that is open. Null until then. Other people's text. */
+    base: string | null;
+    /** Whether it is a draft, read the same way. Null until then. */
+    draft: boolean | null;
+    checks: PullRequestView["checks"];
+    /** The checks in words: `Its checks pass.` */
+    checks_words: string;
+  };
+  state: MergeState;
+  /** The state in a word or three, to put beside its picture. */
+  word: string;
+  /** Where it stands, in one sentence. */
+  sentence: string;
+  /** Who allowed it, by name. Null: nobody yet, or Sensei gave no name. Other people's text. */
+  allowed_by: string | null;
+  /** True when the person looking is the one who allowed it. */
+  by_you: boolean;
+  allowed_at: string | null;
+  /** While it waits: when the allowance ends by itself. */
+  ends_at: string | null;
+  merged_at: string | null;
+  /**
+   * Why it lapsed or was refused, as Sensei's code: `expired`, `head_moved`,
+   * `sensei_pushed`, `closed`, `base_changed`, `repository`, `person` or
+   * `github`. Null when it did neither, or Sensei sent no code. The
+   * sentence is written from this, never from the words of `why`.
+   */
+  because: string | null;
+  /** GitHub's words when it refused, or Sensei's on why the allowance ended. Cut short. Other people's text. */
+  why: string | null;
+  /** All of it, when `why` was cut. */
+  why_whole: string | null;
+  /** The commit, by its short name: the one that was allowed, or the head as it was read for the card that is open. */
+  commit: string | null;
+  /**
+   * What allowing would allow at this moment, read from Sensei for the one
+   * card that is open (`GET /api/items/:id/merge`). Null in a list, and
+   * where this person could not allow it anyway.
+   */
+  now: MergeNowView | null;
+  /** What happens when it is allowed, as a few short lines. Empty when it cannot be allowed. */
+  will: string[];
+  /** `allow`: this person can allow it, as far as Genba knows without asking Sensei. With `now`, only when Sensei says it can be allowed now. */
+  can: { allow: boolean; take_back: boolean };
+  /** Why nobody can allow it here now: this Sensei cannot merge, or the repository is not switched on. Null when someone can. */
+  not_possible: string | null;
+  /** On a server: set when it is not this person's to allow. The words for who can. */
+  for_other?: string;
+}
+
+/** What allowing a merge would allow at this moment, as Sensei read the pull request from GitHub. */
+export interface MergeNowView {
+  /** `yes`: it can be allowed. `no`: Sensei says it cannot, and `why` says what to do. `not_read`: Sensei did not say, so nothing is known and nothing is allowed from here. */
+  can: "yes" | "no" | "not_read";
+  /** Sensei's code when it cannot. */
+  code: string | null;
+  /** When it cannot, or was not read: one sentence a person can act on. */
+  why: string | null;
+  /** The head commit in full. The page sends it back when the person allows, so Sensei allows nothing if the pull request moved. */
+  sha: string | null;
+  /** How GitHub will merge it. `rebase` writes no merge commit, so no name. Null when not read. */
+  method: "squash" | "merge" | "rebase" | null;
+  read_at: string;
+}
+
+/** `GET /api/items/:id/merge?of=change|revert` */
+export interface MergeLooked {
+  /** The merge with `now` filled in. Null when the item has no such pull request. */
+  merge: MergeView | null;
+}
+
+/** Whether an item's merged change was reverted. */
+export interface RevertView {
+  /** `none`: it stands. `proposed`: a pull request that reverts it is open. `done`: it is gone from the default branch. */
+  state: "none" | "proposed" | "done" | "not_known";
+  word: string;
+  sentence: string;
+  /** The pull request that reverts it. */
+  pull: { url: string; number: number | null } | null;
+  /** Who asked for it through Sensei, by name. Null when Sensei only saw it, or gave no name. */
+  asked_by: string | null;
+  at: string | null;
+  /** The merge of the pull request that reverts it, while one is open. */
+  merge: MergeView | null;
+  /** `ask`: this person can ask Sensei to open the pull request that reverts the change. */
+  can: { ask: boolean };
+  not_possible: string | null;
+  for_other?: string;
+}
+
 /** `GET /api/items/:id` */
 export interface ItemDetail extends ItemBrief {
   line_name: string;
@@ -275,6 +384,24 @@ export interface ItemDetail extends ItemBrief {
   waits_for: WaitsFor | null;
   /** `ask`: its question can be handed to someone else. False on a Sensei without that. */
   can: { answer: boolean; ask: boolean; say: boolean; cancel: boolean; say_outcome: boolean };
+  /** The merge of its pull request. Null when its line does not offer merges and nobody allowed one. */
+  merge: MergeView | null;
+  /** Whether its change was reverted, once it is merged. Null when that cannot be said or done here. */
+  revert: RevertView | null;
+}
+
+/** `POST /api/items/:id/merge` */
+export interface MergeRequest {
+  /** Left out: the item's own pull request. `revert`: the one that reverts it. */
+  of?: "change" | "revert";
+  /** The head commit the person was shown, in full, as `now.sha` gave it. Sensei allows nothing when the pull request moved past it. */
+  sha?: string;
+}
+
+/** What allowing a merge, taking an allowance back, and asking for a revert answer. */
+export interface MergeDone extends ItemDone {
+  merge: MergeView | null;
+  revert: RevertView | null;
 }
 
 /** One person who can be asked. There is never an address in it. */
@@ -464,6 +591,8 @@ export interface LevelNumbers {
   merged: number | null;
   closed: number | null;
   open: number | null;
+  /** Of those merged: how many were reverted. Null when this Sensei does not say. Left out by an older Genba. */
+  reverted?: number | null;
 }
 
 /** An offer to let a line do more. Nothing changes until a person accepts it. */
@@ -493,8 +622,8 @@ export interface LevelChangeView {
   at: string;
   from: Level | null;
   to: Level;
-  /** Who changed it: an offer a person accepted, a person, or a change to the file. */
-  by: "offer" | "person" | "file";
+  /** Who changed it: an offer a person accepted, a person, a change to the file, or Genba after a change was reverted. */
+  by: "offer" | "person" | "file" | "revert";
   sentence: string;
   numbers: LevelNumbers | null;
 }
@@ -515,6 +644,12 @@ export interface LevelView {
   locked: string | null;
   /** What the line was allowed and why, newest first. */
   history: LevelChangeView[];
+  /** Set while a revert holds the line below the top step: when, why, who can raise it again, and the line's numbers when it was lowered. */
+  lowered: { at: string; sentence: string; who: string; item: { id: string; ref: string }; numbers: LevelNumbers | null } | null;
+  /** One line about merging on this line, where there is something to say: this Sensei cannot merge, or the repository is not switched on. */
+  merge_note: string | null;
+  /** How many of this line's changes were reverted, of those Genba counted. */
+  reverts: number;
 }
 
 /** `GET /api/lines/:line/level/plan?to=` */
@@ -565,6 +700,10 @@ export interface FloorLine {
   needs: { item: ItemBrief | null; station: string | null; since: string | null; sentence: string; for_you: boolean } | null;
   /** What is wrong in the line's file. A line with problems cannot be turned on. */
   problems: Problem[];
+  /** The merges of this line that wait for a person to allow them. Null when there is none. */
+  merges: { to_allow: number; first: string; since: string | null; sentence: string; for_other?: string } | null;
+  /** Set while a revert holds the line below offering merges: why, in one sentence. */
+  lowered: string | null;
 }
 
 export type FloorCounts = Record<LineState | "all", number>;
@@ -825,6 +964,20 @@ export type Need =
       offer: OfferView;
       /** On a server: set when it is not yours to act on. */
       for_other?: string;
+    }
+  | {
+      kind: "merge";
+      /** `merge:` or `revert:` and the item's id. */
+      id: string;
+      line: string;
+      line_name: string;
+      since: string | null;
+      sentence: string;
+      dots: Dot[];
+      item: ItemBrief;
+      merge: MergeView;
+      /** On a server: set when it is not yours to allow. */
+      for_other?: string;
     };
 
 /** `GET /api/needs-you` */
@@ -887,8 +1040,10 @@ export interface NumbersResponse {
     checks_failing: number;
     /** Opened, and Sensei has not said what became of it. */
     not_known: number;
+    /** Of those merged: reverted afterwards. Null when this Sensei does not say. */
+    reverted: number | null;
     /** The lines that opened the most, a few. */
-    lines: { id: string; name: string; opened: number; merged: number; closed: number; open: number; checks_failing: number; not_known: number }[];
+    lines: { id: string; name: string; opened: number; merged: number; closed: number; open: number; checks_failing: number; not_known: number; reverted: number }[];
     /** How many more lines opened one and are not listed. */
     more_lines: number;
     sentence: string;

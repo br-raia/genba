@@ -81,19 +81,21 @@ export function compile(line: Line, sensei: CompileFor): Compiled {
     steps,
   };
 
+  // Toward Sensei a line that may merge is one that opens pull requests: the merge is offered in Genba.
+  const opens = line.may !== "propose_only";
   const asksPerson = line.stations.some((station) => station.kind === "person");
   if (!sensei.step_policy && changes.length > 0) {
     notes.push(
-      line.may === "open_pull_requests"
+      opens
         ? "This Sensei cannot give a station its own rules yet. Pull requests open ready for review and do not close the issue."
         : "This Sensei cannot give a station its own rules yet.",
     );
-    if (changes.length > 1 && line.may === "open_pull_requests") {
+    if (changes.length > 1 && opens) {
       notes.push("Each station that changes the repository opens a pull request of its own, because none can be told to work on another's.");
     }
     if (asksPerson) notes.push("A person is asked only about items sent by hand, because only a request can ask for it.");
   }
-  if (sensei.step_policy && changes.length > 1 && line.may === "open_pull_requests") {
+  if (sensei.step_policy && changes.length > 1 && opens) {
     notes.push(
       `A try stops after ${changes[0].name}: the next change works on the first one's pull request, and a try opens none.`,
     );
@@ -103,6 +105,10 @@ export function compile(line: Line, sensei: CompileFor): Compiled {
     notes.push(`While this line may only propose, ${changes[1].name} starts from the repository as it is, not from what ${changes[0].name} changed.`);
   }
 
+  if (line.may === "merge" && changes.length > 0) {
+    notes.push("The merge of each pull request is offered in Needs you. A person allows it, and GitHub merges it once its checks pass. Sensei is told nothing new: the line opens pull requests as before.");
+  }
+
   const start = startOf(line, parent, changes.length > 0, notes);
   const request = {
     dry_run: line.may === "propose_only",
@@ -110,7 +116,8 @@ export function compile(line: Line, sensei: CompileFor): Compiled {
     budget_usd: line.limits.an_item,
   };
   const digest = createHash("sha256")
-    .update(JSON.stringify({ agents: [...agents, definition], start, request }))
+    // `may: merge` changes nothing on Sensei, and is still a change to the line: the digest tells the two apart.
+    .update(JSON.stringify({ agents: [...agents, definition], start, request, ...(line.may === "merge" ? { may: "merge" } : {}) }))
     .digest("hex")
     .slice(0, 16);
 

@@ -12,6 +12,7 @@ import type { AddressInfo } from "node:net";
 import type { FetchLike, FetchResponse } from "@senselab-ai/sensei";
 import type { Agent, Definition, Repo } from "../sensei/types.js";
 import { check } from "./definitions.js";
+import { Merging } from "./merge.js";
 import { OAuth, WRITER_ROLES } from "./oauth.js";
 import { publicName, Refused, Runs } from "./runs.js";
 import { Rules } from "./rules.js";
@@ -76,6 +77,8 @@ export class FakeSensei {
   readonly schedules: Schedules;
   /** The sign-in: clients, grants and the consent page. */
   readonly oauth: OAuth;
+  /** Merging and reverts: the switch on a repository, and what GitHub does meanwhile. */
+  readonly merging: Merging;
   /** Every call that came with a key, newest last, with whose key it was. */
   readonly calls: SeenCall[] = [];
   /** The usage events it kept, by id. */
@@ -102,6 +105,7 @@ export class FakeSensei {
     this.rules = new Rules(this.world, this.runs);
     this.schedules = new Schedules(this.world, this.runs);
     this.oauth = new OAuth(this.world);
+    this.merging = new Merging(this.world, this.runs);
     this.#routes = this.#table();
   }
 
@@ -178,7 +182,7 @@ export class FakeSensei {
    * What happens to a pull request on GitHub. `where` is `acme/app`, or the
    * pull request's address. A run shows it the next time Sensei reads it.
    */
-  pull(where: string, number: number | null, to: "merged" | "closed" | "failing" | "passed" | "missing"): Pull {
+  pull(where: string, number: number | null, to: "merged" | "closed" | "failing" | "passed" | "pending" | "missing"): Pull {
     return this.runs.movePull(number === null ? where : `https://github.com/${where}/pull/${number}`, to);
   }
 
@@ -246,7 +250,9 @@ export class FakeSensei {
 
     // A person whose role changes nothing may read with their key, and write nothing.
     const role = own ? this.world.people.find((one) => one.id === own.person)?.role : undefined;
-    if (own && call.method !== "GET" && !WRITER_ROLES.includes(role ?? "")) {
+    // The routes that allow a merge say so themselves, with a code of their own.
+    const merging = /^\/v1\/runs\/[^/]+\/(merge|revert)$/.test(call.path) && this.parts.merge;
+    if (own && call.method !== "GET" && !merging && !WRITER_ROLES.includes(role ?? "")) {
       return { status: 403, body: errorBody(403, "role_cannot_change", "This person's role cannot change anything.") };
     }
 
@@ -541,6 +547,24 @@ export class FakeSensei {
         return ok(world.public(runs.get(id)), changed ? 202 : 200);
       }],
       ["POST", `/v1/runs/${ID}/outcome`, (call, id) => ok(runs.outcome(id, body(call).outcome, body(call).note))],
+      ["GET", `/v1/runs/${ID}/merge`, (call, id) => {
+        part("merge");
+        return ok(this.merging.look(id, call.query.get("of") ?? undefined));
+      }],
+      ["POST", `/v1/runs/${ID}/merge`, (call, id) => {
+        part("merge");
+        const answer = this.merging.allow(id, body(call));
+        return ok(answer.body, answer.status);
+      }],
+      ["DELETE", `/v1/runs/${ID}/merge`, (_call, id) => {
+        part("merge");
+        return ok(this.merging.takeBack(id));
+      }],
+      ["POST", `/v1/runs/${ID}/revert`, (_call, id) => {
+        part("merge");
+        const answer = this.merging.revert(id);
+        return ok(answer.body, answer.status);
+      }],
 
       ["GET", "/v1/agents", () => list([...world.agents.keys()].map((name) => this.#agent(name, false)))],
       ["POST", "/v1/agents/check", (call) => this.#checkAgent(call.body)],
@@ -556,7 +580,7 @@ export class FakeSensei {
         return ok({ deleted: true });
       }],
 
-      ["GET", "/v1/repos", () => list(world.repos)],
+      ["GET", "/v1/repos", () => list(world.repos.map((repo) => this.merging.repo(repo)))],
 
       ["GET", "/v1/sources", () => {
         part("sources");

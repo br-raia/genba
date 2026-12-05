@@ -18,7 +18,8 @@ import {
   turnOff,
   turnOn,
 } from "../actions/lines.js";
-import { changeLevel, changeRules, declineOffer, planLevel } from "../actions/levels.js";
+import { changeLevel, changeRules, declineOffer, planLevel, planMerge } from "../actions/levels.js";
+import { allowMerge, askRevert, lookAtMerge, takeBackMerge } from "../actions/merge.js";
 import { shapeEstimate, tryLine, tryState } from "../actions/try.js";
 import { itemDetail, itemsPage } from "../floor/items.js";
 import { floor } from "../floor/lines.js";
@@ -205,6 +206,10 @@ export const ROUTES: Route[] = [
   route("GET", "/api/lines/:line/level/plan", "change", ({ engine, params, query }) => planLevel(engine, params[0], text(query, "to"))),
   route("POST", "/api/lines/:line/level", "change", ({ engine, params, body }) => changeLevel(engine, params[0], body as never)),
   route("POST", "/api/lines/:line/offer/decline", "change", ({ engine, params, body }) => declineOffer(engine, params[0], body as never)),
+  // The top step is one a developer may set too. These three do that step and no other, whatever the body says.
+  route("GET", "/api/lines/:line/merge-level/plan", "answer", ({ engine, params }) => planMerge(engine, params[0])),
+  route("POST", "/api/lines/:line/merge-level", "answer", ({ engine, params, body }) => changeLevel(engine, params[0], { ...(body as object), to: "merge" } as never, "merge")),
+  route("POST", "/api/lines/:line/merge-level/decline", "answer", ({ engine, params, body }) => declineOffer(engine, params[0], body as never, "merge")),
   route("GET", "/api/tries/:id", "see", ({ engine, params }) => tryState(engine, params[0])),
   route("POST", "/api/stop-all", "change", ({ engine }) => stopAll(engine)),
 
@@ -231,6 +236,12 @@ export const ROUTES: Route[] = [
   route("POST", "/api/items/:id/say", "answer", ({ engine, params, body }) => sayToItem(engine, params[0], body.text)),
   route("POST", "/api/items/:id/cancel", "answer", ({ engine, params }) => cancelItem(engine, params[0])),
   route("POST", "/api/items/:id/outcome", "answer", ({ engine, params, body }) => sayOutcome(engine, params[0], body as never)),
+  // A merge is allowed by a person at a page, with their own key. No command does this.
+  // The read before it goes to Sensei with the same key, so it is for the same people.
+  route("GET", "/api/items/:id/merge", "answer", ({ engine, params, query }) => lookAtMerge(engine, params[0], query.get("of") ?? undefined)),
+  route("POST", "/api/items/:id/merge", "answer", ({ engine, params, body }) => allowMerge(engine, params[0], body as never)),
+  route("DELETE", "/api/items/:id/merge", "answer", ({ engine, params }) => takeBackMerge(engine, params[0])),
+  route("POST", "/api/items/:id/revert", "answer", ({ engine, params }) => askRevert(engine, params[0])),
 
   route("GET", "/api/needs-you", "see", ({ engine, query }) => {
     const { limit, cursor } = page(query);

@@ -50,7 +50,7 @@ async function shot(page, size, name) {
 
 const api = async (address, path) => (await fetch(address + path)).json();
 
-/** The demo with three lines: most pages. */
+/** The demo with four lines: most pages. */
 async function floorPages(browser, size) {
   const stage = await startDemo("floor", 4811, { readAll: true });
   const { address } = stage;

@@ -281,7 +281,7 @@ describe("the command", () => {
     const floor = (await answer.json()) as { demo: boolean; items: { id: string }[] };
     expect(floor.demo).toBe(true);
     // Sorted: which line comes first depends on how far Genba has read by now.
-    expect(floor.items.map((line) => line.id).sort()).toEqual(["bugs-reproduced-first", "fix-failing-checks", "issues-to-prs"]);
+    expect(floor.items.map((line) => line.id).sort()).toEqual(["bugs-reproduced-first", "dependency-updates", "fix-failing-checks", "issues-to-prs"]);
     started.kill();
     expect((await started.done).code).toBe(0);
   }, 60_000);

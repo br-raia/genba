@@ -13,6 +13,7 @@ import type { Limiter } from "../sensei/limiter.js";
 import { checkKey, findSignIn, looksLikeKey, looksLikeUrl, saveKey } from "../signin/config.js";
 import { considerOffer } from "../actions/levels.js";
 import { followFiles } from "../actions/lines.js";
+import { seeRevert } from "../actions/merge.js";
 import { judgeLine } from "../actions/stops.js";
 import { GitLines, type LinesRead } from "../lines/git.js";
 import { handOn } from "../team/asks.js";
@@ -84,6 +85,7 @@ export class Engine {
     this.watcher = new Watcher(this.ctx, {
       judge: (line) => judgeLine(this, line),
       offer: (line) => considerOffer(this, line),
+      reverted: (item) => seeRevert(this, item),
       ...(options.server ? { hand: () => handOn(this) } : {}),
       ...options.watch,
     });
@@ -169,9 +171,12 @@ export class Engine {
     const ctx = this.ctx;
     if (!ctx.client || ctx.demo) return;
     const fate = ctx.have.pull_request_fate;
+    const merge = ctx.have.merge;
     const found = await detectAll(ctx.client);
     ctx.have = found.have;
+    // With no run to tell by, what a run said before still holds.
     ctx.have.pull_request_fate ??= fate;
+    ctx.have.merge ??= merge;
     // The people Sensei answered with are kept: they are not asked for twice.
     if (found.people) keepPeople(ctx, found.people);
     else ctx.people = null;

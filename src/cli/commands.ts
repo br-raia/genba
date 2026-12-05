@@ -89,12 +89,14 @@ async function needs(engine: Engine, io: Io): Promise<void> {
   const kinds = new Set<string>();
   for (const need of found.items) {
     kinds.add(need.kind);
-    io.say(`${need.kind.padEnd(5)}  ${(need.kind === "item" ? need.id : need.line).padEnd(36)}  ${need.line_name}: ${need.sentence}`);
+    io.say(`${need.kind.padEnd(5)}  ${(need.kind === "item" ? need.id : need.kind === "merge" ? need.item.id : need.line).padEnd(36)}  ${need.line_name}: ${need.sentence}`);
   }
   if (found.total > found.items.length) io.say(`And ${found.total - found.items.length} more.`);
   if (kinds.has("item")) io.say("Answer an item with: genba answer <item> approve|correct|reject [words]");
   if (kinds.has("line")) io.say("Start a line again with: genba resume <line>");
   if (kinds.has("offer")) io.say("Answer an offer with: genba may <line> accept, or genba may <line> decline");
+  // A merge is allowed by a person at a page. No command does it.
+  if (kinds.has("merge")) io.say("Allow a merge on the item's page. No command allows a merge.");
 }
 
 /** Who can be asked, and who cannot. An id is printed so that one of two people with the same name can be named. */
@@ -120,7 +122,9 @@ async function plan(engine: Engine, io: Io, id: string): Promise<Plan> {
 async function push(engine: Engine, io: Io, id: string, yes: boolean): Promise<void> {
   const found = await plan(engine, io, id);
   const line = engine.ctx.line(id);
-  if (line?.record.on && !line.record.paused && found.steps.every((step) => step.action === "keep")) return io.say("Nothing was changed.");
+  // A line set to offer its merges changes nothing on Sensei, and is still a change Genba must take.
+  const taken = line?.compiled?.digest === line?.record.pushed?.digest;
+  if (line?.record.on && !line.record.paused && taken && found.steps.every((step) => step.action === "keep")) return io.say("Nothing was changed.");
   if (!(await agreed(io, yes, "Send this to Sensei and turn the line on?"))) return io.say("Nothing was changed.");
   io.say((await turnOn(engine, id, found.digest)).sentence);
 }

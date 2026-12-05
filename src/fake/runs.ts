@@ -10,7 +10,7 @@ import { ASK_CAP, cleanNote, isPersonId, NOTE_MAX } from "../shared/ask.js";
 import { missingInput, policyProblem } from "./definitions.js";
 import { evaluate, resolve } from "./expr.js";
 import type { Kept, Pull, ScriptFile, StepScript, World } from "./world.js";
-import { PROJECT_ID, USER_ID } from "./world.js";
+import { fullSha, PROJECT_ID, USER_ID } from "./world.js";
 
 /** A person's name as Sensei answers it: none when there is none, or when it is an email address. */
 export function publicName(name: string | null): string | null {
@@ -401,6 +401,9 @@ export class Runs {
     if (working) {
       Object.assign(result, { pr_url: working.url, delivery: "pull_request_update", comment_url: `${working.url}#issuecomment-${commit}` });
       kept.pull = working.url;
+      // A new commit on a pull request: an allowance for the old one no longer holds.
+      working.head = fullSha(commit);
+      world.onPull(working, "sensei_head");
     } else if (run.policy.open_pr !== false) {
       const number = world.nextPull(where);
       const pull: Pull = {
@@ -416,6 +419,14 @@ export class Runs {
         closes: typeof run.policy.closes === "number" ? run.policy.closes : null,
         seen: null,
         read_at: null,
+        head: fullSha(commit),
+        base: "main",
+        title: typeof result.title === "string" ? result.title : null,
+        allowance: null,
+        reverted: null,
+        reverts: null,
+        conflicts: false,
+        message: null,
       };
       world.pulls.set(pull.url, pull);
       Object.assign(result, { pr_url: pull.url, delivery: "pull_request" });
@@ -434,15 +445,16 @@ export class Runs {
    * its checks fail or pass, or it is gone. A run shows it once Sensei has
    * read it again. For tests and the demo.
    */
-  movePull(url: string, to: "merged" | "closed" | "failing" | "passed" | "missing"): Pull {
+  movePull(url: string, to: "merged" | "closed" | "failing" | "passed" | "pending" | "missing"): Pull {
     const pull = this.world.pulls.get(url);
     if (!pull) throw new Error(`The fake has no pull request ${url}.`);
-    if (to === "failing" || to === "passed") pull.checks = to;
+    if (to === "failing" || to === "passed" || to === "pending") pull.checks = to;
     else {
       pull.state = to;
       if (to === "merged") pull.merged_at = this.world.clock.iso();
       if (to === "closed") pull.closed_at = this.world.clock.iso();
     }
+    this.world.onPull(pull, to === "failing" || to === "passed" || to === "pending" ? "checks" : "state");
     return pull;
   }
 

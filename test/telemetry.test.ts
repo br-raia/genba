@@ -48,6 +48,7 @@ describe("what an event holds", () => {
         "item.sent", "item.answered", "item.asked", "item.said", "item.cancelled", "item.outcome", "stop_all", "limit.changed", "shape.picked", "page.viewed", "error.shown",
         "line.stopped_itself", "level.offered", "level.accepted", "level.declined", "level.lowered", "level.raised", "command.used",
         "team.signed_in", "team.signed_out", "team.sign_in_refused", "team.level_lowered", "team.refused", "lines.read", "line.asked",
+        "level.merge_set", "level.lowered_by_revert", "merge.allowed", "merge.taken_back", "merge.merged", "merge.refused", "merge.lapsed", "revert.asked", "revert.seen",
       ].sort(),
     );
     expect(Object.keys(ALLOWED_FIELDS).sort()).toEqual([...EVENT_KINDS].sort());

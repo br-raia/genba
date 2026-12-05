@@ -78,6 +78,8 @@ interface Ready {
   from: Level;
   to: Level;
   text: string;
+  /** True when the file says this level already: only what Genba keeps changes, and nothing is sent. */
+  written: boolean;
   compiled: Compiled;
   sensei: OnSensei;
   plan: LevelPlan;
@@ -90,17 +92,20 @@ async function prepare(engine: Engine, id: string, to: unknown): Promise<Ready> 
   const line = mustLine(engine, id);
   const from = levelNow(line);
   if (!from) throw new Refusal("no_levels", "This line changes no repository, so there is nothing to allow it.", 409);
-  if (!isLevel(to)) throw new Refusal("bad_level", "Say which level: proposes, asks, draft or opens.");
+  if (!isLevel(to)) throw new Refusal("bad_level", "Say which level: proposes, asks, draft, opens or merge.");
   if (to === from) throw new Refusal("same_level", `This line already ${does(from)}.`, 409);
   const locked = standing(ctx, line).locked;
   if (locked) throw new Refusal("level_locked", locked, 409);
-  if (ctx.have.step_policy !== true && to !== "proposes") throw new Refusal("no_step_policy", WITHOUT.step_policy, 409);
+  // The top step changes nothing on Sensei, so it needs nothing of Sensei's stations.
+  if (ctx.have.step_policy !== true && to !== "proposes" && to !== "merge") throw new Refusal("no_step_policy", WITHOUT.step_policy, 409);
   const file = ctx.folder.get(id);
+  // A line a revert lowered still says `merge` in its file. Raising it again changes only what Genba keeps.
+  const written = to === "merge" && levelOf(line.line) === "merge";
   // What a line may do is written in its file, and a file kept in a repository is changed there.
-  if (ctx.repo) throw new Refusal("kept_in_git", `This line is kept in ${ctx.repo.shown}. Change it with a pull request there.`, 409);
+  if (ctx.repo && !written) throw new Refusal("kept_in_git", `This line is kept in ${ctx.repo.shown}. Change it with a pull request there.`, 409);
   if (!file || !line.line) throw new Refusal("no_file", "This line has no file here, so what it may do cannot be changed here.", 409);
 
-  const text = levelText(file.text, to);
+  const text = written ? file.text : levelText(file.text, to);
   const parsed = parseLine(text, id, file.file);
   if (!parsed.line || levelOf(parsed.line) !== to) {
     throw new Refusal("level_not_written", "Genba could not write this level into the line's file. Change the file by hand.", 422, parsed.problems);
@@ -113,6 +118,7 @@ async function prepare(engine: Engine, id: string, to: unknown): Promise<Ready> 
     from,
     to,
     text,
+    written,
     compiled,
     sensei,
     plan: { ...made, summary: made.summary.replace("Turning this line on", "Saying yes").replace("Turning it on", "Saying yes"), from, to },
@@ -124,14 +130,24 @@ export async function planLevel(engine: Engine, id: string, to: unknown): Promis
   return (await prepare(engine, id, to)).plan;
 }
 
+/** The same for the top step alone, which a developer may plan too. */
+export function planMerge(engine: Engine, id: string): Promise<LevelPlan> {
+  return planLevel(engine, id, "merge");
+}
+
 // ---------------------------------------------------------------- accept, lower, step up
 
 /**
  * Changes what a line may do. Up only by accepting the line's open offer,
- * or from the lowest step by hand. Down at any time.
+ * or from the lowest step by hand, or back to the top step after a revert
+ * lowered the line. Down at any time.
+ *
+ * The top step, `merge`, is one a developer may set too: the route says
+ * which level a person needs, and `only` holds it to that step.
  */
-export function changeLevel(engine: Engine, id: string, request: LevelRequest): Promise<Done> {
+export function changeLevel(engine: Engine, id: string, request: LevelRequest, only?: Level): Promise<Done> {
   const { ctx } = engine;
+  if (only !== undefined && request?.to !== only) return Promise.reject(new Refusal("bad_level", `This sets a line to ${only} and nothing else.`));
   // One thing is done to a line at a time: of two yeses to one offer, the second finds it answered.
   return ctx.turn(id, async () => {
     const client = ctx.must();
@@ -142,10 +158,12 @@ export function changeLevel(engine: Engine, id: string, request: LevelRequest): 
     const up = compareLevels(to, from) > 0;
     const offer = line.record.offer ?? null;
     const byHand = from === "proposes" && to === "asks";
+    // A person raises a line again that a revert lowered: no offer is waited for.
+    const again = to === "merge" && line.record.held != null;
     if (request?.offer !== undefined && (!offer || offer.id !== request.offer || offer.to !== to || offer.from !== from)) {
       throw new Refusal("offer_answered", ANSWERED, 409);
     }
-    if (up && !byHand && request?.offer === undefined) {
+    if (up && !byHand && !again && request?.offer === undefined) {
       throw new Refusal(
         "no_offer",
         to === levelAbove(from) ? "A line is raised only by accepting an offer, and this line has none now." : "A line is raised one step at a time, by accepting an offer.",
@@ -164,12 +182,18 @@ export function changeLevel(engine: Engine, id: string, request: LevelRequest): 
       if (!taken) throw new Refusal("offer_answered", ANSWERED, 409);
     }
     const now = ctx.now().toISOString();
-    ctx.folder.write(id, ready.text);
-    const pushed = await push(client, ready.compiled, ready.sensei, ctx.have, now);
+    let pushed = line.record.pushed as NonNullable<typeof line.record.pushed>;
+    if (!ready.written) {
+      ctx.folder.write(id, ready.text);
+      // To and from the top step Sensei is told nothing: it has the line as one that opens pull requests already.
+      const nothingToSend = (to === "merge" || from === "merge") && ready.plan.steps.every((step) => step.action === "keep");
+      pushed = nothingToSend ? { ...pushed, at: now, digest: ready.compiled.digest } : await push(client, ready.compiled, ready.sensei, ctx.have, now);
+    }
     const after = await newestOnSensei(engine, line);
     const numbers = accepted?.numbers ?? standing(ctx, line).numbers;
     const change: LevelChange = { at: now, from, to, by: accepted ? "offer" : "person", numbers };
-    ctx.data.changeLine(id, (kept) => ({ pushed, level: to, level_after: after, offer: null, levels: [...(kept.levels ?? []), change] }));
+    // Whatever a person sets takes the hold of a revert away: it is theirs now.
+    ctx.data.changeLine(id, (kept) => ({ pushed, level: to, level_after: after, offer: null, held: null, levels: [...(kept.levels ?? []), change] }));
     ctx.data.note(id, "level", `${accepted ? "A person accepted the offer" : up ? "A person raised it" : "A person lowered it"}. The line now ${does(to)}.`, now);
     const about = { line: id, rule_id: pushed.rule_id };
     if (accepted) {
@@ -178,6 +202,7 @@ export function changeLevel(engine: Engine, id: string, request: LevelRequest): 
     } else {
       ctx.telemetry.record(up ? "level.raised" : "level.lowered", about, { from, to });
     }
+    if (to === "merge") ctx.telemetry.record("level.merge_set", about, { from, by: accepted ? "offer" : "person" });
     await engine.watcher.refreshLists();
     ctx.hub.changed("floor", "needs_you", "settings", "sources", `line:${id}`);
     engine.watcher.soon();
@@ -186,13 +211,15 @@ export function changeLevel(engine: Engine, id: string, request: LevelRequest): 
 }
 
 /** Says no to an offer. The count toward the next one starts again. */
-export function declineOffer(engine: Engine, id: string, request: DeclineRequest): Promise<Done> {
+export function declineOffer(engine: Engine, id: string, request: DeclineRequest, only?: Level): Promise<Done> {
   const { ctx } = engine;
   return ctx.turn(id, async () => {
     const line = mustLine(engine, id);
     let declined: OfferRecord | null = null;
     ctx.data.changeLine(id, (kept) => {
       if (!kept.offer || kept.offer.id !== request?.offer) return null;
+      // Through the route a developer may use, only an offer of the top step is answered.
+      if (only !== undefined && kept.offer.to !== only) return null;
       declined = kept.offer;
       return { offer: null, level_after: ctx.store.newest(id) || (kept.level_after ?? null) };
     });

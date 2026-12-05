@@ -6,7 +6,7 @@ This is an open-source control room for standing lines of work on Sensei. A line
 
 Genba starts, reads the lines, talks to Sensei and shows them in the browser: the floor, each station, each item's journey, what needs you, the numbers, the sources and the settings. The pictures are of the demo, with made-up data.
 
-![The floor: three lines, their stations, what needs a person, and a line that stopped itself](docs/pictures/floor-few.png)
+![The floor: its lines, their stations, what needs a person, and a line that stopped itself](docs/pictures/floor-few.png)
 
 ![An item's journey: where it is, what was checked, the change, and the question](docs/pictures/item-waiting.png)
 
@@ -24,7 +24,7 @@ npm run build
 node dist/cli/main.js --demo
 ```
 
-`--demo` shows a made-up floor of three lines. It needs no Sensei key and nothing leaves your machine. `--demo=many` shows seventeen lines. `--demo=first` shows the first run: signing in, starting a line, trying it on a few issues and turning it on. `--demo=team` shows Genba on a server, with made-up people to sign in as.
+`--demo` shows a made-up floor of four lines. It needs no Sensei key and nothing leaves your machine. `--demo=many` shows seventeen lines. `--demo=first` shows the first run: signing in, starting a line, trying it on a few issues and turning it on. `--demo=team` shows Genba on a server, with made-up people to sign in as.
 
 To run it on your own work, start it in a folder that holds your lines, without `--demo`:
 
@@ -114,15 +114,31 @@ Genba applies this only while it is open. If the failures happen while it is clo
 
 ## What a line may do
 
-A line is on one of four steps: it only proposes, it asks before it pushes, it opens a draft pull request, or it opens a pull request. Genba never merges.
+A line is on one of five steps: it only proposes, it asks before it pushes, it opens a draft pull request, it opens a pull request, or it opens one and offers its merge. Nothing merges by itself.
 
-![What a line may do: four steps, the one the line is on, and the offer](docs/pictures/line-may.png)
+![What a line may do: the steps, the one the line is on, and the offer](docs/pictures/line-may.png)
 
 When 20 items in a row came out without a correction, Genba offers the next step, with the line's own numbers beside the offer. A person accepts or declines. Nothing is raised by itself, and a person can lower a line at any time. Accepting shows the same plan as any other change to a line, changes the line's file, and sends it to Sensei. The number 20 can be changed in Settings, under Limits.
 
-When Sensei says what became of a pull request, the item's page shows it (open, merged, closed without merging, checks failing) and Numbers counts it for each line. Sensei does not say yet that a pull request was reverted, so Genba does not count reverts.
+When Sensei says what became of a pull request, the item's page shows it (open, merged, closed without merging, checks failing) and Numbers counts it for each line.
 
 All of this can be done in a terminal too, with the commands above. A command that changes something on Sensei shows the plan and asks first, unless it is given `--yes`.
+
+## A merge a person allows
+
+The top step is `may: merge`. A line on it opens pull requests as before, and the merge of each one is offered in Needs you: what it is, the commit, its checks in words, and what will happen. Genba reads the pull request from Sensei when the card is opened, so the card says the real commit and whether it can be allowed right now. A person presses "Allow the merge". GitHub then merges it once the branch's own checks pass, at once when they pass already. The allowance is for that commit and ends in 24 hours, and the person's name is written in the merge commit. A line never merges by itself, and neither does Genba.
+
+![Needs you with a merge to allow: the pull request, its checks, what will happen, and one button](docs/pictures/merge-needs-you.png)
+
+It works only into repositories an admin switched on in Sensei, and only where the branch has rules on GitHub. On a server, an admin or a developer may allow a merge. Someone who can only see is shown the state and who can.
+
+An allowance that still waits can be taken back. A merged change can be reverted from its item's page ("Revert this change"): Sensei opens the pull request that reverts it, and that one waits in Needs you to be allowed too. When a change a line made was reverted, whoever did it, Genba counts it, shows it on the item, and lowers the line to opening pull requests. The line's page says when, why, and who can raise it again.
+
+![A line a revert lowered: when, why, who can raise it again, and its numbers then](docs/pictures/merge-line-lowered.png)
+
+Genba offers the top step after 20 pull requests in a row were merged by a person, with none reverted.
+
+There is no command for any of this: a merge is allowed, and a change reverted, by a person on the page. [docs/merging.md](docs/merging.md) has every state and every refusal.
 
 [docs/stage-3.md](docs/stage-3.md) has the rules in full.
 
