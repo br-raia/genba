@@ -58,12 +58,15 @@ export class SenseiProblem extends Error {
   readonly code: string;
   /** True when it may work on a later try: the network, a busy or broken service. */
   readonly passing: boolean;
+  /** What Sensei said itself, cut, when Genba says a sentence of its own for the code. Other people's text. */
+  readonly said: string | null;
 
-  constructor(status: number, code: string, sentence: string) {
+  constructor(status: number, code: string, sentence: string, said: string | null = null) {
     super(sentence);
     this.name = "SenseiProblem";
     this.status = status;
     this.code = code;
+    this.said = said;
     this.passing = status === 0 || status === 429 || status >= 500;
   }
 
@@ -88,7 +91,7 @@ export function toProblem(thrown: unknown, secret: string): SenseiProblem {
     const code = thrown.code ?? `http_${thrown.status}`;
     const known = thrown.code ? BY_CODE[thrown.code] : undefined;
     // `item_not_found` and the like come with a status that says "try again" on some routes: the code says more.
-    if (known) return new SenseiProblem(thrown.status, code, known);
+    if (known) return new SenseiProblem(thrown.status, code, known, clean(thrown.message, secret) || null);
     if (thrown.status === 401) return new SenseiProblem(401, code, BY_CODE.invalid_api_key);
     if (thrown.status === 404) return new SenseiProblem(404, code, "Sensei does not have this.");
     if (thrown.status === 429) return new SenseiProblem(429, code, "Sensei is busy. Try again in a moment.");

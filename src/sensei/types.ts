@@ -76,7 +76,7 @@ export interface Run extends Omit<SdkRun, "steps"> {
   rule_id?: string | null;
   item?: RunItem | null;
   pull_request?: PullRequest | null;
-  /** The latest allowance to merge, and whether the change was taken back. `merge.ts` reads them. A Sensei without merging has neither key. */
+  /** The latest allowance to merge, and whether the change was reverted. `merge.ts` reads them. A Sensei without merging has neither key. */
   merge?: unknown;
   reverted?: unknown;
   steps?: Run[];

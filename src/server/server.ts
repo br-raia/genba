@@ -241,9 +241,9 @@ export class GenbaServer {
         this.#page(response, method, url.pathname);
       }
     } catch (thrown) {
-      const { code, sentence, status, problems } = explain(thrown);
+      const { code, sentence, status, problems, said } = explain(thrown);
       if (code === "genba_problem") this.#options.onProblem?.(at.where, thrown instanceof Error ? thrown.name : "unknown");
-      const body: ApiError = { error: { code, sentence, ...(problems ? { problems } : {}) } };
+      const body: ApiError = { error: { code, sentence, ...(problems ? { problems } : {}), ...(said ? { said } : {}) } };
       this.#json(response, status, body);
     }
   }
