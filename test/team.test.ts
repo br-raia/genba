@@ -584,6 +584,7 @@ describe("the three levels", () => {
     "POST /api/items/:id/cancel": "answer",
     "POST /api/items/:id/outcome": "answer",
     // Allowing a merge, taking the allowance back, and asking for a revert: an admin or a developer, never a viewer.
+    "GET /api/items/:id/merge": "answer",
     "POST /api/items/:id/merge": "answer",
     "DELETE /api/items/:id/merge": "answer",
     "POST /api/items/:id/revert": "answer",

@@ -12,7 +12,7 @@ import type { MergeView } from "../src/shared/api.js";
 import { endsIn, mergePath, mergeTone } from "../src/web/lib/merge.js";
 import { tell } from "../src/web/lib/tell.js";
 
-import { detail, merging, mergedByHand, mergedHere, mergeNeeds, out, takenBack } from "./merging.js";
+import { detail, merging, mergedByHand, mergedHere, mergeNeeds, out, reverted } from "./merging.js";
 import { LINE, pass } from "./stage3.js";
 import { closeAll } from "./teaming.js";
 
@@ -24,7 +24,7 @@ function view(change: Partial<MergeView> & { checks?: MergeView["pull"]["checks"
   const { checks, ...rest } = change;
   return {
     of: "change",
-    pull: { url: "https://github.com/acme/app/pull/7", number: 7, branch: "sensei/7", checks: checks ?? "passed", checks_words: "Its checks pass." },
+    pull: { url: "https://github.com/acme/app/pull/7", number: 7, branch: "sensei/7", base: null, draft: null, checks: checks ?? "passed", checks_words: "Its checks pass." },
     state: "none",
     word: "Not allowed yet",
     sentence: "Nobody has allowed the merge yet.",
@@ -33,8 +33,11 @@ function view(change: Partial<MergeView> & { checks?: MergeView["pull"]["checks"
     allowed_at: null,
     ends_at: null,
     merged_at: null,
+    because: null,
     why: null,
     why_whole: null,
+    commit: null,
+    now: null,
     will: [],
     can: { allow: true, take_back: false },
     not_possible: null,
@@ -63,7 +66,7 @@ describe("the path of a merge: a person allows it, its checks pass, GitHub merge
     expect(words(view({ checks: "pending" }))[1]).toBe("Checks running");
     expect(words(view({ checks: "failing" }))[1]).toBe("Checks fail");
     expect(tones(view({ checks: "failing" }))[1]).toBe("bad");
-    // A pull request that takes a change back: Genba does not know its checks.
+    // A pull request that reverts a change: Genba does not know its checks.
     expect(words(view({ of: "revert", checks: "not_known" }))[1]).toBe("Checks on GitHub");
   });
 
@@ -91,7 +94,7 @@ describe("the path of a merge: a person allows it, its checks pass, GitHub merge
     expect(tones(merged)).toEqual(["done", "done", "done"]);
     expect(mergeTone(merged)).toBe("done");
     expect(words(view({ state: "merged" }))).toEqual(["Not through Sensei", "Checks passed", "Merged"]);
-    expect(words(view({ state: "merged", of: "revert", ...allowed }))[2]).toBe("Taken back");
+    expect(words(view({ state: "merged", of: "revert", ...allowed }))[2]).toBe("Reverted");
   });
 
   it("shows a refusal at the last stop, and an allowance that ended at the first", () => {
@@ -168,8 +171,8 @@ describe("what the server says for the pages", () => {
     const [item] = await mergedByHand(stage, 1);
     const line = () => floor(stage.engine.ctx, { limit: 10, cursor: 0 }).items.find((one) => one.id === LINE)!;
     expect(line().lowered).toBeNull();
-    await takenBack(stage, item.id);
-    expect(line().lowered).toBe("The change of #1 was taken back, so this line opens pull requests again and its merges are not offered.");
+    await reverted(stage, item.id);
+    expect(line().lowered).toBe("The change of #1 was reverted, so this line opens pull requests again and its merges are not offered.");
     // Its open pull requests are no longer offered a merge.
     await out(stage, "passed", 2);
     expect(line().merges).toBeNull();
@@ -181,17 +184,17 @@ describe("what the server says for the pages", () => {
     await out(stage, "passed", 3);
     const line = () => floor(stage.engine.ctx, { limit: 10, cursor: 0 }).items.find((one) => one.id === LINE)!;
     expect(tell(line())).toMatchObject({ sentence: "1 pull request waits for a person to allow its merge.", tone: "ask", button: "merge" });
-    await takenBack(stage, first.id);
-    // A pull request that takes another change back waits to be allowed: the line still says first that it was lowered.
+    await reverted(stage, first.id);
+    // A pull request that reverts another change waits to be allowed: the line still says first that it was lowered.
     await askRevert(stage.engine, second.id);
     await pass(stage, 90);
     expect(line().merges?.to_allow).toBe(1);
-    expect(tell(line())).toMatchObject({ sentence: "The change of #1 was taken back, so this line opens pull requests again and its merges are not offered.", tone: "ask", button: "lowered" });
+    expect(tell(line())).toMatchObject({ sentence: "The change of #1 was reverted, so this line opens pull requests again and its merges are not offered.", tone: "ask", button: "lowered" });
   });
 
   it("draws a merge that waits as an item through every station, with a last dot that asks, or one that stopped when GitHub refused", async () => {
     const stage = await merging();
-    const [asks, refused] = await out(stage, "passed", 1, 2);
+    const [asks, refused] = await out(stage, "pending", 1, 2);
     await allowMerge(stage.engine, refused.id, {});
     stage.fake.merging.refuse(refused.pr_url as string, "A review asks for changes.");
     await pass(stage, 1);
@@ -207,30 +210,30 @@ describe("what the server says for the pages", () => {
     await out(stage, "passed", 3);
     const level = () => levelView(stage.engine.ctx, stage.engine.ctx.line(LINE)!)!;
     expect(level().lowered).toBeNull();
-    await takenBack(stage, first.id);
+    await reverted(stage, first.id);
     expect(level().lowered?.numbers).toMatchObject({ looked_at: 3, out: 3, merged: 2, open: 1, reverted: 1 });
     expect(level().history[0]).toMatchObject({ by: "revert", numbers: { merged: 2, reverted: 1 } });
     // The count toward the next offer starts again; what it was lowered with stays as it was.
     expect(level().numbers.looked_at).toBe(0);
-    await takenBack(stage, second.id);
+    await reverted(stage, second.id);
     expect(level().lowered?.numbers).toMatchObject({ merged: 2, reverted: 1 });
   });
 
-  it("goes on saying who allowed a change once Sensei speaks of the pull request that takes it back, and says nothing where it did not see it", async () => {
+  it("goes on saying who allowed a change once Sensei speaks of the pull request that reverts it, and says nothing where it did not see it", async () => {
     const stage = await merging();
     const item = await mergedHere(stage, 1);
     expect(detail(stage, item.id).merge).toMatchObject({ state: "merged", by_you: true, sentence: "GitHub merged it. You allowed it." });
     await askRevert(stage.engine, item.id);
-    await pass(stage, 90);
+    // Its checks still run, so the allowance waits.
     await allowMerge(stage.engine, item.id, { of: "revert" });
     await pass(stage, 1);
     // Sensei's `merge` is now the allowance of the revert.
     expect(stage.engine.ctx.store.get(item.id)?.merge?.of).toBe("revert");
     expect(detail(stage, item.id).merge).toMatchObject({ of: "change", state: "merged", by_you: true, sentence: "GitHub merged it. You allowed it." });
-    expect(detail(stage, item.id).taken_back?.merge).toMatchObject({ of: "revert", state: "waiting" });
+    expect(detail(stage, item.id).revert?.merge).toMatchObject({ of: "revert", state: "waiting" });
     // A Genba opened after that never saw who allowed the change: it does not say nobody did.
     stage.engine.ctx.store.get(item.id)!.allowed = null;
     expect(detail(stage, item.id).merge).toBeNull();
-    expect(detail(stage, item.id).taken_back?.merge).toMatchObject({ of: "revert", state: "waiting" });
+    expect(detail(stage, item.id).revert?.merge).toMatchObject({ of: "revert", state: "waiting" });
   });
 });

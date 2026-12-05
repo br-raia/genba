@@ -50,7 +50,8 @@ export function mergingOf(ctx: Context, line: KnownLine | undefined): { can: boo
   const said = repo ? repoCanMerge(repo) : { can: null, why: null };
   if (said.can !== false) return { can: said.can, why: null };
   const words = said.why && said.why.length > 200 ? `${said.why.slice(0, 197)}...` : said.why;
-  return { can: false, why: `Sensei does not merge into ${where} yet. An admin allows it in Sensei, under Runs, Connections.${words ? ` Sensei says: ${words}` : ""}` };
+  // Sensei's own words say where it is allowed, or what else is in the way. Without them Genba says the usual place.
+  return { can: false, why: `Sensei does not merge into ${where} yet.${words ? ` Sensei says: ${words}` : " An admin allows it in Sensei, under Runs, Connections."}` };
 }
 
 /** What breaks a row, said of one item. Null: the item is good. "skip": it does not count either way. */
@@ -96,7 +97,7 @@ export function standing(ctx: Context, line: KnownLine): Standing {
   const merging = ctx.have.merge === true;
   const numbers: LevelNumbers = { in_a_row: 0, looked_at: 0, out: 0, corrected: 0, merged: fates ? 0 : null, closed: fates ? 0 : null, open: fates ? 0 : null, reverted: merging ? 0 : null };
   const since = line.record.level_after ?? "";
-  // The last step is earned by what people did with the pull requests: merged, and not taken back.
+  // The last step is earned by what people did with the pull requests: merged, and not reverted.
   const byMerges = now === "opens" || now === "merge";
   let unbroken = true;
   let countable = true;
@@ -107,7 +108,7 @@ export function standing(ctx: Context, line: KnownLine): Standing {
     const takenBack = item.reverted?.state === "done";
     if (takenBack && merging) numbers.reverted = (numbers.reverted ?? 0) + 1;
     if (byMerges && said === "good") {
-      // A change that was taken back breaks the row. One nobody has merged yet neither adds to it nor breaks it.
+      // A change that was reverted breaks the row. One nobody has merged yet neither adds to it nor breaks it.
       said = takenBack ? "bad" : fateOf(item.pull) === "merged" ? "good" : "wait";
     }
     // The newest item says what this Sensei gives now. An older one without it only breaks the row there.
@@ -162,7 +163,7 @@ export function offerView(line: KnownLine, offer: OfferRecord, after: number): O
     at: offer.at,
     sentence:
       offer.to === "merge"
-        ? `The last ${row} pull requests of this line were merged by a person, and none was taken back. ${ASKS.merge}`
+        ? `The last ${row} pull requests of this line were merged by a person, and none was reverted. ${ASKS.merge}`
         : `The last ${row} items came out without a correction. ${ASKS[offer.to] ?? `Let this line do more: ${does(offer.to)}?`}`,
     rule: offerRule(after, offer.to),
     numbers: offer.numbers,
@@ -181,7 +182,7 @@ function changeView(change: LevelChange): LevelChangeView {
   const raised = change.from !== null && LEVELS.indexOf(change.to) > LEVELS.indexOf(change.from);
   const sentence =
     change.by === "revert"
-      ? `The change of ${change.item ?? "an item"} was taken back, so Genba lowered the line. ${now}`
+      ? `The change of ${change.item ?? "an item"} was reverted, so Genba lowered the line. ${now}`
       : change.by === "offer"
         ? `A person accepted the offer. ${now}`
         : change.by === "person"
@@ -227,7 +228,7 @@ export function levelView(ctx: Context, line: KnownLine): LevelView | null {
         ? (merging.why ?? "")
         : !stand.countable
           ? "This Sensei does not say what became of pull requests, so Genba cannot count toward an offer."
-          : `${toward?.in_a_row ?? 0} of ${stand.after} pull requests in a row were merged by a person, with none taken back.`;
+          : `${toward?.in_a_row ?? 0} of ${stand.after} pull requests in a row were merged by a person, with none reverted.`;
   const sentence = offer
     ? offer.sentence
     : now === "proposes"
@@ -257,7 +258,7 @@ export function levelView(ctx: Context, line: KnownLine): LevelView | null {
     lowered: held
       ? {
           at: held.at,
-          sentence: `The change of ${held.ref} was taken back, so Genba lowered this line. It ${does(now)}, and its merges are no longer offered.`,
+          sentence: `The change of ${held.ref} was reverted, so Genba lowered this line. It ${does(now)}, and its merges are no longer offered.`,
           who,
           item: { id: held.run, ref: held.ref },
           numbers: held.numbers ?? null,
@@ -286,6 +287,6 @@ export function stopView(stop: StopRecord, told?: string | null): StopView {
 export function numbersSentence(numbers: LevelNumbers): string {
   const items = `Of the last ${numbers.looked_at} ${numbers.looked_at === 1 ? "item" : "items"}, ${numbers.out} came out and ${numbers.corrected} needed a correction.`;
   if (numbers.merged === null || numbers.closed === null || numbers.open === null) return items;
-  const back = numbers.reverted ? `, ${numbers.reverted} taken back` : "";
+  const back = numbers.reverted ? `, ${numbers.reverted} reverted` : "";
   return `${items} Pull requests: ${numbers.merged} merged${back}, ${numbers.closed} closed without merging, ${numbers.open} still open.`;
 }

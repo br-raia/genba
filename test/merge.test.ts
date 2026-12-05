@@ -32,7 +32,7 @@ describe("the top step", () => {
     const { engine } = stage;
     await mergedByHand(stage, 1, 2, 3, 4);
     expect(level(engine)).toMatchObject({ now: "opens", offer: null, toward: { next: "merge", in_a_row: 4, needed: 5 } });
-    expect(level(engine).sentence).toBe("4 of 5 pull requests in a row were merged by a person, with none taken back.");
+    expect(level(engine).sentence).toBe("4 of 5 pull requests in a row were merged by a person, with none reverted.");
     expect(level(engine).rule).toBe(offerRule(5, "merge"));
     // One more comes out and nobody merged it yet: it neither adds nor breaks.
     await out(stage, "passed", 5);
@@ -45,8 +45,8 @@ describe("the top step", () => {
     expect(offer).toMatchObject({
       from: "opens",
       to: "merge",
-      sentence: "The last 5 pull requests of this line were merged by a person, and none was taken back. Offer the merge of this line's pull requests in Needs you? A person still allows each one.",
-      rule: "Offered after 5 pull requests in a row were merged by a person, with none taken back.",
+      sentence: "The last 5 pull requests of this line were merged by a person, and none was reverted. Offer the merge of this line's pull requests in Needs you? A person still allows each one.",
+      rule: "Offered after 5 pull requests in a row were merged by a person, with none reverted.",
       numbers: { in_a_row: 5, merged: 5, reverted: 0 },
     });
     expect(numbersSentence(offer.numbers)).toBe("Of the last 5 items, 5 came out and 0 needed a correction. Pull requests: 5 merged, 0 closed without merging, 0 still open.");
@@ -54,15 +54,15 @@ describe("the top step", () => {
     expect(shown(engine).offer?.id).toBe(offer.id);
   });
 
-  it("is not offered while a change that was taken back is in the row, nor one closed without merging", async () => {
+  it("is not offered while a change that was reverted is in the row, nor one closed without merging", async () => {
     const stage = await merging({ level: "opens", offer_after: 5 });
     const { engine, fake } = stage;
     const [, second] = await mergedByHand(stage, 1, 2);
     fake.merging.revertedOnGitHub(second.id, "done");
     await mergedByHand(stage, 3, 4, 5, 6);
-    // Newest first: four merged, then the one that was taken back.
+    // Newest first: four merged, then the one that was reverted.
     expect(level(engine).numbers).toMatchObject({ in_a_row: 4, merged: 6, reverted: 1 });
-    expect(numbersSentence(level(engine).numbers)).toBe("Of the last 6 items, 6 came out and 0 needed a correction. Pull requests: 6 merged, 1 taken back, 0 closed without merging, 0 still open.");
+    expect(numbersSentence(level(engine).numbers)).toBe("Of the last 6 items, 6 came out and 0 needed a correction. Pull requests: 6 merged, 1 reverted, 0 closed without merging, 0 still open.");
     expect(level(engine).offer).toBeNull();
     const [closed] = await out(stage, "passed", 7);
     fake.pull(closed.pr_url as string, null, "closed");
@@ -103,7 +103,7 @@ describe("the top step", () => {
     expect(mergeNeeds(stage).map((need) => need.item.id)).toEqual([next.id]);
   });
 
-  it("is taken back as an offer when one of the changes it was made for is taken back", async () => {
+  it("is taken back as an offer when one of the changes it was made for is reverted", async () => {
     const stage = await merging({ level: "opens", offer_after: 5 });
     const { engine, fake } = stage;
     const items = await mergedByHand(stage, 1, 2, 3, 4, 5);
@@ -153,7 +153,7 @@ describe("the top step", () => {
 
   it("says its rule for a revert in words", () => {
     expect(REVERT_RULE).toBe(
-      "When a change this line made is taken back, the line goes back to opening pull requests, and its merges are no longer offered. Genba applies this when it is open and reads Sensei.",
+      "When a change this line made is reverted, the line goes back to opening pull requests, and its merges are no longer offered. Genba applies this when it is open and reads Sensei.",
     );
   });
 });
@@ -265,7 +265,7 @@ describe("whose key allows a merge", () => {
       ["POST", "revert", ana],
     ]);
     expect(callsOf(fake, null).filter((call) => /\/(merge|revert)$/.test(call))).toEqual([]);
-    expect(detail(stage, merged.id).taken_back).toMatchObject({ state: "proposed", asked_by: "Ana Lima" });
+    expect(detail(stage, merged.id).revert).toMatchObject({ state: "proposed", asked_by: "Ana Lima" });
   });
 
   it("is the person's own key on a local Genba, as everything else", async () => {
@@ -281,7 +281,7 @@ describe("whose key allows a merge", () => {
 });
 
 describe("what a line that may not merge is refused", () => {
-  it("allows no merge of a change on a line below the top step, and still takes a merged change back", async () => {
+  it("allows no merge of a change on a line below the top step, and still reverts a merged change", async () => {
     const stage = await merging({ level: "opens" });
     const [open] = await out(stage, "pending", 1);
     const from = stage.fake.seen.length;
@@ -295,11 +295,11 @@ describe("what a line that may not merge is refused", () => {
     expect(mergeNeeds(stage)).toEqual([]);
 
     const [merged] = await mergedByHand(stage, 2);
-    expect(detail(stage, merged.id).taken_back).toMatchObject({ state: "none", can: { ask: true } });
+    expect(detail(stage, merged.id).revert).toMatchObject({ state: "none", can: { ask: true } });
     await askRevert(stage.engine, merged.id);
-    // The pull request that takes it back is offered, whatever the line's step.
+    // The pull request that reverts it is offered, whatever the line's step.
     expect(mergeNeeds(stage)).toMatchObject([{ id: `revert:${merged.id}`, merge: { of: "revert", can: { allow: true } } }]);
-    expect((await allowMerge(stage.engine, merged.id, { of: "revert" })).taken_back?.merge).toMatchObject({ state: "waiting" });
+    expect((await allowMerge(stage.engine, merged.id, { of: "revert" })).revert?.merge).toMatchObject({ state: "waiting" });
   });
 
   it("refuses what is not an item, and a word that is not change or revert", async () => {
@@ -339,7 +339,7 @@ describe("Needs you with merges", () => {
       word: "Not allowed yet",
       sentence: "Nobody has allowed the merge yet.",
       pull: { number: item.pull?.number, url: item.pr_url, checks_words: "Its checks pass." },
-      will: ["GitHub merges it once its checks pass.", "The allowance is for this commit and ends in 24 hours.", "Your name is written in the merge commit."],
+      will: ["Its checks pass, so GitHub can merge it at once.", "The allowance is for this commit and ends in 24 hours.", "Your name is written in the merge commit."],
       can: { allow: true, take_back: false },
       not_possible: null,
     });
@@ -358,7 +358,7 @@ describe("Needs you with merges", () => {
 });
 
 describe("no command", () => {
-  it("has no command that allows a merge or takes a change back, and says where it is done", async () => {
+  it("has no command that allows a merge or reverts a change, and says where it is done", async () => {
     for (const word of ["merge", "allow", "revert", "take-back"]) {
       expect(parseArgs([word, "x"])).toHaveProperty("problem");
     }
@@ -376,11 +376,12 @@ describe("no command", () => {
     expect(stage.fake.world.pulls.get(item.pr_url as string)?.allowance).toBeNull();
   });
 
-  it("has three routes for an item and three for the step, each for an admin or a developer", () => {
+  it("has four routes for an item and three for the step, each for an admin or a developer", () => {
     const merge = ROUTES.filter((route) => /merge|revert/.test(route.path)).map((route) => `${route.method} ${route.path} ${route.level}`);
     expect(merge.sort()).toEqual(
       [
         "DELETE /api/items/:id/merge answer",
+        "GET /api/items/:id/merge answer",
         "GET /api/lines/:line/merge-level/plan answer",
         "POST /api/items/:id/merge answer",
         "POST /api/items/:id/revert answer",

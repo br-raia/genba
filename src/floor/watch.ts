@@ -12,7 +12,7 @@ import type { Context } from "../engine/context.js";
 import { lineOfAgent } from "../lines/names.js";
 import { fateFrom } from "../sensei/abilities.js";
 import { toProblem } from "../sensei/errors.js";
-import { lapsedBy, mergeFrom } from "../sensei/merge.js";
+import { mergeFrom } from "../sensei/merge.js";
 import type { Run, RunEvent } from "../sensei/types.js";
 import { KEY_REFUSED_ON_A_SERVER } from "../team/config.js";
 import { PEOPLE_EVERY_MS, peopleDue, readPeople } from "./people.js";
@@ -39,7 +39,7 @@ export interface WatchOptions {
   /** On a server: hands the question of a waiting item to the person its line names. */
   hand?: () => Promise<void>;
   /**
-   * Looks at an item whose change Sensei says was taken back: counts it,
+   * Looks at an item whose change Sensei says was reverted: counts it,
    * and lowers its line when the line may merge. Called each time such an
    * item is read, so it must do its work once for each. It calls nothing.
    */
@@ -97,7 +97,7 @@ export class Watcher {
   #thereAtOpening: Set<string> | null = null;
   /** The round each old pull request was last read in. */
   #fateReadIn = new Map<string, number>();
-  /** Which of the two kinds of old pull request is read next: an open one, or a merged one that may be taken back. */
+  /** Which of the two kinds of old pull request is read next: an open one, or a merged one that may be reverted. */
   #fateTurn: "open" | "merged" = "open";
   /** The round the repositories were last read in. */
   #reposReadIn = -Infinity;
@@ -362,7 +362,9 @@ export class Watcher {
     const waited = merge.allowed_at && merge.merged_at ? Math.max(0, Math.round((Date.parse(merge.merged_at) - Date.parse(merge.allowed_at)) / 1000)) : null;
     if (merge.state === "merged") this.#ctx.telemetry.record("merge.merged", about, { of: merge.of, waited_s: waited });
     else if (merge.state === "refused") this.#ctx.telemetry.record("merge.refused", about, { of: merge.of });
-    else if (merge.state === "lapsed") this.#ctx.telemetry.record("merge.lapsed", about, { of: merge.of, by: lapsedBy(merge.why) });
+    else if (merge.state === "lapsed") this.#ctx.telemetry.record("merge.lapsed", about, { of: merge.of, because: merge.because ?? "not_said" });
+    // An allowance that ended for the repository: what Sensei says of the repository is read again, so the card says why none can be allowed.
+    if (merge.because === "repository") void this.readRepos();
   }
 
   /** An item of a try changed: the page of that try reads again. */
@@ -385,7 +387,7 @@ export class Watcher {
     const { item, changed, fresh, fate_only: fateOnly } = taken;
     if (!changed) return item;
     this.#sawMerge(line.id, before, item);
-    // A change that was taken back is counted, and lowers a line that may merge: once, however often it is read.
+    // A change that was reverted is counted, and lowers a line that may merge: once, however often it is read.
     if (item.reverted?.state === "done" && !item.try) this.#options.reverted?.(item);
     this.#topics.add("floor").add(`line:${line.id}`).add(`item:${item.id}`).add("needs_you");
     this.#tellTry(item);

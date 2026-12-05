@@ -58,7 +58,7 @@ function checks(merge: MergeView): PathStop {
 
 function merged(merge: MergeView): PathStop {
   const stop = (tone: Tone, word: string, ahead = false, icon: PathStop["icon"] = "pr"): PathStop => ({ id: "merged", tone, icon, word, ahead });
-  if (merge.state === "merged") return stop("done", merge.of === "revert" ? "Taken back" : "Merged");
+  if (merge.state === "merged") return stop("done", merge.of === "revert" ? "Reverted" : "Merged");
   if (merge.state === "refused") return stop("bad", "GitHub refused", false, "x");
   if (merge.state === "waiting") return stop("work", "GitHub merges it", true);
   return stop("idle", "Not merged", true);

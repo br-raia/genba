@@ -3,18 +3,25 @@
  * allows it, its checks pass, GitHub merges it), what it is in a few
  * labelled lines, and the one thing to do. A person allows each merge.
  * Nothing here merges by itself.
+ *
+ * Two words, for two things. "Take it back" is for an allowance that
+ * still waits. "Revert this change" is for a change that was merged.
  */
-import { useState, type ReactNode } from "react";
-import type { ItemDetail, MergeDone, MergeView, RevertView } from "../../shared/api.js";
-import { useAct, useApp } from "../ctx.js";
+import { useEffect, useState, type ReactNode } from "react";
+import type { ItemDetail, MergeDone, MergeLooked, MergeView, RevertView } from "../../shared/api.js";
+import type { ApiProblem } from "../api.js";
+import { useAct, useApp, useRead } from "../ctx.js";
 import { C, Glyph, Icon } from "../draw.js";
-import { moment } from "../lib/format.js";
+import { cut, moment } from "../lib/format.js";
 import { endsIn, mergePath, mergeTone } from "../lib/merge.js";
 import { Dialog, Lacks, ProblemLine } from "../ui.js";
 
 const enc = encodeURIComponent;
 
 const capital = (words: string): string => words.charAt(0).toUpperCase() + words.slice(1);
+
+/** How much of what Sensei said shows under a refusal. The rest is one press away. */
+const SAID_SHOWN = 160;
 
 /** The three stops, each with its picture and its word. A stop that has not happened is an outline. */
 export function MergePath({ merge }: { merge: MergeView }) {
@@ -69,6 +76,47 @@ export function LongWords({ label, text, whole }: { label: string; text: string;
   );
 }
 
+/** A card is read a moment after it opens, so moving down a list with the keys asks Sensei for none on the way. */
+const LOOK_AFTER_MS = 250;
+
+/** The codes after which what the card read of the pull request is old. */
+const READ_AGAIN = new Set(["head_moved", "not_open", "no_pull_request", "conflicts", "invalid_sha"]);
+
+interface Look {
+  /** The merge as listed, or with what Sensei read of it now. */
+  merge: MergeView;
+  /** True while Sensei is asked. Nothing can be allowed meanwhile: no commit was shown yet. */
+  reading: boolean;
+  problem: ApiProblem | null;
+  again(): void;
+}
+
+/**
+ * Reads from Sensei what allowing would allow at this moment: the commit,
+ * the branch it goes into, whether it is a draft, and whether it can be
+ * allowed. Only for the card that is open, and only where this person
+ * could allow it: Sensei asks GitHub each time.
+ */
+function useLook(id: string, merge: MergeView): Look {
+  const wanted = merge.can.allow;
+  const token = `${id}:${merge.of}`;
+  const [readyFor, setReadyFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (!wanted) return undefined;
+    const timer = window.setTimeout(() => setReadyFor(token), LOOK_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, [token, wanted]);
+  const path = wanted && readyFor === token ? `/api/items/${enc(id)}/merge${merge.of === "revert" ? "?of=revert" : ""}` : null;
+  const read = useRead<MergeLooked>(path, [`item:${id}`]);
+  const looked = wanted ? read.data?.merge : undefined;
+  // What was read is about this pull request as it stands in the list. Anything else is old.
+  const about = looked && looked.of === merge.of && looked.pull.number === merge.pull.number && looked.state === merge.state ? looked : null;
+  const fresh = about !== null && about.now !== null ? about : null;
+  // Answered without asking Sensei: as the engine has it now, this person cannot allow it. That is newer than the list.
+  const settled = looked === null || (looked !== undefined && looked.now === null);
+  return { merge: fresh ?? (settled && about ? about : merge), reading: wanted && fresh === null && !settled && read.problem === null, problem: wanted ? read.problem : null, again: read.reload };
+}
+
 /** What the merge is, as labelled lines. */
 export function MergeFacts({ merge }: { merge: MergeView }) {
   const { now } = useApp();
@@ -83,15 +131,26 @@ export function MergeFacts({ merge }: { merge: MergeView }) {
         <a className="lnk" href={merge.pull.url} target="_blank" rel="noreferrer">
           {merge.pull.number !== null ? `#${merge.pull.number}` : "Open it"} on GitHub
         </a>
-        {merge.of === "revert" && <span className="mute"> takes the change back</span>}
+        {merge.of === "revert" && <span className="mute"> reverts the change</span>}
+        {merge.pull.draft === true && <span className="mute" data-draft> · a draft</span>}
       </dd>
       <dt>Checks</dt>
       <dd>{merge.pull.checks_words}</dd>
-      {merge.pull.branch && (
+      {(merge.pull.branch || merge.pull.base) && (
         <>
-          <dt>Branch</dt>
+          <dt>{merge.pull.branch ? "Branch" : "Goes into"}</dt>
+          <dd data-branch>
+            {merge.pull.branch && <code>{merge.pull.branch}</code>}
+            {merge.pull.branch && merge.pull.base && <span className="mute"> into </span>}
+            {merge.pull.base && <code data-base>{merge.pull.base}</code>}
+          </dd>
+        </>
+      )}
+      {merge.commit && (
+        <>
+          <dt>{merge.state === "waiting" || merge.state === "merged" ? "Allowed commit" : "Commit"}</dt>
           <dd>
-            <code>{merge.pull.branch}</code>
+            <code data-commit>{merge.commit}</code>
           </dd>
         </>
       )}
@@ -112,9 +171,9 @@ export function MergeFacts({ merge }: { merge: MergeView }) {
       )}
       {merge.why && (
         <>
-          <dt>{merge.state === "refused" ? "GitHub said" : "Why it ended"}</dt>
+          <dt>{whyLabel(merge)}</dt>
           <dd>
-            <LongWords label={merge.state === "refused" ? "What GitHub said" : "Why the allowance ended"} text={merge.why} whole={merge.why_whole} />
+            <LongWords label={merge.state === "refused" ? "What GitHub said" : "What Sensei says of this merge"} text={merge.why} whole={merge.why_whole} />
           </dd>
         </>
       )}
@@ -122,16 +181,40 @@ export function MergeFacts({ merge }: { merge: MergeView }) {
   );
 }
 
-/** Allow the merge, or take the allowance back: whichever this person can do now. */
-export function MergeDo({ id, merge, big = false }: { id: string; merge: MergeView; big?: boolean }) {
+/** The label beside other people's words: GitHub's when it refused, else Sensei's. */
+function whyLabel(merge: MergeView): string {
+  return merge.state === "refused" ? "GitHub said" : "Sensei says";
+}
+
+/**
+ * Allow the merge, or take the allowance back: whichever this person can
+ * do now. The merge is allowed for the commit the card shows, so there is
+ * no button until Sensei has read it, and none when Sensei says it cannot
+ * be allowed now.
+ */
+export function MergeDo({ id, look, big = false }: { id: string; look: Look; big?: boolean }) {
   const { say } = useApp();
   const act = useAct();
+  const { merge, reading } = look;
+  const now = merge.now;
   const size = big ? "btn big" : "btn";
-  const body = merge.of === "revert" ? { of: "revert" } : {};
-  if (!merge.can.allow && !merge.can.take_back) return null;
+  const body = { ...(merge.of === "revert" ? { of: "revert" } : {}), ...(now?.sha ? { sha: now.sha } : {}) };
+  // A refusal that says the pull request moved: the card reads it again, so the next press is for what is there now.
+  const stale = act.problem !== null && READ_AGAIN.has(act.problem.code);
+  const again = look.again;
+  useEffect(() => {
+    if (stale) again();
+  }, [stale, again]);
+  const cannot = now !== null && now.can !== "yes" ? now : null;
+  if (!merge.can.allow && !merge.can.take_back && !reading && !cannot && !look.problem) return null;
   return (
     <>
       <div className="act-row across">
+        {reading && (
+          <span className="mute small" data-reading>
+            Reading the pull request…
+          </span>
+        )}
         {merge.can.take_back && (
           <button
             type="button"
@@ -147,11 +230,11 @@ export function MergeDo({ id, merge, big = false }: { id: string; merge: MergeVi
             Take it back
           </button>
         )}
-        {merge.can.allow && (
+        {(merge.can.allow || reading) && (
           <button
             type="button"
             className={`${size} primary`}
-            disabled={act.busy}
+            disabled={act.busy || reading || now?.can !== "yes"}
             data-do="allow-merge"
             onClick={async () => {
               const done = await act.run<MergeDone>("POST", `/api/items/${enc(id)}/merge`, body);
@@ -162,6 +245,16 @@ export function MergeDo({ id, merge, big = false }: { id: string; merge: MergeVi
           </button>
         )}
       </div>
+      {cannot && (
+        <p className={cannot.can === "no" ? "lacks" : "problem"} data-now={cannot.can} data-code={cannot.code ?? undefined} role={cannot.can === "no" ? undefined : "alert"}>
+          <Glyph name={cannot.can === "no" ? "q" : "warn"} c={cannot.can === "no" ? "var(--mute)" : undefined} />
+          <span>{cannot.why}</span>
+          <button type="button" className="lnk" data-do="read-again" onClick={again}>
+            Read it again
+          </button>
+        </p>
+      )}
+      <ProblemLine problem={look.problem} retry={again} />
       <ProblemLine problem={act.problem} />
     </>
   );
@@ -186,7 +279,9 @@ function NotYours({ merge }: { merge: MergeView }) {
  * and the button. The same on Needs you and on the item's page, where it
  * is `side` by side so the button stays in view.
  */
-export function MergeBody({ id, merge, big = false, side = false, under, also }: { id: string; merge: MergeView; big?: boolean; side?: boolean; under?: ReactNode; also?: ReactNode }) {
+export function MergeBody({ id, merge: listed, big = false, side = false, under, also }: { id: string; merge: MergeView; big?: boolean; side?: boolean; under?: ReactNode; also?: ReactNode }) {
+  const look = useLook(id, listed);
+  const merge = look.merge;
   const path = (
     <div className="nqr">
       <MergePath merge={merge} />
@@ -232,7 +327,7 @@ export function MergeBody({ id, merge, big = false, side = false, under, also }:
           <p className="qq">{merge.sentence}</p>
           {under}
         </div>
-        <MergeDo id={id} merge={merge} big={big} />
+        <MergeDo id={id} look={look} big={big} />
         {also}
         <NotYours merge={merge} />
       </div>
@@ -240,19 +335,19 @@ export function MergeBody({ id, merge, big = false, side = false, under, also }:
   );
 }
 
-/** The confirm before a merged change is taken back: what it is, and what happens. */
-function TakeBackDialog({ item, onClose }: { item: ItemDetail; onClose(): void }) {
+/** The confirm before a merged change is reverted: what it is, and what happens. */
+function RevertDialog({ item, onClose }: { item: ItemDetail; onClose(): void }) {
   const { say, now } = useApp();
   const act = useAct();
   const pull = item.pull_request;
   return (
     <Dialog
-      title={`Take ${item.ref} back?`}
+      title={`Revert ${item.ref}?`}
       name="revert"
       onClose={onClose}
       buttons={
         <>
-          <span className="note">Nothing is taken back until a person allows that merge.</span>
+          <span className="note">Nothing is reverted until a person allows that merge.</span>
           <button type="button" className="btn" data-first onClick={onClose}>
             Keep the change
           </button>
@@ -268,7 +363,7 @@ function TakeBackDialog({ item, onClose }: { item: ItemDetail; onClose(): void }
               onClose();
             }}
           >
-            Take it back
+            Revert this change
           </button>
         </>
       }
@@ -288,20 +383,26 @@ function TakeBackDialog({ item, onClose }: { item: ItemDetail; onClose(): void }
           </>
         )}
         <dt>What happens</dt>
-        <dd>Sensei opens a pull request that takes this change back.</dd>
+        <dd>Sensei opens a pull request that reverts this change.</dd>
         <dt>Then</dt>
         <dd>It shows in Needs you. A person allows its merge, and GitHub merges it once its checks pass.</dd>
         <dt>Asked by</dt>
         <dd>You. Sensei keeps your name with it.</dd>
       </dl>
       <ProblemLine problem={act.problem} />
+      {act.problem?.said && (
+        <p className="why" data-sensei-said>
+          <span className="mute">Sensei said: </span>
+          <LongWords label="What Sensei said" text={cut(act.problem.said, SAID_SHOWN)} whole={act.problem.said.length > SAID_SHOWN ? act.problem.said : null} />
+        </p>
+      )}
     </Dialog>
   );
 }
 
 const REVERT_TONE: Record<RevertView["state"], "done" | "ask" | "bad" | "idle"> = { none: "done", proposed: "ask", done: "bad", not_known: "idle" };
 
-/** The way to take a merged change back, for the person who can, and who can for the one who cannot. */
+/** The way to revert a merged change, for the person who can, and who can for the one who cannot. */
 function RevertDo({ item, back }: { item: ItemDetail; back: RevertView }) {
   const [asking, setAsking] = useState(false);
   if (back.state !== "none") return null;
@@ -310,7 +411,7 @@ function RevertDo({ item, back }: { item: ItemDetail; back: RevertView }) {
       {back.can.ask && (
         <div className="act-row across">
           <button type="button" className="btn" data-do="revert" onClick={() => setAsking(true)}>
-            Take it back
+            Revert this change
           </button>
         </div>
       )}
@@ -318,15 +419,15 @@ function RevertDo({ item, back }: { item: ItemDetail; back: RevertView }) {
       {!back.not_possible && back.for_other && (
         <p className="lacks cannot" data-cannot="revert">
           <Glyph name="lock" c="var(--mute)" />
-          <span>{capital(back.for_other)} can take it back.</span>
+          <span>{capital(back.for_other)} can revert it.</span>
         </p>
       )}
-      {asking && <TakeBackDialog item={item} onClose={() => setAsking(false)} />}
+      {asking && <RevertDialog item={item} onClose={() => setAsking(false)} />}
     </>
   );
 }
 
-/** Whether a merged change stands or was taken back, in one line with its word. */
+/** Whether a merged change stands or was reverted, in one line with its word. */
 function RevertWords({ back, bare = false }: { back: RevertView; bare?: boolean }) {
   return (
     <p className="why revertw" data-revert-words>
@@ -345,13 +446,13 @@ function RevertWords({ back, bare = false }: { back: RevertView; bare?: boolean 
 
 /**
  * What an item's page shows of merging: the merge of its pull request,
- * and whether its change was taken back. While a pull request that takes
- * it back is open, that one has a card of its own, with its own merge.
+ * and whether its change was reverted. While a pull request that reverts
+ * it is open, that one has a card of its own, with its own merge.
  */
 export function ItemMerge({ item }: { item: ItemDetail }) {
-  const { merge, taken_back: back } = item;
+  const { merge, revert: back } = item;
   if (!merge && !back) return null;
-  // A change that stands, or is gone, is said in the card of its merge. One that is being taken back has its own.
+  // A change that stands, or is gone, is said in the card of its merge. One that is being reverted has its own.
   const apart = back !== null && back.merge !== null;
   const within = back !== null && !apart;
   return (
@@ -368,7 +469,7 @@ export function ItemMerge({ item }: { item: ItemDetail }) {
       {!merge && within && (
         <div className="card nqd mergec" data-revert={back.state}>
           <div className="rh">
-            <b>{back.state === "none" ? "Taking it back" : "The change"}</b>
+            <b>The change</b>
             <span className={`pill ${REVERT_TONE[back.state]}`}>{back.word}</span>
           </div>
           <div className="nqa flat">
@@ -382,7 +483,7 @@ export function ItemMerge({ item }: { item: ItemDetail }) {
       {apart && back.merge && (
         <div className="card nqd mergec" data-revert={back.state}>
           <div className="rh">
-            <b>Taking it back</b>
+            <b>The revert</b>
             <span className={`pill ${REVERT_TONE[back.state]}`}>{back.word}</span>
           </div>
           <MergeBody id={item.id} merge={back.merge} side under={<p className="why">{back.sentence}</p>} />

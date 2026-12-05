@@ -37,7 +37,7 @@ const ALLOWED: Record<EventKind, readonly string[]> = {
   "merge.taken_back": ["of", "waited_s"],
   "merge.merged": ["of", "waited_s"],
   "merge.refused": ["of"],
-  "merge.lapsed": ["of", "by"],
+  "merge.lapsed": ["of", "because"],
   "revert.asked": ["already"],
   "revert.seen": ["asked_here", "lowered"],
   "command.used": ["command", "ok"],

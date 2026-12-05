@@ -523,6 +523,9 @@ a.chip.you:hover { background: #ebebf1; }
 .lacks.cannot { margin: 10px 0 0; }
 .empty .lacks { display: inline-flex; text-align: left; margin: 0 0 14px; }
 .nqa > .lacks { flex-basis: 100%; margin: 0; }
+.lacks .lnk { margin-left: auto; white-space: nowrap; } .lacks[data-now] span { flex: 1 1 auto; min-width: 0; }
+.dialog .facts + .problem { margin: 14px 0 0; }
+.dialog .why[data-sensei-said] { margin: 8px 0 0; }
 .asked-who { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .asked-who + .asked-who { margin-top: 4px; }
 .asked-who .mute { font-weight: 400; }
