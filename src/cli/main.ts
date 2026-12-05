@@ -153,6 +153,8 @@ async function serveTeam(args: Args): Promise<void> {
   const { ctx } = engine;
   console.log(`Genba is at ${read.config.url}, listening on ${host}:${port}`);
   console.log(ctx.signIn.sentence);
+  // A Sensei has sign-in on only when its deployment turns it on. Where it is off, that is said here once, and Genba runs.
+  if (await ctx.team?.signInOff()) console.log(ctx.team?.offSentence);
   if (ctx.team?.notice) console.log(ctx.team.notice);
   if (ctx.repo) {
     const lines = await engine.readLines();

@@ -8,7 +8,7 @@
  * sentence of Genba's own.
  */
 import type { FetchLike } from "@senselab-ai/sensei";
-import type { TeamPerson, TeamState } from "../data/state.js";
+import type { TeamEnded, TeamPerson, TeamState } from "../data/state.js";
 import type { Context } from "../engine/context.js";
 import { Refusal } from "../refusal.js";
 import type { SenseiClient } from "../sensei/client.js";
@@ -38,6 +38,19 @@ export const ROLE_FRESH_MS = 30_000;
 export const RENEW_BEFORE_MS = 7 * DAY;
 /** After a renewal that Sensei could not be reached for, the next is tried after this long. */
 const RENEW_AGAIN_MS = 10 * MINUTE;
+/** What Sensei's discovery documents said is used this long before they are read again. */
+export const FOUND_FOR_MS = 60 * MINUTE;
+/** A Sensei with sign-in off, or one that could not be read, is asked again after this long, and not before. */
+export const OFF_FOR_MS = 20_000;
+/** After Sensei could not make a key for now and named no time, a person's next key is asked for after this long, and not before. */
+export const MINT_AGAIN_MS = 10_000;
+/** Why a sign-in ended is kept for the person's browser this long, and for this many sessions. */
+const ENDED_FOR_MS = DAY;
+const ENDED_MOST = 1000;
+/** How long the sign-in page waits for Sensei to say whether sign-in is on, before it is answered with what is known. */
+const LOOK_WAIT_MS = 2500;
+/** A project's name in a sentence is cut at this. */
+const PROJECT_NAME_MOST = 80;
 
 const SIGN_IN_AGAIN = "Your sign-in to Sensei is over. Sign in again.";
 
@@ -73,7 +86,33 @@ export interface Seat extends Viewer {
   token: string;
 }
 
-const signInAgain = (): Refusal => new Refusal("sign_in_again", SIGN_IN_AGAIN, 401);
+const signInAgain = (sentence: string = SIGN_IN_AGAIN): Refusal => new Refusal("sign_in_again", sentence, 401);
+
+/** A sign-in that was refused, with what its sentence needs beside the code: sealed, for the address the person lands on. */
+export class SignInRefusal extends Refusal {
+  readonly note: string;
+
+  constructor(code: string, sentence: string, status: number, note: string) {
+    super(code, sentence, status);
+    this.note = note;
+  }
+}
+
+/**
+ * The sentence for a key that is not for this Genba's project. A key the
+ * sign-in makes is always for the account's default project, so it says
+ * which project this Genba works for, which one the key is for, and both
+ * ways out. `own` and `theirs` are names; null: not known, or there is none.
+ */
+export function projectSentence(code: "other_project" | "no_project", own: string | null, theirs: string | null): string {
+  const works = own ? `This Genba works for the project ${own}` : "This Genba works for one project";
+  const mine = own ?? "this Genba's project";
+  if (code === "no_project") {
+    return `${works}, and the key Sensei gives at sign-in is for no project, because the account has no default project. An admin makes ${mine} the default project on Sensei, then you sign in again.`;
+  }
+  const key = theirs ? `${theirs}, the account's default project` : "another project, the account's default";
+  return `${works}, and the key Sensei gives at sign-in is for ${key}. Whoever runs this Genba gives it a key of the default project, or an admin makes ${mine} the default project on Sensei. Then you sign in again.`;
+}
 
 /** What the sign-in refuses with beside what Sensei's own sign-in can say: each code and its one sentence. */
 const REFUSALS = {
@@ -81,7 +120,7 @@ const REFUSALS = {
   sign_in_other: "This answer from Sensei is not for the sign-in this browser started. Sign in again.",
   sign_in_not_ready: "Genba does not know which account its own Sensei key is of yet, so nobody can sign in. Whoever runs it checks SENSEI_API_KEY.",
   other_account: "You are of another account on Sensei than this Genba, so it cannot let you in. Sign in with a person of its account.",
-  other_project: "Your key on Sensei is for another project than the one this Genba works for. An admin makes that project the account's default, then you sign in again.",
+  sign_in_used: "This answer from Sensei was used already. If you are not signed in, sign in again.",
   team_full: `This Genba holds ${TEAM_MOST} people, and all of them are signed in. Someone signs out first.`,
   sign_in_too_often: "Too many sign-ins came from here. Wait a minute, then sign in again.",
   sign_in_again: SIGN_IN_AGAIN,
@@ -93,6 +132,8 @@ const REFUSALS = {
  * page never shows words that came in an address.
  */
 export function signInSentence(code: string): string | null {
+  // Said without a name: whoever types this address is told nothing of this Genba.
+  if (code === "other_project" || code === "no_project") return projectSentence(code, null, null);
   if (Object.hasOwn(REFUSALS, code)) return REFUSALS[code as keyof typeof REFUSALS];
   const own = code.startsWith("sign_in_") ? code.slice("sign_in_".length) : "";
   return Object.hasOwn(oauth.SIGN_IN_SENTENCES, own) ? oauth.SIGN_IN_SENTENCES[own as oauth.SignInCode] : null;
@@ -112,7 +153,7 @@ export class Team {
   readonly sealer: Sealer;
   readonly #ctx: Context;
   readonly #server: oauth.OAuthServer;
-  readonly #pages: string;
+  readonly #pages: string | null;
   readonly #clientFor: (key: string) => SenseiClient;
   /** When each person's level was last read from Sensei, on this machine's clock. Bounded by the people kept. */
   readonly #readAt = new Map<string, number>();
@@ -121,6 +162,18 @@ export class Team {
   readonly #renewTried = new Map<string, number>();
   readonly #clients = new Map<string, { kept: string; client: SenseiClient }>();
   #registering: Promise<oauth.OAuthClient> | null = null;
+  /** What Sensei's discovery documents said, and when. */
+  #found: { at: number; found: oauth.Found } | null = null;
+  /** The last reading of them that failed, and when: Sensei is not asked again at once. */
+  #failed: { at: number; problem: oauth.SignInProblem } | null = null;
+  #finding: Promise<oauth.Found> | null = null;
+  /** The answers from Sensei being worked on, by their state, and the ones that were: a code goes to Sensei once. */
+  readonly #finishing = new Map<string, Promise<{ session: string; next: string }>>();
+  readonly #used = new Map<string, number>();
+  /** Sign-ins are completed one at a time, so two of one person end with the key and the token Sensei holds last. */
+  #turn: Promise<unknown> = Promise.resolve();
+  /** For each person, until when no new key is asked for, and what is said meanwhile. */
+  readonly #mintAfter = new Map<string, { from: number; until: number; code: oauth.SignInCode }>();
   /** Set when the secret is not the one the data was kept with. */
   notice: string | null = null;
   /** Told when a person's sessions end, so their open pages are closed. */
@@ -131,7 +184,7 @@ export class Team {
     this.config = options.config;
     this.sealer = new Sealer(options.config.secret);
     this.#server = { url: options.sensei, fetch: options.fetch };
-    this.#pages = options.senseiPages ?? options.sensei;
+    this.#pages = options.senseiPages ?? null;
     this.#clientFor = options.clientFor;
     this.#open();
   }
@@ -153,6 +206,75 @@ export class Team {
     });
   }
 
+  // ---------------------------------------------------------------- where Sensei's sign-in is
+
+  /**
+   * What Sensei's discovery documents say, read once an hour. A Sensei that
+   * has sign-in off, or cannot be read, is asked again after twenty
+   * seconds and not before, however many people look at the sign-in page.
+   * `pressed`: a person pressed the button. A Sensei that could not be
+   * reached a moment ago is then asked again; one that has sign-in off is not.
+   */
+  #find(pressed = false): Promise<oauth.Found> {
+    const now = this.#now;
+    const within = (at: number, span: number): boolean => now >= at && now - at < span;
+    if (this.#found && within(this.#found.at, FOUND_FOR_MS)) return Promise.resolve(this.#found.found);
+    if (this.#failed && within(this.#failed.at, OFF_FOR_MS) && !(pressed && this.#failed.problem.code !== "off")) return Promise.reject(this.#failed.problem);
+    this.#finding ??= (async () => {
+      try {
+        const found = await oauth.discover(this.#server);
+        this.#found = { at: this.#now, found };
+        this.#failed = null;
+        return found;
+      } catch (thrown) {
+        const problem = thrown instanceof oauth.SignInProblem ? thrown : new oauth.SignInProblem("not_expected", 0);
+        this.#failed = { at: this.#now, problem };
+        this.#found = null;
+        throw problem;
+      } finally {
+        this.#finding = null;
+      }
+    })();
+    return this.#finding;
+  }
+
+  /** Sensei answered a route of the sign-in with "not found": sign-in was turned off there since the documents were read. */
+  #seen(thrown: unknown): void {
+    if (!(thrown instanceof oauth.SignInProblem) || thrown.code !== "off") return;
+    this.#failed = { at: this.#now, problem: thrown };
+    this.#found = null;
+  }
+
+  /**
+   * True when this Sensei has sign-in turned off, read from Sensei when the
+   * last reading is old. It never throws, and it does not keep a page
+   * waiting for a Sensei that does not answer.
+   */
+  async signInOff(): Promise<boolean> {
+    let timer: NodeJS.Timeout | undefined;
+    const looked = this.#find().then(
+      () => undefined,
+      () => undefined,
+    );
+    const tired = new Promise<void>((done) => {
+      timer = setTimeout(done, LOOK_WAIT_MS);
+      timer.unref();
+    });
+    await Promise.race([looked, tired]);
+    clearTimeout(timer);
+    return this.#failed?.problem.code === "off";
+  }
+
+  /** What the sign-in page and the server's first lines say of a Sensei with sign-in off. */
+  readonly offSentence: string = oauth.SIGN_IN_SENTENCES.off;
+
+  /** Where a browser reaches an address of Sensei's. The demo keeps its made-up Sensei's pages under Genba's own address. */
+  #browser(address: string): string {
+    if (this.#pages === null) return address;
+    const url = new URL(address);
+    return `${this.#pages}${url.pathname}`;
+  }
+
   // ---------------------------------------------------------------- Genba's own registration
 
   get redirect(): string {
@@ -160,18 +282,19 @@ export class Team {
   }
 
   /** Genba's registration with Sensei: the one kept, or a new one. It is made once, also when two people sign in at once. */
-  async #client(): Promise<oauth.OAuthClient> {
+  async #client(found: oauth.Found): Promise<oauth.OAuthClient> {
     const kept = this.#ctx.data.team().client;
-    if (kept && kept.redirect === this.redirect && kept.sensei === this.#server.url) {
+    // One made for another address, another Sensei or other scopes is not used: Sensei refuses a scope a client did not register for.
+    if (kept && kept.redirect === this.redirect && kept.sensei === this.#server.url && kept.scope === oauth.SCOPES) {
       const secret = this.sealer.open(kept.secret, "client");
       if (secret) return { id: kept.id, secret };
     }
     this.#registering ??= (async () => {
       try {
         const name = `Genba at ${this.config.host}`.slice(0, oauth.NAME_MAX);
-        const client = await oauth.register(this.#server, name, this.redirect);
+        const client = await oauth.register(this.#server, found, name, this.redirect);
         this.#ctx.data.changeTeam((team) => {
-          team.client = { id: client.id, secret: this.sealer.seal(client.secret, "client"), redirect: this.redirect, sensei: this.#server.url };
+          team.client = { id: client.id, secret: this.sealer.seal(client.secret, "client"), redirect: this.redirect, sensei: this.#server.url, scope: oauth.SCOPES };
         });
         return client;
       } finally {
@@ -192,12 +315,18 @@ export class Team {
 
   /** Starts a sign-in: where to send the browser, and the cookie that holds what only this browser may answer with. */
   async begin(next: unknown): Promise<{ location: string; flow: string }> {
-    const client = await this.#client().catch((thrown: unknown) => {
+    let found: oauth.Found;
+    let client: oauth.OAuthClient;
+    try {
+      found = await this.#find(true);
+      client = await this.#client(found);
+    } catch (thrown) {
+      this.#seen(thrown);
       throw refusalOf(thrown);
-    });
+    }
     const pkce = oauth.newPkce();
     const flow: Flow = { state: oauth.newState(), verifier: pkce.verifier, next: safeNext(next), until: this.#now + FLOW_FOR_MS };
-    const location = oauth.authorizeUrl({ url: this.#pages }, client, this.redirect, flow.state, pkce.challenge);
+    const location = oauth.authorizeUrl({ authorize: this.#browser(found.authorize), resource: found.resource }, client, this.redirect, flow.state, pkce.challenge);
     return { location, flow: this.sealer.seal(JSON.stringify(flow), "flow") };
   }
 
@@ -228,22 +357,59 @@ export class Team {
     if (error) throw refusalOf(oauth.callbackProblem(error));
     const code = query.get("code") ?? "";
     if (!code) throw refusalOf(new oauth.SignInProblem("not_expected", 0));
+    // The same answer arriving twice, together or later: Sensei takes a code once, and takes the whole sign-in back
+    // when one comes a second time. So the second shares what the first is doing, or is refused here.
+    const going = this.#finishing.get(state);
+    if (going) return going;
+    if (this.#used.has(state)) throw new Refusal("sign_in_used", REFUSALS.sign_in_used, 400);
+    this.#use(state, flow.until);
+    const done = this.#inTurn(() => this.#complete(flow, code));
+    this.#finishing.set(state, done);
+    try {
+      return await done;
+    } finally {
+      this.#finishing.delete(state);
+    }
+  }
 
+  /**
+   * Remembers a state as used until its sign-in would have lapsed anyway.
+   * The server takes 300 answers a minute and a sign-in lasts ten, so there
+   * are never more than a few thousand.
+   */
+  #use(state: string, until: number): void {
+    const now = this.#now;
+    for (const [one, lapses] of this.#used) if (lapses <= now) this.#used.delete(one);
+    this.#used.set(state, until);
+  }
+
+  /** Does `work` after every sign-in that came before it is done, whatever became of those. */
+  #inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const mine = this.#turn.then(work, work);
+    this.#turn = mine.catch(() => undefined);
+    return mine;
+  }
+
+  /** The code for tokens, a token for a key, and the person seated. */
+  async #complete(flow: Flow, code: string): Promise<{ session: string; next: string }> {
     let held: Held;
     let minted: oauth.MintedKey;
     let client: oauth.OAuthClient;
+    let found: oauth.Found;
     try {
-      client = await this.#client();
-      const tokens = await oauth.exchange(this.#server, client, code, flow.verifier, this.redirect);
+      found = await this.#find();
+      client = await this.#client(found);
+      const tokens = await oauth.exchange(this.#server, found, client, code, flow.verifier, this.redirect);
       minted = await oauth.mintKey(this.#server, tokens.access, this.#keyName());
       held = { key: minted.key, refresh: tokens.refresh };
     } catch (thrown) {
+      this.#seen(thrown);
       if (thrown instanceof oauth.SignInProblem && thrown.code === "not_known") this.#forgetClient();
       throw refusalOf(thrown);
     }
     // From here Sensei holds a sign-in for this person: whatever goes wrong, it is taken back.
     const undo = async (): Promise<void> => {
-      await oauth.revoke(this.#server, client, held.refresh).catch(() => undefined);
+      await oauth.revoke(this.#server, found, client, held.refresh).catch(() => undefined);
     };
     let me: Me;
     try {
@@ -253,12 +419,13 @@ export class Team {
       throw unreachable(toProblem(thrown, held.key));
     }
     const id = me.person?.id ?? minted.person.id;
-    const refused = this.#otherAccount(me) ?? (id ? null : new Refusal("sign_in_not_expected", oauth.SIGN_IN_SENTENCES.not_expected, 502));
+    // The project is the one Sensei said the key is for. An older Sensei does not say: then it is read with the key.
+    const project = minted.project !== undefined ? minted.project : me.project?.id ? { id: me.project.id, name: me.project.name } : undefined;
+    const refused = this.#otherAccount(me) ?? this.#otherProject(project) ?? (id ? null : new Refusal("sign_in_not_expected", oauth.SIGN_IN_SENTENCES.not_expected, 502));
     if (refused || !id) {
       await undo();
       throw refused;
     }
-    const before = this.#held(id);
     const now = this.#now;
     const session = newSessionId();
     const full = this.#ctx.data.changeTeam((team) => {
@@ -284,8 +451,9 @@ export class Team {
     }
     this.#readAt.set(id, now);
     this.#clients.delete(id);
-    // The sign-in this one replaces is taken back on Sensei, so a person has one key here.
-    if (before && before.refresh !== held.refresh) void oauth.revoke(this.#server, client, before.refresh).catch(() => undefined);
+    this.#mintAfter.delete(id);
+    // Nothing is taken back on Sensei here. Sensei holds one sign-in for a person and a program: a second sign-in of
+    // the same person is the same one, with a new refresh token and a new key, and the key before is off already.
     this.#ctx.telemetry.record("team.signed_in", {}, { level: this.levelOf(id), people: this.signedIn() });
     this.#ctx.hub.changed("team", "settings");
     return { session: this.sealer.sign(session), next: flow.next };
@@ -296,16 +464,69 @@ export class Team {
     return `Genba at ${this.config.host}`.slice(0, oauth.NAME_MAX);
   }
 
-  /** Why a person is not of this Genba's account or project. Null: they are. */
+  /** Why a person is not of this Genba's account. Null: they are. */
   #otherAccount(me: Me): Refusal | null {
     const own = this.#ctx.me;
     const account = own?.account?.id ?? null;
     if (!account) return new Refusal("sign_in_not_ready", REFUSALS.sign_in_not_ready, 503);
     // The sentence names nothing of this Genba's account: the one reading it is not of it.
     if (me.account?.id !== account) return new Refusal("other_account", REFUSALS.other_account, 403);
-    const project = own?.project?.id ?? null;
-    if (project && me.project?.id && me.project.id !== project) return new Refusal("other_project", REFUSALS.other_project, 403);
     return null;
+  }
+
+  /**
+   * Whether a key is for another project than this Genba's, or for none.
+   * Sensei makes a key for the account's default project at that moment
+   * and takes no other: so this is asked at sign-in and at each renewal.
+   * `undefined`: Sensei did not say which project the key is for.
+   */
+  #project(theirs: { id: string; name: string | null } | null | undefined): { code: "other_project" | "no_project"; theirs: string | null } | null {
+    const own = this.#ctx.me?.project?.id ?? null;
+    if (!own || theirs === undefined) return null;
+    if (theirs === null) return { code: "no_project", theirs: null };
+    return theirs.id === own ? null : { code: "other_project", theirs: cutName(theirs.name)?.slice(0, PROJECT_NAME_MOST) ?? null };
+  }
+
+  /** The refusal for it at sign-in. The person is of this Genba's account, so both projects are named. */
+  #otherProject(theirs: { id: string; name: string | null } | null | undefined): Refusal | null {
+    const other = this.#project(theirs);
+    if (!other) return null;
+    const note = this.sealer.seal(JSON.stringify({ theirs: other.theirs, until: this.#now + FLOW_FOR_MS }), "note");
+    return new SignInRefusal(other.code, projectSentence(other.code, this.#ownProject, other.theirs), 403, note);
+  }
+
+  get #ownProject(): string | null {
+    return cutName(this.#ctx.me?.project?.name)?.slice(0, PROJECT_NAME_MOST) ?? null;
+  }
+
+  /**
+   * The sentence for a sign-in that was refused, by the code in the address
+   * the person landed on. A sentence that names a project is said only with
+   * the note Genba sealed for that person: without it, it names nothing.
+   */
+  sentenceOf(code: string, note: string | null): string | null {
+    if ((code === "other_project" || code === "no_project") && note) {
+      const opened = this.sealer.open(note, "note");
+      try {
+        const read = opened ? (JSON.parse(opened) as { theirs?: unknown; until?: unknown }) : null;
+        if (read && typeof read.until === "number" && read.until > this.#now) {
+          return projectSentence(code, this.#ownProject, typeof read.theirs === "string" ? read.theirs : null);
+        }
+      } catch {
+        // Not a note of Genba's: the sentence without a name.
+      }
+    }
+    return signInSentence(code);
+  }
+
+  /** Why the session of a cookie is over, when Genba ended it because Sensei ended the sign-in. Null: it did not. */
+  endedSentence(cookie: string | null): string | null {
+    const session = cookie ? this.sealer.unsign(cookie) : null;
+    const ended = session ? this.#ctx.data.team().ended[hashOf(session)] : undefined;
+    if (!ended || this.#now - Date.parse(ended.at) >= ENDED_FOR_MS) return null;
+    if (ended.why === "role") return oauth.SIGN_IN_SENTENCES.role_changed;
+    if (ended.why === "project") return projectSentence(ended.theirs === undefined ? "other_project" : ended.theirs === null ? "no_project" : "other_project", this.#ownProject, ended.theirs ?? null);
+    return SIGN_IN_AGAIN;
   }
 
   /** True when one more person fits. People who are not signed in any more make room first. */
@@ -446,13 +667,15 @@ export class Team {
    * asked to sign in again. A refusal for the role reads the role again.
    */
   async as<T>(id: string, work: (client: SenseiClient) => Promise<T>, rereadOnRefusal = true): Promise<T> {
+    // The key this call goes out with, as it is kept: a refusal that comes back after a new key was made asks for no other.
+    const seen = this.#ctx.data.team().people[id]?.kept ?? null;
     try {
       return await work(this.#clientOf(id));
     } catch (thrown) {
       if (thrown instanceof Refusal) throw thrown;
       const problem = toProblem(thrown, "");
       if (problem.status === 401) {
-        await this.mint(id);
+        await this.mint(id, seen);
         try {
           return await work(this.#clientOf(id));
         } catch (again) {
@@ -474,31 +697,58 @@ export class Team {
     }
   }
 
-  /** Makes a new key for a person with their refresh token. One at a time for a person. */
-  mint(id: string): Promise<void> {
+  /**
+   * Makes a new key for a person with their refresh token. One at a time
+   * for a person: requests that arrive together share one. `seen` is the
+   * key a refused call went out with: when the one kept is another by now,
+   * a new key is in hand and Sensei is not asked. After Sensei could not
+   * make one for now, it is not asked again until the time it named.
+   */
+  mint(id: string, seen?: string | null): Promise<void> {
+    if (seen !== undefined && (this.#ctx.data.team().people[id]?.kept ?? null) !== seen) return Promise.resolve();
     const going = this.#minting.get(id);
     if (going) return going;
+    const later = this.#mintAfter.get(id);
+    if (later && this.#now >= later.from && this.#now < later.until) return Promise.reject(renewLater(later.code));
     const minting = (async () => {
+      const kept = this.#ctx.data.team().people[id]?.kept ?? null;
       const held = this.#held(id);
       if (!held) throw signInAgain();
       try {
-        const client = await this.#client();
-        const tokens = await oauth.refresh(this.#server, client, held.refresh);
+        const found = await this.#find();
+        const client = await this.#client(found);
+        const tokens = await oauth.refresh(this.#server, found, client, held.refresh);
         const minted = await oauth.mintKey(this.#server, tokens.access, this.#keyName());
+        // The account's default project is another by now: this key is not for this Genba's work, and is not used.
+        const other = this.#project(minted.project);
+        if (other) {
+          await oauth.revoke(this.#server, found, client, tokens.refresh).catch(() => undefined);
+          this.#gone(id, { why: "project", theirs: other.theirs });
+          throw signInAgain(projectSentence(other.code, this.#ownProject, other.theirs));
+        }
         this.#ctx.data.changeTeam((team) => {
           const person = team.people[id];
-          if (!person) return;
+          // The person signed in again meanwhile: what that sign-in kept is newer, and stays.
+          if (!person || person.kept !== kept) return;
           team.people[id] = { ...person, kept: this.sealer.seal(JSON.stringify({ key: minted.key, refresh: tokens.refresh } satisfies Held), `person:${id}`), key_until: minted.expires_at };
         });
         this.#clients.delete(id);
+        this.#mintAfter.delete(id);
       } catch (thrown) {
+        if (thrown instanceof Refusal) throw thrown;
+        this.#seen(thrown);
         if (thrown instanceof oauth.SignInProblem && !thrown.passing) {
           if (thrown.code === "not_known") this.#forgetClient();
-          this.#gone(id);
-          throw signInAgain();
+          // The role is read by Sensei at this moment: one that cannot connect any more gets no new key.
+          const role = thrown.code === "role_cannot_connect";
+          this.#gone(id, { why: role ? "role" : "over" });
+          throw signInAgain(role ? oauth.SIGN_IN_SENTENCES.role_changed : SIGN_IN_AGAIN);
         }
-        if (thrown instanceof Refusal) throw thrown;
-        throw new Refusal("sensei_unreachable", "Genba cannot reach Sensei to renew your sign-in. Try again in a moment.", 503);
+        // For now only: the sign-in stays, and Sensei is asked again after the time it named, or ten seconds.
+        const code = thrown instanceof oauth.SignInProblem ? thrown.code : "unreachable";
+        const wait = thrown instanceof oauth.SignInProblem && thrown.code === "busy" ? thrown.wait * 1000 : MINT_AGAIN_MS;
+        this.#mintAfter.set(id, { from: this.#now, until: this.#now + wait, code });
+        throw renewLater(code);
       }
     })().finally(() => this.#minting.delete(id));
     this.#minting.set(id, minting);
@@ -518,12 +768,25 @@ export class Team {
     );
   }
 
-  /** A person's sign-in is over: what Genba holds of it is dropped. Who they are, their level and who is asked stay. */
-  #gone(id: string): void {
+  /**
+   * A person's sign-in is over: what Genba holds of it is dropped. Who they
+   * are, their level and who is asked stay. Why it ended is kept for each
+   * of their browsers, so the sign-in page can say it once they come back.
+   */
+  #gone(id: string, why: Omit<TeamEnded, "at"> = { why: "over" }): void {
+    const now = this.#now;
     this.#ctx.data.changeTeam((team) => {
       const person = team.people[id];
       if (person) team.people[id] = { ...person, kept: null };
-      for (const [hash, one] of Object.entries(team.sessions)) if (one.person === id) delete team.sessions[hash];
+      for (const [hash, one] of Object.entries(team.ended)) if (now - Date.parse(one.at) >= ENDED_FOR_MS) delete team.ended[hash];
+      for (const [hash, one] of Object.entries(team.sessions)) {
+        if (one.person !== id) continue;
+        delete team.sessions[hash];
+        delete team.ended[hash];
+        team.ended[hash] = { ...why, at: new Date(now).toISOString() };
+      }
+      const kept = Object.keys(team.ended);
+      for (const old of kept.slice(0, Math.max(0, kept.length - ENDED_MOST))) delete team.ended[old];
     });
     this.#forget(id);
     this.#ctx.hub.changed("team", "session");
@@ -534,6 +797,7 @@ export class Team {
     this.#clients.delete(id);
     this.#readAt.delete(id);
     this.#renewTried.delete(id);
+    this.#mintAfter.delete(id);
   }
 
   // ---------------------------------------------------------------- signing out
@@ -563,7 +827,8 @@ export class Team {
       this.#forget(seat.id);
       if (held) {
         try {
-          await oauth.revoke(this.#server, await this.#client(), held.refresh);
+          const found = await this.#find();
+          await oauth.revoke(this.#server, found, await this.#client(found), held.refresh);
         } catch {
           reached = false;
         }
@@ -611,12 +876,19 @@ export class Team {
     if (!mayDo(seat.level, needs)) throw this.refuse(seat, needs);
   }
 
-  /** What Sensei says a person may do, from who signed in here and from Sensei's list of people. */
+  /**
+   * What Sensei says a person may do. For someone signed in here it is what
+   * their own key last read. For anyone else it is the newer of that and
+   * Sensei's list of the project's people.
+   */
   onSensei(id: string): PersonLevel | null {
     const kept = this.#ctx.data.team().people[id];
-    if (kept) return levelOnSensei(kept.can);
-    const listed = this.#ctx.people?.all.find((one) => one.id === id);
-    return listed ? (listed.admin ? "change" : listed.can_answer ? "answer" : "see") : null;
+    const people = this.#ctx.people;
+    const listed = people?.all.find((one) => one.id === id);
+    const fromList: PersonLevel | null = listed ? (listed.admin ? "change" : listed.can_answer ? "answer" : "see") : null;
+    if (!kept) return fromList;
+    if (kept.kept || fromList === null || !people) return levelOnSensei(kept.can);
+    return Date.parse(kept.read_at) >= people.read_ms ? levelOnSensei(kept.can) : fromList;
   }
 
   /**
@@ -656,9 +928,21 @@ function refusalOf(thrown: unknown): Refusal {
   if (thrown instanceof Refusal) return thrown;
   if (thrown instanceof oauth.SignInProblem) {
     const status = thrown.passing ? 503 : thrown.code === "denied" || thrown.code === "role_cannot_connect" ? 403 : 400;
+    if (thrown.code === "off") return new Refusal("sign_in_off", thrown.message, 503);
     return new Refusal(`sign_in_${thrown.code}`, thrown.message, status);
   }
   return new Refusal("sign_in_not_expected", oauth.SIGN_IN_SENTENCES.not_expected, 502);
+}
+
+/** What a person reads when their key cannot be made new for now. Their sign-in stays. */
+function renewLater(code: oauth.SignInCode): Refusal {
+  const sentence =
+    code === "busy"
+      ? "Sensei is asked too often, so Genba cannot renew your sign-in yet. Try again in a minute."
+      : code === "off"
+        ? "Sign-in is turned off on this Sensei, so Genba cannot renew your sign-in until whoever runs Sensei turns it on."
+        : "Genba cannot reach Sensei to renew your sign-in. Try again in a moment.";
+  return new Refusal("sensei_unreachable", sentence, 503);
 }
 
 function unreachable(problem: SenseiProblem): Refusal {

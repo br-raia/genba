@@ -48,7 +48,7 @@ function listen(genba: TeamGenba, cookie: string): Promise<{ status: number; clo
 }
 
 describe("signing in with Sensei, request by request", () => {
-  it("registers once as a confidential client, with the exact address to come back to and a short name, and keeps what it got encrypted", async () => {
+  it("registers once as a web client with a secret, for the three scopes, with the exact address to come back to and a short name, and keeps what it got encrypted", async () => {
     const made = fakeWith();
     // Sensei takes a moment to register, so the three sign-ins below are under way together.
     const slow: FetchLike = async (url, init) => {
@@ -61,24 +61,32 @@ describe("signing in with Sensei, request by request", () => {
     await Promise.all([genba.begin(), genba.begin(), genba.begin()]);
     expect(fake.oauth.clients.size).toBe(1);
     const [client] = [...fake.oauth.clients.values()];
-    expect(client).toMatchObject({ name: "Genba at genba.test", redirects: ["https://genba.test/auth/callback"] });
+    // As Sensei's own path registers: no way to say who it is is named, so Sensei gives a secret to send in the form.
+    expect(client).toMatchObject({ name: "Genba at genba.test", redirects: ["https://genba.test/auth/callback"], scope: "runs key offline_access", method: "client_secret_post" });
+    const secret = client.secret as string;
+    expect(secret).toMatch(/^[0-9a-f]{64}$/);
     const kept = stateOf(engine).team.client;
-    expect(kept).toMatchObject({ id: client.id, redirect: "https://genba.test/auth/callback" });
-    expect(kept.secret).not.toContain(client.secret);
-    expect(engine.ctx.team!.sealer.open(kept.secret, "client")).toBe(client.secret);
-    expect(stateText(engine)).not.toContain(client.secret);
-    // It is found again after a restart, and made again only when the address changed.
+    expect(kept).toMatchObject({ id: client.id, redirect: "https://genba.test/auth/callback", scope: "runs key offline_access" });
+    expect(kept.secret).not.toContain(secret);
+    expect(engine.ctx.team!.sealer.open(kept.secret, "client")).toBe(secret);
+    expect(stateText(engine)).not.toContain(secret);
+    // It is found again, and made again only when the address or the scopes changed.
     await genba.begin();
     expect(fake.oauth.clients.size).toBe(1);
+    // One an earlier Genba made for other scopes is not used: Sensei refuses a scope a client did not register for.
+    engine.ctx.data.changeTeam((team) => void (team.client = { ...team.client!, scope: "key offline_access" }));
+    await genba.begin();
+    expect(fake.oauth.clients.size).toBe(2);
+    expect(stateOf(engine).team.client.scope).toBe("runs key offline_access");
 
     const long = await team({ line: false, config: { url: `https://${"g".repeat(80)}.example`, origin: `https://${"g".repeat(80)}.example`, host: `${"g".repeat(80)}.example` } });
     await long.genba.begin();
     const [named] = [...long.fake.oauth.clients.values()];
-    expect(named.name.length).toBe(oauth.NAME_MAX);
+    expect(named.name?.length).toBe(oauth.NAME_MAX);
     expect(named.redirects).toEqual([`https://${"g".repeat(80)}.example/auth/callback`]);
   });
 
-  it("sends the person to Sensei's own page with PKCE, a state, the two scopes and the resource, and gives the browser a cookie that says none of it", async () => {
+  it("sends the person to the address Sensei's document names, with PKCE, a state, the three scopes and the resource Sensei names, and gives the browser a cookie that says none of it", async () => {
     const { genba } = await team({ line: false });
     const answer = await genba.raw("GET", "/auth/sign-in?next=/needs-you");
     expect(answer.status).toBe(302);
@@ -89,9 +97,10 @@ describe("signing in with Sensei, request by request", () => {
     expect(query).toMatchObject({
       response_type: "code",
       redirect_uri: "https://genba.test/auth/callback",
-      scope: "key offline_access",
+      scope: "runs key offline_access",
       code_challenge_method: "S256",
-      resource: "http://127.0.0.1:1",
+      // Not Genba's guess: what `/.well-known/oauth-protected-resource/mcp` says.
+      resource: "http://127.0.0.1:1/mcp",
     });
     expect(query.state).toMatch(/^[A-Za-z0-9_-]{32}$/);
     expect(query.code_challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
@@ -115,36 +124,44 @@ describe("signing in with Sensei, request by request", () => {
     const server = { url: "http://127.0.0.1:1", fetch: fake.fetch };
     const redirect = oauth.redirectOf("https://genba.test/");
     expect(redirect).toBe("https://genba.test/auth/callback");
-    const client = await oauth.register(server, "Genba at genba.test", redirect);
+    const found = await oauth.discover(server);
+    const client = await oauth.register(server, found, "Genba at genba.test", redirect);
     const codeFor = (): { code: string; pkce: oauth.Pkce } => {
       const pkce = oauth.newPkce();
-      const back = new URL(fake.oauth.approve(oauth.authorizeUrl(server, client, redirect, oauth.newState(), pkce.challenge), dara));
+      const back = new URL(fake.oauth.approve(oauth.authorizeUrl(found, client, redirect, oauth.newState(), pkce.challenge), dara));
       return { code: back.searchParams.get("code") as string, pkce };
     };
     // Without the verifier this browser was given, the code is worth nothing.
     const stolen = codeFor();
-    await expect(oauth.exchange(server, client, stolen.code, oauth.newPkce().verifier, redirect)).rejects.toMatchObject({ code: "no_longer" });
-    await expect(oauth.exchange(server, client, stolen.code, "", redirect)).rejects.toMatchObject({ code: "no_longer" });
+    await expect(oauth.exchange(server, found, client, stolen.code, oauth.newPkce().verifier, redirect)).rejects.toMatchObject({ code: "no_longer", status: 401 });
+    await expect(oauth.exchange(server, found, client, stolen.code, "", redirect)).rejects.toMatchObject({ code: "no_longer" });
     // With another client's secret, or another address to come back to.
     const other = codeFor();
-    await expect(oauth.exchange(server, { id: client.id, secret: "wrong" }, other.code, other.pkce.verifier, redirect)).rejects.toMatchObject({ code: "not_known" });
-    await expect(oauth.exchange(server, client, other.code, other.pkce.verifier, "https://evil.example/auth/callback")).rejects.toMatchObject({ code: "no_longer" });
+    await expect(oauth.exchange(server, found, { id: client.id, secret: "wrong" }, other.code, other.pkce.verifier, redirect)).rejects.toMatchObject({ code: "not_known", status: 401 });
+    await expect(oauth.exchange(server, found, client, other.code, other.pkce.verifier, "https://evil.example/auth/callback")).rejects.toMatchObject({ code: "not_expected", status: 400 });
 
     const good = codeFor();
-    const tokens = await oauth.exchange(server, client, good.code, good.pkce.verifier, redirect);
+    const tokens = await oauth.exchange(server, found, client, good.code, good.pkce.verifier, redirect);
+    expect(tokens.access).toMatch(/^amfs_at_/);
+    expect(tokens.refresh).toMatch(/^amfs_rt_/);
     const minted = await oauth.mintKey(server, tokens.access, "Genba at genba.test");
-    expect(minted).toMatchObject({ person: { id: dara, name: "Dara Okafor" } });
+    // The key is for the account's default project, and says so.
+    expect(minted).toMatchObject({ person: { id: dara, name: "Dara Okafor" }, project: { id: fake.world.project.id, name: "Acme" }, replaces: null });
     expect(minted.key).toMatch(/^amfs_/);
     expect(Date.parse(minted.expires_at as string) - fake.world.clock.now).toBe(90 * 86_400_000);
-    // The refresh token gives a new access token, and a new key switches the one before off.
-    const next = await oauth.refresh(server, client, tokens.refresh);
+    // The refresh token gives a new access token and stays the one it was: Sensei sends a web client no new one.
+    const next = await oauth.refresh(server, found, client, tokens.refresh);
+    expect(next.refresh).toBe(tokens.refresh);
+    expect(next.access).not.toBe(tokens.access);
+    // A new key switches the one before off, and names it.
     const second = await oauth.mintKey(server, next.access, "Genba at genba.test");
+    expect(second.replaces).toBe(minted.id);
     expect(fake.world.keys.get(minted.key)?.off).toBe(true);
     expect(fake.world.keys.get(second.key)?.off).toBe(false);
     // Signing out takes it all back.
-    await oauth.revoke(server, client, tokens.refresh);
+    await oauth.revoke(server, found, client, tokens.refresh);
     expect(fake.world.keys.get(second.key)?.off).toBe(true);
-    await expect(oauth.refresh(server, client, tokens.refresh)).rejects.toMatchObject({ code: "no_longer" });
+    await expect(oauth.refresh(server, found, client, tokens.refresh)).rejects.toMatchObject({ code: "no_longer" });
     await expect(oauth.mintKey(server, next.access, "x")).rejects.toMatchObject({ code: "no_longer" });
   });
 
@@ -154,21 +171,38 @@ describe("signing in with Sensei, request by request", () => {
       url: "https://sensei.example",
       fetch: async () => ({ status, body: null, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) }),
     });
-    const key = (status: number, code: string): Promise<unknown> => oauth.mintKey(answering(status, { error: { code, message: `no: ${leak}` } }), "an-access-token", "Genba");
+    const found: oauth.Found = {
+      authorize: "https://sensei.example/authorize",
+      token: "https://sensei.example/token",
+      register: "https://sensei.example/register",
+      revoke: "https://sensei.example/revoke",
+      resource: "https://sensei.example/mcp",
+    };
+    // The sign-in's own shape: a code and a description side by side. Never the shape of `/v1`.
+    const said = (code: string): unknown => ({ error: code, error_description: `no: ${leak}` });
+    const key = (status: number, code: string): Promise<unknown> => oauth.mintKey(answering(status, said(code)), "an-access-token", "Genba");
     const cases: [Promise<unknown>, oauth.SignInCode][] = [
       [key(401, "invalid_token"), "no_longer"],
-      [key(403, "insufficient_scope"), "denied"],
+      [key(403, "insufficient_scope"), "not_expected"],
       [key(403, "role_cannot_connect"), "role_cannot_connect"],
       [key(429, "rate_limited"), "busy"],
+      [key(503, "temporarily_unavailable"), "sensei_problem"],
       [key(500, "broken"), "sensei_problem"],
+      [key(404, "not_found"), "off"],
+      [key(400, "project_not_supported"), "not_expected"],
       [key(418, "teapot"), "not_expected"],
       [oauth.mintKey(answering(201, { id: "k" }), "t", "Genba"), "not_expected"],
       [oauth.mintKey(answering(201, `<html>${leak}</html>`), "t", "Genba"), "not_expected"],
-      [oauth.refresh(answering(400, { error: "invalid_grant", error_description: leak }), { id: "c", secret: "s" }, "r"), "no_longer"],
-      [oauth.refresh(answering(401, { error: "invalid_client" }), { id: "c", secret: "s" }, "r"), "not_known"],
-      [oauth.refresh(answering(200, { access_token: "a" }), { id: "c", secret: "s" }, ""), "not_expected"],
-      [oauth.register(answering(400, { error: "invalid_redirect_uri" }), "Genba", "https://genba.test/auth/callback"), "not_expected"],
-      [oauth.revoke(answering(401, { error: "invalid_client" }), { id: "c", secret: "s" }, "r"), "not_known"],
+      [oauth.refresh(answering(401, said("invalid_grant")), found, { id: "c", secret: "s" }, "r"), "no_longer"],
+      [oauth.refresh(answering(401, said("invalid_client")), found, { id: "c", secret: "s" }, "r"), "not_known"],
+      [oauth.refresh(answering(400, said("invalid_request")), found, { id: "c", secret: "s" }, "r"), "not_expected"],
+      [oauth.refresh(answering(200, { access_token: "a" }), found, { id: "c", secret: "s" }, ""), "not_expected"],
+      [oauth.register(answering(400, said("invalid_client_metadata")), found, "Genba", "https://genba.test/auth/callback"), "not_expected"],
+      [oauth.register(answering(404, { detail: "Not Found" }), found, "Genba", "https://genba.test/auth/callback"), "off"],
+      [oauth.revoke(answering(401, said("unauthorized_client")), found, { id: "c", secret: "s" }, "r"), "not_known"],
+      [oauth.revoke(answering(400, said("invalid_request")), found, { id: "c", secret: "s" }, "r"), "not_expected"],
+      [oauth.discover(answering(404, { detail: "Not Found" })), "off"],
+      [oauth.discover(answering(200, { authorization_endpoint: leak })), "not_expected"],
       [
         oauth.mintKey({ url: "https://sensei.example", fetch: async () => Promise.reject(new Error(`connect ECONNREFUSED https://sensei.example/oauth/key ${leak}`)) }, "t", "Genba"),
         "unreachable",
@@ -185,54 +219,114 @@ describe("signing in with Sensei, request by request", () => {
       expect(problem.message).toBe(oauth.SIGN_IN_SENTENCES[code]);
       expect(JSON.stringify({ ...problem, message: problem.message, stack: problem.stack })).not.toContain(leak);
     }
+    // What may work on a later try, and what will not until something changes.
+    const passing = (Object.keys(oauth.SIGN_IN_SENTENCES) as oauth.SignInCode[]).filter((code) => new oauth.SignInProblem(code, 0).passing);
+    expect(passing.sort()).toEqual(["busy", "off", "sensei_problem", "unreachable"]);
+    // A person who pressed Cancel comes back with `access_denied`. Nothing else Sensei puts in the address is passed on.
     expect(oauth.callbackProblem("access_denied").code).toBe("denied");
+    expect(oauth.callbackProblem("invalid_scope").code).toBe("not_expected");
     expect(oauth.callbackProblem(`server_error ${leak}`).message).toBe(oauth.SIGN_IN_SENTENCES.not_expected);
     // Each sentence is one or two short ones, and none of them holds a mark Genba does not write.
     for (const sentence of Object.values(oauth.SIGN_IN_SENTENCES)) expect(sentence).toMatch(/^[A-Z][^!\u2014\u2013]+\.$/);
   });
 
-  it("refuses a person whose role cannot sign in, one whose role changed on the way, and one whose key is for another project", async () => {
+  it("gets no answer for a person whose role cannot connect, and refuses one who cancelled, one whose role changed on the way, and one whose key is for another project or for none", async () => {
     const fake = fakeWith();
-    let otherProject = false;
-    const fetch: FetchLike = async (url, init) => {
-      const answer = await fake.fetch(url, init);
-      const own = Object.entries(init.headers).some(([name, value]) => name.toLowerCase() === "authorization" && value === `Bearer ${fake.key}`);
-      if (!otherProject || own || new URL(url).pathname !== "/v1/me") return answer;
-      const body = JSON.parse(await answer.text());
-      body.project.id = "00000000-0000-4000-8000-00000000beef";
-      return { status: answer.status, body: null, text: async () => JSON.stringify(body) };
-    };
-    const { genba, dara, noor, engine } = await team({ use: fake, fetch, line: false });
-    const to = async (person: string, before?: () => void): Promise<string> => {
-      const started = await genba.begin();
-      const back = fake.oauth.approve(started.location, person);
-      before?.();
-      const answer = await genba.callback(back, started.flow);
+    const { genba, dara, noor, engine } = await team({ use: fake, line: false });
+    const to = async (back: string): Promise<string> => {
+      const answer = await genba.callback(back, flowOf.get(back) as string);
       expect(cookiesSet(answer).has(SESSION)).toBe(false);
       return String(answer.headers.location);
     };
+    const flowOf = new Map<string, string>();
+    const start = async (decide: (location: string) => string): Promise<string> => {
+      const started = await genba.begin();
+      const back = decide(started.location);
+      flowOf.set(back, started.flow);
+      return back;
+    };
     const sentence = async (address: string): Promise<string> => (await genba.api("GET", `/api/session${address.slice(1)}`)).json.server.problem;
 
-    // Sensei's own page does not let her approve.
-    const denied = await to(noor);
-    expect(denied).toBe("/?sign_in=sign_in_denied");
-    expect(await sentence(denied)).toBe("Sensei did not let you in. Only an admin or a developer of the project can sign in to Genba.");
+    // Her role reads runs and starts none. Sensei keeps her on its own page with a 403, and sends her nowhere.
+    const started = await genba.begin();
+    const before = fake.seen.length;
+    const stays = fake.oauth.connect(started.location, noor);
+    expect(stays.status).toBe(403);
+    expect(stays.headers?.location).toBeUndefined();
+    expect(stays.html).toContain("Your role can read runs but not start them. Ask an admin to connect this.");
+    // Genba hears nothing: no code, no call. The cookie lapses, and her next visit to the sign-in page is an ordinary one.
+    expect(fake.seen.slice(before).filter((call) => call.startsWith("POST"))).toEqual([]);
+    expect((await genba.api("GET", "/api/session")).json.server).toEqual({ viewer: null, problem: null, sign_in_off: null, lines_kept_in: null, cannot: { answer: "", change: "" } });
+    expect(events(engine, "team.sign_in_refused")).toEqual([]);
+
+    // He pressed Cancel on Sensei's page.
+    const cancelled = await to(await start((location) => fake.oauth.cancel(location)));
+    expect(cancelled).toBe("/?sign_in=sign_in_denied");
+    expect(await sentence(cancelled)).toBe("You cancelled on Sensei's page, so you are not signed in.");
     // He approved as a developer, and was not one any more when Genba asked for his key.
     const role = fake.world.people.find((one) => one.id === dara) as { role: string };
-    const changed = await to(dara, () => void (role.role = "user"));
+    const approved = await start((location) => fake.oauth.approve(location, dara));
+    role.role = "user";
+    const changed = await to(approved);
     expect(changed).toBe("/?sign_in=sign_in_role_cannot_connect");
     expect(await sentence(changed)).toBe("Your role on Sensei cannot sign in to Genba. Ask an admin of the project for the developer role.");
     role.role = "developer";
-    // A key of the right account, for another project of it.
-    otherProject = true;
-    const project = await to(dara);
-    expect(project).toBe("/?sign_in=other_project");
-    expect(await sentence(project)).toBe("Your key on Sensei is for another project than the one this Genba works for. An admin makes that project the account's default, then you sign in again.");
+
+    // The account's default project is another than the one this Genba works for: the key is always for the default.
+    fake.world.defaultProject = { id: "00000000-0000-4000-8000-00000000beef", name: "Billing", slug: "billing" };
+    const project = await to(await start((location) => fake.oauth.approve(location, dara)));
+    expect(project).toMatch(/^\/\?sign_in=other_project&note=v1\.[A-Za-z0-9._-]+$/);
+    // It says which project this Genba works for, which one the key is for, and both ways out.
+    expect(await sentence(project)).toBe(
+      "This Genba works for the project Acme, and the key Sensei gives at sign-in is for Billing, the account's default project. Whoever runs this Genba gives it a key of the default project, or an admin makes Acme the default project on Sensei. Then you sign in again.",
+    );
+    // Without the note Genba sealed for him, or with one that is not Genba's, the sentence names no project.
+    const nameless =
+      "This Genba works for one project, and the key Sensei gives at sign-in is for another project, the account's default. Whoever runs this Genba gives it a key of the default project, or an admin makes this Genba's project the default project on Sensei. Then you sign in again.";
+    expect(await sentence("/?sign_in=other_project")).toBe(nameless);
+    expect(await sentence("/?sign_in=other_project&note=v1.made.up.by.someone")).toBe(nameless);
+    expect(await sentence(`/?sign_in=other_project&note=${encodeURIComponent(engine.ctx.team!.sealer.seal(JSON.stringify({ theirs: "Billing", until: fake.world.clock.now + 1 }), "flow"))}`)).toBe(nameless);
+    // The note lapses with the sign-in it was for.
+    fake.advance(601);
+    expect(await sentence(project)).toBe(nameless);
+
+    // The account has no default project: the key is for none.
+    fake.world.defaultProject = null;
+    const none = await to(await start((location) => fake.oauth.approve(location, dara)));
+    expect(none).toMatch(/^\/\?sign_in=no_project&note=v1\./);
+    expect(await sentence(none)).toBe(
+      "This Genba works for the project Acme, and the key Sensei gives at sign-in is for no project, because the account has no default project. An admin makes Acme the default project on Sensei, then you sign in again.",
+    );
+    expect(await sentence("/?sign_in=no_project")).toBe(
+      "This Genba works for one project, and the key Sensei gives at sign-in is for no project, because the account has no default project. An admin makes this Genba's project the default project on Sensei, then you sign in again.",
+    );
+    // Each refusal after Sensei made a key took the sign-in back, and Genba kept nobody.
     expect([...fake.world.keys.values()].filter((key) => !key.off)).toEqual([]);
     expect(stateOf(engine).team.people).toEqual({});
-    expect(events(engine, "team.sign_in_refused").map((event) => event.data.code).sort()).toEqual(["other_project", "sign_in_denied", "sign_in_role_cannot_connect"]);
-    otherProject = false;
+    expect(events(engine, "team.sign_in_refused").map((event) => event.data.code).sort()).toEqual(["no_project", "other_project", "sign_in_denied", "sign_in_role_cannot_connect"]);
+    fake.world.defaultProject = fake.world.project;
     expect(await levelOf(await genba.signIn(dara))).toBe("answer");
+  });
+
+  it("reads the project with the key on a Sensei that does not say which project a key is for", async () => {
+    const fake = fakeWith();
+    // An older Sensei: the answer of `/oauth/key` names no project, and `/v1/me` says another one.
+    const fetch: FetchLike = async (url, init) => {
+      const answer = await fake.fetch(url, init);
+      const path = new URL(url).pathname;
+      const own = Object.entries(init.headers).some(([name, value]) => name.toLowerCase() === "authorization" && value === `Bearer ${fake.key}`);
+      if (own || (path !== "/v1/me" && path !== "/oauth/key") || answer.status >= 300) return answer;
+      const body = JSON.parse(await answer.text());
+      if (path === "/oauth/key") delete body.project;
+      else body.project = { ...body.project, id: "00000000-0000-4000-8000-00000000beef", name: "Billing" };
+      return { status: answer.status, body: null, text: async () => JSON.stringify(body) };
+    };
+    const { genba, dara, engine } = await team({ use: fake, fetch, line: false });
+    const started = await genba.begin();
+    const answer = await genba.callback(fake.oauth.approve(started.location, dara), started.flow);
+    expect(String(answer.headers.location)).toMatch(/^\/\?sign_in=other_project&note=/);
+    expect((await genba.api("GET", `/api/session${String(answer.headers.location).slice(1)}`)).json.server.problem).toContain("is for Billing, the account's default project.");
+    expect(stateOf(engine).team.people).toEqual({});
   });
 
   it("lets nobody sign in while it does not know which account its own key is of, and takes back what Sensei gave", async () => {
@@ -259,7 +353,22 @@ describe("signing in with Sensei, request by request", () => {
       expect(await problem(made), made).toBeNull();
       expect(signInSentence(made)).toBeNull();
     }
-    const known = ["sign_in_over", "sign_in_other", "sign_in_not_ready", "other_account", "other_project", "team_full", "sign_in_too_often", "sign_in_again", ...Object.keys(oauth.SIGN_IN_SENTENCES).map((code) => `sign_in_${code}`)];
+    const known = [
+      "sign_in_over",
+      "sign_in_other",
+      "sign_in_used",
+      "sign_in_not_ready",
+      "other_account",
+      "other_project",
+      "no_project",
+      "team_full",
+      "sign_in_too_often",
+      "sign_in_again",
+      // That sign-in is off on this Sensei is said beside the page's button, and not as what the person did wrong.
+      ...Object.keys(oauth.SIGN_IN_SENTENCES)
+        .filter((code) => code !== "off")
+        .map((code) => `sign_in_${code}`),
+    ];
     for (const code of known) {
       const sentence = await problem(code);
       expect(sentence, code).toMatch(/^[A-Z][^!\u2014\u2013<>]+\.$/);
@@ -375,10 +484,12 @@ describe("signing in with Sensei, request by request", () => {
       await person.api("POST", `/api/items/${item}/ask`, { person: sam, note: "Have a look." });
       await person.api("POST", `/api/items/${item}/say`, { text: "x" });
       await person.api("POST", `/api/items/${item}/answer`, { decision: "approve" });
-      for (const refusedAs of [lee, noor]) {
-        const started = await genba.begin();
-        await genba.callback(fake.oauth.approve(started.location, refusedAs), started.flow);
-      }
+      const refusedAs = await genba.begin();
+      await genba.callback(fake.oauth.approve(refusedAs.location, lee), refusedAs.flow);
+      // A person whose role cannot connect stays on Sensei's page, and one who cancels comes back with nothing.
+      fake.oauth.connect((await genba.begin()).location, noor);
+      const cancelled = await genba.begin();
+      await genba.callback(fake.oauth.cancel(cancelled.location), cancelled.flow);
       // A key that ended, a sign-in that was taken back, and a Sensei that is away.
       [...fake.world.keys.values()].find((key) => key.person === dara && !key.off)!.until = 0;
       await person.api("POST", `/api/lines/${LINE}/send`, { issue: 3 });
@@ -683,8 +794,11 @@ describe("the three levels", () => {
     expect(await needs(asks)).toEqual({ for_you: 1, for_others: 0, can_ask: true, count: 1 });
     expect(await needs(sees)).toEqual({ for_you: 0, for_others: 1, can_ask: false, count: 0 });
     expect(await needs(admin)).toEqual({ for_you: 0, for_others: 1, can_ask: true, count: 0 });
-    // Dara hands it to Sam, who can only see here: it is not his to answer in Genba, and it does not count as his.
+    // Someone hands it to Sam on Sensei itself, where he is a developer. Here he can only see: it is not his to answer
+    // in Genba, and it does not count as his.
+    engine.ctx.data.changeTeam((kept) => void delete kept.lowered[sam]);
     expect((await asks.api("POST", `/api/items/${item}/ask`, { person: sam })).status).toBe(200);
+    await admin.api("POST", `/api/team/people/${sam}/level`, { level: "see" });
     expect((await sees.api("GET", `/api/items/${item}`)).json.waits_for).toMatchObject({ you: false, name: "Sam Reed" });
     expect(await needs(sees)).toEqual({ for_you: 0, for_others: 1, can_ask: false, count: 0 });
     expect(await needs(asks)).toEqual({ for_you: 0, for_others: 1, can_ask: true, count: 0 });

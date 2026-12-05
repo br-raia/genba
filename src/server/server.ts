@@ -13,7 +13,7 @@ import type { Engine } from "../engine/engine.js";
 import { explain, Refusal } from "../refusal.js";
 import type { PersonLevel } from "../shared/team.js";
 import { DEMO_SENSEI } from "../team/config.js";
-import { SESSION_FOR_MS, type Seat, type Team } from "../team/team.js";
+import { safeNext, SESSION_FOR_MS, SignInRefusal, type Seat, type Team } from "../team/team.js";
 import { RateLimit } from "./limit.js";
 import { ROUTES, STREAM_LEVEL, type Method } from "./routes.js";
 import {
@@ -274,7 +274,9 @@ export class GenbaServer {
       const { code } = explain(thrown);
       if (code === "genba_problem") this.#options.onProblem?.(at.where, thrown instanceof Error ? thrown.name : "unknown");
       this.#engine.ctx.telemetry.record("team.sign_in_refused", {}, { code });
-      away(`/?sign_in=${encodeURIComponent(code)}`, cookies);
+      // A sentence that names a project is sealed for this person, and goes with the code. The page shows neither as it came.
+      const note = thrown instanceof SignInRefusal ? `&note=${encodeURIComponent(thrown.note)}` : "";
+      away(`/?sign_in=${encodeURIComponent(code)}${note}`, cookies);
     };
     const forget = cookie(names.flow, "", 0, team.config);
     if (url.pathname !== "/auth/sign-in" && url.pathname !== "/auth/callback") throw new Refusal("not_found", "Genba has nothing at that address.", 404);
@@ -283,6 +285,8 @@ export class GenbaServer {
       return refused(new Refusal("sign_in_too_often", "Too many sign-ins came from here. Wait a minute, then sign in again.", 429), []);
     }
     if (url.pathname === "/auth/sign-in") {
+      // Someone signed in already goes where they were going: a second tab, or the button pressed twice, asks Sensei nothing.
+      if (team.seatOf(cookiesOf(request).get(names.session) ?? null)) return away(safeNext(url.searchParams.get("next")), []);
       try {
         const { location, flow } = await team.begin(url.searchParams.get("next"));
         away(location, [cookie(names.flow, flow, 600, team.config)]);
@@ -311,6 +315,18 @@ export class GenbaServer {
     const html = answer.html ?? "";
     response.writeHead(answer.status, { "content-type": "text/html; charset=utf-8", "content-length": Buffer.byteLength(html), "cache-control": "no-store" });
     response.end(html);
+  }
+
+  /**
+   * What the sign-in page says to someone who is not signed in: that this
+   * Sensei has sign-in off, why their last sign-in was refused (by the code
+   * in the address they landed on), or why the one before it ended.
+   */
+  async #nobody(request: IncomingMessage, team: Team, query: URLSearchParams): Promise<{ problem: string | null; off: string | null }> {
+    const off = (await team.signInOff()) ? team.offSentence : null;
+    const code = query.get("sign_in");
+    const refused = code && code !== "sign_in_off" ? team.sentenceOf(code, query.get("note")) : null;
+    return { problem: refused ?? team.endedSentence(cookiesOf(request).get(cookieNames(team.config).session) ?? null), off };
   }
 
   /** On a server: the person a request is from. Null: nobody is signed in on it. */
@@ -368,7 +384,8 @@ export class GenbaServer {
       team.must(seat, route.level);
     }
     const body = write ? await readBody(request) : {};
-    const call = { engine: this.#engine, params, query: url.searchParams, body, address: team.config.url, token: "", seat };
+    const nobody = !seat && route.path === "/api/session" ? await this.#nobody(request, team, url.searchParams) : undefined;
+    const call = { engine: this.#engine, params, query: url.searchParams, body, address: team.config.url, token: "", seat, nobody };
     // What the views say as "you" is the person this request is from, and nobody else for as long as it runs.
     const answer = await (seat ? this.#engine.ctx.viewer.run({ id: seat.id, name: seat.name, role: seat.role, level: seat.level, lowered: seat.lowered }, () => route.handler(call)) : route.handler(call));
     // A person who signed out takes no cookie with them.

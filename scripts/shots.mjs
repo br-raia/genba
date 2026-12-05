@@ -330,10 +330,57 @@ async function teamPages(browser, size) {
     await page.waitForSelector("[data-fake-sensei]");
     await shot(page, size, "team-sensei-page");
 
+    // Someone whose role cannot connect a program stays on Sensei's page.
+    await page.locator("[data-fake-sensei] a[data-person]", { hasText: "Noor Haddad" }).click();
+    await page.waitForSelector("[data-cannot-connect]");
+    await shot(page, size, "team-sensei-cannot");
+
+    // Someone who cancels there is back, with one sentence.
+    await page.goto(address + "/");
+    await page.click("[data-do=sign-in]");
+    await page.waitForSelector("[data-fake-sensei]");
+    await page.click("[data-fake-sensei] a[data-do=cancel]");
+    await page.waitForSelector("[data-sign-in-problem]");
+    await shot(page, size, "team-sign-in-cancelled");
+
     // Someone of another account is sent back, with the reason.
+    await page.click("[data-do=sign-in]");
+    await page.waitForSelector("[data-fake-sensei]");
     await page.locator("[data-fake-sensei] a[data-person]", { hasText: "Lee Park" }).click();
     await page.waitForSelector("[data-sign-in-problem]");
     await shot(page, size, "team-sign-in-refused");
+
+    // The key Sensei gives is for another project than this Genba's.
+    const { fake } = stage.demo;
+    const own = fake.world.defaultProject;
+    fake.world.defaultProject = { id: "5f0e9a3c-2b1d-4c7e-9f6a-8d2b4e1c7a55", name: "Billing", slug: "billing" };
+    await page.click("[data-do=sign-in]");
+    await page.waitForSelector("[data-fake-sensei]");
+    await page.locator("[data-fake-sensei] a[data-person]", { hasText: "Kofi Mensah" }).click();
+    await page.waitForSelector("[data-sign-in-problem]");
+    fake.world.defaultProject = own;
+    await shot(page, size, "team-sign-in-project");
+
+    // Sign-in is turned off on this Sensei: one sentence, and nothing to press but to look again.
+    await page.click("[data-do=sign-in]");
+    await page.waitForSelector("[data-fake-sensei]");
+    await page.route("**/oauth/consent/decide*", async (route) => {
+      const sent = await route.fetch({ maxRedirects: 0 });
+      fake.oauth.on = false;
+      await route.fulfill({ status: sent.status(), headers: { location: sent.headers().location } });
+    });
+    await page.locator("[data-fake-sensei] a[data-person]", { hasText: "Kofi Mensah" }).click();
+    await page.waitForSelector("[data-sign-in-off]");
+    await page.unroute("**/oauth/consent/decide*");
+    await shot(page, size, "team-sign-in-off");
+    // It is turned on again, and twenty seconds pass.
+    fake.oauth.on = true;
+    const ctx = stage.demo.engine.ctx;
+    const real = ctx.now;
+    ctx.now = () => new Date(real().getTime() + 21_000);
+    await page.click("[data-do=look-again]");
+    await page.waitForSelector("[data-do=sign-in]");
+    ctx.now = real;
 
     // An admin: the floor says who looks at it, and the team and the server have a page.
     await signInAs(page, address, "Ana Lima");
@@ -365,7 +412,26 @@ async function teamPages(browser, size) {
     await dara.goto(address + "/needs-you?at=fix-failing-checks");
     await dara.waitForSelector("[data-need=fix-failing-checks] [data-told], [data-need=fix-failing-checks] [data-cannot]");
     await shot(dara, size, "team-needs-stopped");
+    // Ask someone on a server: a person set to see only here is left out, and the dialog says so.
+    await dara.goto(`${address}/needs-you?at=${hers.id}`);
+    await dara.waitForSelector(".nqd [data-do=ask]");
+    await dara.click(".nqd [data-do=ask]");
+    await dara.waitForSelector("[data-dialog=ask] [data-see-only]");
+    await shot(dara, size, "team-ask");
+    await dara.keyboard.press("Escape");
     await dara.context().close();
+
+    // A sign-in ended on Sensei's Keys page: the next thing the person does leads to the sign-in page, which says so.
+    const kofi = await openPage(browser, size);
+    await signInAs(kofi, address, "Kofi Mensah", "/needs-you");
+    await kofi.waitForSelector("a.nq[data-kind=item]");
+    fake.switchOff(fake.world.people.find((one) => one.name === "Kofi Mensah").id);
+    await kofi.locator("a.nq[data-kind=item]").first().click();
+    await kofi.waitForSelector(".nqd [data-answer=approve]");
+    await kofi.click(".nqd [data-answer=approve]");
+    await kofi.waitForSelector("[data-sign-in-problem]");
+    await shot(kofi, size, "team-sign-in-ended");
+    await kofi.context().close();
 
     // Someone an admin set to see only: every page, and nothing to press.
     const sam = await openPage(browser, size);

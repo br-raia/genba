@@ -92,12 +92,14 @@ export function App() {
     // A sign-in that was refused comes back with its code in the address. It is read once and taken out.
     const query = new URLSearchParams(window.location.search);
     const code = query.get("sign_in");
+    const note = query.get("note");
     if (code !== null) {
       query.delete("sign_in");
+      query.delete("note");
       const rest = query.toString();
       window.history.replaceState(null, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`);
     }
-    readSession(code).then(
+    readSession(code, note).then(
       (found) => {
         // The sentence of a refused sign-in stays until the next sign-in, whatever else is read meanwhile.
         setSession((before) => (found.server && found.server.viewer === null && found.server.problem === null && before?.server?.viewer === null ? { ...found, server: { ...found.server, problem: before.server.problem } } : found));

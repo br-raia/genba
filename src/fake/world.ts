@@ -153,6 +153,8 @@ export interface FakeKey {
   /** True: it was switched off, by a newer key of the same grant, on the Keys page, or at sign out. */
   off: boolean;
   grant: string | null;
+  /** The project it is for: the account's default when it was made. Null: the account had none. */
+  project: { id: string; name: string; slug: string } | null;
 }
 
 export const ACCOUNT_ID = "00000000-0000-4000-8000-0000000acc01";
@@ -183,6 +185,8 @@ export class World {
   /** The person whose own key the call at hand came with. Null: it came with the fake's first key. */
   acting: string | null = null;
   readonly project = { id: PROJECT_ID, name: "Acme", slug: "acme" };
+  /** The account's default project: the one a key the sign-in makes is for. Null: the account has none. */
+  defaultProject: { id: string; name: string; slug: string } | null = this.project;
   /** Seconds a wait takes to show on a run's timeline. More than none: a question asked at once is refused, as on a slow Sensei. */
   waitShowsAfter_s = 0;
   credits_usd = 212.4;

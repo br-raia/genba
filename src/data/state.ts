@@ -17,7 +17,7 @@ import type { LevelNumbers, PausedBy, TryEstimate } from "../shared/api.js";
 import type { May } from "../shared/lines.js";
 import { LEVELS_KEPT, OFFER_AFTER, OFFER_AFTER_LEAST, OFFER_AFTER_MOST, STOPS_KEPT, type Level } from "../shared/rules.js";
 import type { Compiled, CompiledStart, StationRef } from "../lines/compile.js";
-import { appendLine, readJson, readLines, writeJson } from "./files.js";
+import { appendLine, onlyOwner, OWNER_FILE, OWNER_FOLDER, readJson, readLines, writeJson } from "./files.js";
 
 export interface Pushed {
   at: string;
@@ -150,12 +150,19 @@ export interface TeamSession {
   until: string;
 }
 
+/** A sign-in that Sensei ended. `theirs`: for `project`, the name of the project the key was for, or null for none. */
+export interface TeamEnded {
+  why: "over" | "role" | "project";
+  at: string;
+  theirs?: string | null;
+}
+
 /** What a Genba on a server keeps of its team. A Genba on one machine has none of it. */
 export interface TeamState {
   /** A word encrypted with the secret, to learn whether the secret is still the same. */
   check?: string;
   /** Genba's registration with Sensei. The secret is encrypted. */
-  client?: { id: string; secret: string; redirect: string; sensei: string } | null;
+  client?: { id: string; secret: string; redirect: string; sensei: string; scope?: string } | null;
   people: Record<string, TeamPerson>;
   /** By a hash of the session id. The id itself is only in the cookie. */
   sessions: Record<string, TeamSession>;
@@ -163,6 +170,8 @@ export interface TeamState {
   lowered: Record<string, { at: string }>;
   /** The waits a line handed on already: the item's run, and the wait it was. */
   handed: Record<string, string>;
+  /** Why a session ended that Genba ended itself, by the session's hash: for the one sentence its browser reads next. */
+  ended: Record<string, TeamEnded>;
   /** What a newer Genba wrote and this one does not know. */
   [other: string]: unknown;
 }
@@ -179,6 +188,7 @@ function teamOf(kept: unknown): TeamState {
     sessions: record<TeamSession>(read.sessions),
     lowered: record<{ at: string }>(read.lowered),
     handed: record<string>(read.handed),
+    ended: record<TeamEnded>(read.ended),
   } as TeamState;
 }
 
@@ -217,7 +227,11 @@ export class DataFolder {
 
   constructor(dir: string) {
     this.dir = dir;
-    mkdirSync(dir, { recursive: true });
+    mkdirSync(dir, { recursive: true, mode: OWNER_FOLDER });
+    // On a server the state holds each person's key, encrypted. Only the one who runs Genba reads the folder and the file,
+    // also when an older Genba made them for everyone to read.
+    onlyOwner(dir, OWNER_FOLDER);
+    onlyOwner(join(dir, "state.json"), OWNER_FILE);
     // The folder ignores itself, so it is never committed by accident.
     writeFileSync(join(dir, ".gitignore"), "*\n");
     this.#state = this.#read();
@@ -283,7 +297,7 @@ export class DataFolder {
     try {
       this.#fresh(true);
       const out = work(this.#state);
-      writeJson(this.#stateFile, this.#state);
+      writeJson(this.#stateFile, this.#state, OWNER_FILE);
       this.#stamp = this.#stampNow();
       return out;
     } finally {

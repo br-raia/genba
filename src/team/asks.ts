@@ -32,6 +32,11 @@ export interface ResolvedAsk extends Ask {
   problem: string | null;
 }
 
+/** True on a server for a person an admin set to see only here. Genba asks them nothing: not from a line, not from its dialog. */
+export function seesOnly(ctx: Context, person: string): boolean {
+  return ctx.team !== null && ctx.data.team().lowered[person] !== undefined;
+}
+
 const fold = (text: string): string => text.trim().replace(/\s+/g, " ").toLowerCase();
 
 /** Finds the person an `asks:` names: by id, or by the whole name whatever its capitals. */
@@ -51,6 +56,10 @@ export function resolveAsk(ctx: Context, ask: Ask): ResolvedAsk {
   const label = person.name ?? NO_NAME;
   if (!person.can_answer) {
     return { ...ask, person: null, label, problem: `\`asks\` names ${label}, who cannot answer items on Sensei. Name someone who can.` };
+  }
+  // Set to see only here: Genba hands them nothing, as its own page offers them nothing to answer with.
+  if (seesOnly(ctx, person.id)) {
+    return { ...ask, person: null, label, problem: `\`asks\` names ${label}, who is set to see only here. Name someone who can answer, or an admin puts them back on the Team page.` };
   }
   return { ...ask, person: person.id, label, problem: null };
 }

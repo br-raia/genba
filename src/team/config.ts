@@ -62,6 +62,29 @@ export function readUrl(given: string | undefined): { url: URL } | { problem: st
   return { url };
 }
 
+/**
+ * Sensei's address as a server is given it, or the sentence that says why
+ * it cannot be used. A server sends Sensei its own key, each person's key
+ * and its sign-in secret: so the address is https, and http only for a
+ * Sensei on this machine. Left out: the usual Sensei.
+ */
+export function senseiUrlProblem(given: string | undefined): string | null {
+  const text = (given ?? "").trim();
+  if (!text) return null;
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    return "SENSEI_RUNS_URL is not an address. Write it as https://runs.sense-lab.ai.";
+  }
+  if (url.username || url.password) return "SENSEI_RUNS_URL must not hold a name or a password.";
+  if (url.search || url.hash) return "SENSEI_RUNS_URL is an address with nothing after its path, such as https://runs.sense-lab.ai.";
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && LOCAL.has(url.hostname))) {
+    return "SENSEI_RUNS_URL must start with https://. Only a Sensei on this machine may be http://, such as http://127.0.0.1:8000.";
+  }
+  return null;
+}
+
 /** A lines repository's address, or the sentence that says why it cannot be used. `local` lets a folder on this machine through, for tests. */
 export function readRepo(env: Env, local = false): { repo: RepoConfig | null } | { problem: string } {
   const given = (env.GENBA_LINES_REPO ?? "").trim();
@@ -96,6 +119,8 @@ export function readServerConfig(env: Env, options: { localRepo?: boolean } = {}
   if (secret) return { problem: secret };
   const repo = readRepo(env, options.localRepo);
   if ("problem" in repo) return repo;
+  const sensei = senseiUrlProblem(env.SENSEI_RUNS_URL);
+  if (sensei) return { problem: sensei };
   const url = address.url;
   return {
     config: {

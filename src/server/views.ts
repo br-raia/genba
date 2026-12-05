@@ -24,7 +24,7 @@ import { OFFER_AFTER_LEAST, OFFER_AFTER_MOST, offerRule, STOP_AFTER, STOP_RULE }
 import type { Source, SourceItem as SenseiItem } from "../sensei/types.js";
 import { MOST_PEOPLE, NO_NAME } from "../floor/people.js";
 import { askProblems, asksOf, asksView } from "../team/asks.js";
-import { signInSentence, type Seat, type Team } from "../team/team.js";
+import type { Seat, Team } from "../team/team.js";
 import { levelHere, levelOnSensei, mayDo, type PersonLevel, type TeamPersonView, type TeamResponse, type Viewer } from "../shared/team.js";
 
 function whereOf(ctx: Context, address: string): Session["where"] {
@@ -37,7 +37,15 @@ function viewerOf(seat: Seat): Viewer {
   return { id: seat.id, name: seat.name, role: seat.role, level: seat.level, lowered: seat.lowered };
 }
 
-export function session(ctx: Context, address: string, token: string, seat: Seat | null = null, signIn?: string): Session {
+/** What the sign-in page of a server says to someone who is not signed in. */
+export interface Nobody {
+  /** Why the last sign-in was refused, or why the one before ended. Null: nothing to say. */
+  problem: string | null;
+  /** Set when this Sensei has sign-in turned off: the sentence for it. It is nobody's mistake, and is not said as one. */
+  off: string | null;
+}
+
+export function session(ctx: Context, address: string, token: string, seat: Seat | null = null, nobody: Nobody = { problem: null, off: null }): Session {
   if (ctx.team && !seat) {
     // Nobody is signed in: the answer says so and nothing else. Not the project, not the version, not a count.
     return {
@@ -52,7 +60,7 @@ export function session(ctx: Context, address: string, token: string, seat: Seat
       token: "",
       telemetry: { on: false, sentence: "" },
       needs_you: 0,
-      server: { viewer: null, problem: signIn ? signInSentence(signIn) : null, lines_kept_in: null, cannot: { answer: "", change: "" } },
+      server: { viewer: null, problem: nobody.problem, sign_in_off: nobody.off, lines_kept_in: null, cannot: { answer: "", change: "" } },
     };
   }
   const telemetry = ctx.telemetry.state();
@@ -74,6 +82,7 @@ export function session(ctx: Context, address: string, token: string, seat: Seat
           server: {
             viewer: viewerOf(seat),
             problem: null,
+            sign_in_off: null,
             lines_kept_in: ctx.repo?.shown ?? null,
             cannot: {
               answer: mayDo(seat.level, "answer") ? "" : ctx.team.cannot(seat, "answer"),
@@ -127,11 +136,18 @@ export function teamView(ctx: Context, team: Team, seat: Seat | null): TeamRespo
     });
   };
   for (const one of Object.values(kept.people)) {
-    add(one.id, one.name, one.role, levelOnSensei(one.can), one.kept && seated.has(one.id) ? "in" : "again");
+    const here = one.kept !== null && seated.has(one.id);
+    // Someone signed in is read with their own key. Anyone else is as Sensei lists them now, which is the newer.
+    const onSensei = here ? levelOnSensei(one.can) : (team.onSensei(one.id) ?? levelOnSensei(one.can));
+    // Sensei lets only an admin or a developer sign a program in: a role that answers nothing cannot sign in here.
+    // One who signed in before their role changed stays, seeing only, until their key cannot be made new.
+    add(one.id, one.name, one.role, onSensei, here ? (onSensei === "see" ? "before" : "in") : onSensei === "see" ? "cannot" : "again");
   }
   // The project's other people, as Sensei lists them: what each could do here once they sign in.
   for (const one of ctx.people?.all ?? []) {
-    if (!people.has(one.id)) add(one.id, one.name, null, one.admin ? "change" : one.can_answer ? "answer" : "see", "never");
+    if (people.has(one.id)) continue;
+    const onSensei: PersonLevel = one.admin ? "change" : one.can_answer ? "answer" : "see";
+    add(one.id, one.name, null, onSensei, onSensei === "see" ? "cannot" : "never");
   }
   const all = [...people.values()].sort(
     (one, other) => Number(other.you) - Number(one.you) || RANK[one.level] - RANK[other.level] || one.label.localeCompare(other.label) || one.id.localeCompare(other.id),
@@ -139,7 +155,7 @@ export function teamView(ctx: Context, team: Team, seat: Seat | null): TeamRespo
   const counts = { see: 0, answer: 0, change: 0, signed_in: 0 };
   for (const one of all) {
     counts[one.level] += 1;
-    if (one.signed === "in") counts.signed_in += 1;
+    if (one.signed === "in" || one.signed === "before") counts.signed_in += 1;
   }
   const repo = ctx.repo;
   return {

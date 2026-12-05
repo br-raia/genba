@@ -29,7 +29,7 @@ import type { PersonLevel } from "../shared/team.js";
 import type { Seat } from "../team/team.js";
 import { PAGES, type PageName } from "../shared/telemetry.js";
 import type { ChangeText, Done, LineFileText, SeenRequest, SignedIn } from "../shared/api.js";
-import { abilities, lineFile, session, settings, sourceItem, sourceItems, sources, sourceShape, teamView } from "./views.js";
+import { abilities, lineFile, session, settings, sourceItem, sourceItems, sources, sourceShape, teamView, type Nobody } from "./views.js";
 
 export interface Call {
   engine: Engine;
@@ -43,6 +43,8 @@ export interface Call {
   token: string;
   /** On a server: the person the request is from. Null on one machine, and for a request with no session. */
   seat: Seat | null;
+  /** On a server, for the session of nobody: what the sign-in page says. */
+  nobody?: Nobody;
 }
 
 /**
@@ -145,7 +147,7 @@ function switchTelemetry(engine: Engine, on: unknown) {
 // ---------------------------------------------------------------- the table
 
 export const ROUTES: Route[] = [
-  route("GET", "/api/session", "open", ({ engine, address, token, seat, query }) => session(engine.ctx, address, token, seat, text(query, "sign_in"))),
+  route("GET", "/api/session", "open", ({ engine, address, token, seat, nobody }) => session(engine.ctx, address, token, seat, nobody)),
   route("POST", "/api/session/sign-out", "see", async ({ engine, seat }): Promise<Done> => {
     const team = mustTeam(engine);
     if (!seat) throw new Refusal("sign_in_again", "Nobody is signed in on this page.", 401);

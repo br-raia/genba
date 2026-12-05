@@ -51,9 +51,10 @@ export const read = <T>(path: string): Promise<T> => call<T>("GET", path);
 export const write = <T>(method: "POST" | "PUT" | "PATCH" | "DELETE", path: string, body: unknown = {}): Promise<T> => call<T>(method, path, body);
 
 /** Reads the session, and keeps its token for the writes that follow. */
-export async function readSession(signIn?: string | null): Promise<Session> {
+export async function readSession(signIn?: string | null, note?: string | null): Promise<Session> {
   // After a sign-in that was refused, the address holds a code, and Genba answers with the sentence for it.
-  const session = await read<Session>(signIn ? `/api/session?sign_in=${encodeURIComponent(signIn)}` : "/api/session");
+  // With some codes comes a note Genba sealed for this person: it goes back as it came, and is never shown.
+  const session = await read<Session>(signIn ? `/api/session?sign_in=${encodeURIComponent(signIn)}${note ? `&note=${encodeURIComponent(note)}` : ""}` : "/api/session");
   token = session.token;
   return session;
 }

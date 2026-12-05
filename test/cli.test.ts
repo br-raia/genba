@@ -186,6 +186,7 @@ describe("the command", () => {
       [{ ...all, GENBA_SECRET: "too-short-a-secret" }, "GENBA_SECRET is too short. It needs 32 characters or more. Make one with: openssl rand -base64 32"],
       [without("SENSEI_API_KEY"), "A server needs SENSEI_API_KEY, a key of the project on Sensei that an admin made."],
       [{ ...all, GENBA_LINES_REPO: "https://x-access-token:ghp_secret0123456789@github.com/acme/lines" }, "GENBA_LINES_REPO must not hold a name or a token. Give the token as GENBA_LINES_TOKEN."],
+      [{ ...all, SENSEI_RUNS_URL: "http://sensei.example.com" }, "SENSEI_RUNS_URL must start with https://. Only a Sensei on this machine may be http://, such as http://127.0.0.1:8000."],
     ];
     for (const [env, sentence] of cases) {
       const said = await serve(env);
@@ -234,6 +235,36 @@ describe("the command", () => {
     expect(ended.code).toBe(0);
     expect(ended.err).toBe("");
     for (const held of [secret, fake.key]) expect(ended.out).not.toContain(held);
+  }, 60_000);
+
+  it("runs against a Sensei that has sign-in off: it says so in one line when it starts, and on its sign-in page, and goes on running", async () => {
+    const { fake } = await ready();
+    fake.oauth.on = false;
+    const empty = tempDir("genba-test-home-");
+    const dir = tempDir();
+    const port = await freePort();
+    const address = `http://127.0.0.1:${port}`;
+    const sensei = await fake.listen();
+    const started = genba(["serve", "--dir", dir, "--host", "127.0.0.1", "--port", String(port)], {
+      HOME: empty,
+      USERPROFILE: empty,
+      GENBA_URL: address,
+      GENBA_SECRET: "a-secret-for-tests-0123456789-abcdefghij",
+      SENSEI_API_KEY: fake.key,
+      SENSEI_RUNS_URL: sensei,
+    });
+    const until = Date.now() + 20_000;
+    while (!started.out().includes("Usage events") && Date.now() < until) await new Promise((done) => setTimeout(done, 50));
+    const off = "Sign-in is not turned on on this Sensei yet, so nobody can sign in to this Genba until whoever runs Sensei turns it on.";
+    expect(started.out().split("\n").slice(0, 3)).toEqual([`Genba is at ${address}, listening on 127.0.0.1:${port}`, "Works for Acme on Sensei.", off]);
+    const session = (await (await fetch(`${address}/api/session`)).json()) as { server: { problem: unknown; sign_in_off: unknown } };
+    expect(session.server).toMatchObject({ problem: null, sign_in_off: off });
+    const signIn = await fetch(`${address}/auth/sign-in`, { redirect: "manual" });
+    expect([signIn.status, signIn.headers.get("location")]).toEqual([302, "/?sign_in=sign_in_off"]);
+    expect((await fetch(`${address}/healthz`)).status).toBe(200);
+    started.kill();
+    const ended = await started.done;
+    expect([ended.code, ended.err]).toEqual([0, ""]);
   }, 60_000);
 
   it("starts a demo with no key at all, and says it is one", async () => {

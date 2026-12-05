@@ -200,10 +200,11 @@ describe("the demo", () => {
       "Ana Lima": ["change", "never", false],
       "Dara Okafor": ["answer", "in", false],
       "Kofi Mensah": ["answer", "never", false],
-      "Noor Haddad": ["see", "in", false],
+      // Her role on Sensei answers nothing, so Sensei does not let her sign in here: she is not shown as signed in.
+      "Noor Haddad": ["see", "cannot", false],
       "Sam Reed": ["see", "in", true],
     });
-    expect(view.counts).toEqual({ see: 2, answer: 2, change: 1, signed_in: 3 });
+    expect(view.counts).toEqual({ see: 2, answer: 2, change: 1, signed_in: 2 });
     // Lines name who is asked, on the line and on a station, and each name is someone the made-up Sensei has.
     expect(view.asks.length).toBeGreaterThanOrEqual(2);
     for (const line of view.asks) for (const ask of line.asks) expect(ask.problem, ask.said).toBeNull();
@@ -213,10 +214,21 @@ describe("the demo", () => {
     const started2 = await team!.begin("/");
     const to = new URL(started2.location);
     expect(to.origin + to.pathname).toBe("http://127.0.0.1:4801/demo-sensei/authorize");
-    const page = started.senseiPage?.("GET", "/authorize", to.searchParams);
+    // As on Sensei, the browser is sent on to the consent page, kept under Genba's own address here.
+    const sent = started.senseiPage?.("GET", "/authorize", to.searchParams);
+    expect(sent?.status).toBe(302);
+    const consent = new URL(sent?.location ?? "", "http://127.0.0.1:4801");
+    expect(consent.pathname).toBe("/demo-sensei/oauth/consent");
+    const page = started.senseiPage?.("GET", "/oauth/consent", consent.searchParams);
     expect(page?.status).toBe(200);
     for (const name of ["Ana Lima", "Dara Okafor", "Sam Reed", "Noor Haddad", "Lee Park"]) expect(page?.html).toContain(name);
     expect(page?.html).toContain("data-fake-sensei");
+    // Picking someone whose role cannot connect stays on the made-up Sensei's page, as on Sensei.
+    const noor = fake.world.people.find((one) => one.name === "Noor Haddad")!;
+    const stays = started.senseiPage?.("GET", "/oauth/consent/decide", new URLSearchParams({ request: consent.searchParams.get("request") ?? "", decision: "approve", person: noor.id }));
+    expect(stays).toMatchObject({ status: 403 });
+    expect(stays?.location).toBeUndefined();
+    expect(stays?.html).toContain("Your role can read runs but not start them. Ask an admin to connect this.");
     const lee = fake.world.people.find((one) => one.name === "Lee Park")!;
     const refused = await team!.finish(new URL(fake.oauth.approve(started2.location, lee.id)).searchParams, started2.flow).then(
       () => null,

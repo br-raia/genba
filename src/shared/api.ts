@@ -74,11 +74,13 @@ export interface Session {
    * Only on a server. `viewer` is who looks at the page, or null when
    * nobody is signed in: then the page shows the sign-in, and everything
    * else in this answer is empty. `problem` says why the last sign-in was
-   * refused. `sensei` is whether Sensei takes the server's own key.
+   * refused, or why the one before it ended. `sign_in_off` is set when
+   * this Sensei has sign-in turned off: the sentence for it.
    */
   server?: {
     viewer: Viewer | null;
     problem: string | null;
+    sign_in_off: string | null;
     lines_kept_in: string | null;
     /** What the person reads where an action is not theirs: who can do it. Empty for a level they have. */
     cannot: { answer: string; change: string };
@@ -298,6 +300,8 @@ export interface AskOptions {
   truncated: boolean;
   /** How many listed people cannot answer, so were left out. */
   cannot_answer: number;
+  /** On a server: how many who can answer on Sensei are left out, because an admin set them to see only here. */
+  see_only: number;
   waits_for: WaitsFor;
   /** How often this wait was handed on, and how often it still can be. */
   handed: number;

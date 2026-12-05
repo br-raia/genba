@@ -13,7 +13,7 @@ import { RateLimit } from "../src/server/limit.js";
 import { HEADERS_TIMEOUT_MS, REQUEST_TIMEOUT_MS, SIGN_INS_EACH } from "../src/server/server.js";
 import { readRepo } from "../src/team/config.js";
 import { HANDED_MOST } from "../src/team/asks.js";
-import { ROLE_EVERY_MS, ROLE_FRESH_MS, safeNext, SESSION_FOR_MS, TEAM_MOST } from "../src/team/team.js";
+import { MINT_AGAIN_MS, ROLE_EVERY_MS, ROLE_FRESH_MS, safeNext, SESSION_FOR_MS, TEAM_MOST } from "../src/team/team.js";
 import { asked, stepOf } from "./asking.js";
 import { cookiesSet, engineFor, fakeWith, shapeLine, startGenba, startTeam, teamEngine, tempDir, TEAM_SECRET } from "./help.js";
 import { events, fail, LINE, send } from "./stage3.js";
@@ -109,7 +109,11 @@ describe("the pressure tests of a server", () => {
     // The cookie of the sign-in goes with the answer that used it.
     expect(cookiesSet(first).get("__Host-genba-flow")).toBe("__Host-genba-flow=");
     // The same address again, even by someone who kept the cookie: Sensei takes a code once.
-    expect(await refusedWith(answer, fresh.flow)).toMatch(/^\/\?sign_in=sign_in_/);
+    // Genba refuses it itself: sent to Sensei a second time, the code would take the whole sign-in back.
+    const tokens = fake.seen.filter((call) => call === "POST /token").length;
+    expect(await refusedWith(answer, fresh.flow)).toBe("/?sign_in=sign_in_used");
+    expect(fake.seen.filter((call) => call === "POST /token")).toHaveLength(tokens);
+    expect([...fake.oauth.grants.values()].filter((grant) => grant.person === dara).map((grant) => grant.revoked)).toEqual([false]);
     expect(Object.keys(stateOf(genba.engine).team.sessions)).toHaveLength(1);
   });
 
@@ -236,10 +240,9 @@ describe("the pressure tests of a server", () => {
     expect(Object.values(kept.sessions).some((one) => (one as { person: string }).person === dara)).toBe(false);
     // What the admin set for them is still there, should they come back.
     expect(kept.lowered[dara]).toBeDefined();
-    // And Sensei does not let them in again.
+    // And Sensei does not let them in again: it keeps them on its own page, and sends Genba nothing.
     const started = await genba.begin();
-    const back = await genba.callback(fake.oauth.approve(started.location, dara), started.flow);
-    expect(back.headers.location).toBe("/?sign_in=sign_in_denied");
+    expect(fake.oauth.connect(started.location, dara)).toMatchObject({ status: 403 });
     // The admin is not touched by any of it.
     expect((await admin.api("GET", "/api/team")).status).toBe(200);
   });
@@ -431,7 +434,17 @@ describe("the pressure tests of a server", () => {
     expect(answer.json).toEqual({ error: { code: "sensei_unreachable", sentence: "Genba cannot reach Sensei to renew your sign-in. Try again in a moment." } });
     expect((await person.api("GET", "/api/session")).json.server.viewer).toMatchObject({ id: dara });
     expect(fake.world.runs.get(stepOf(fake, item))?.run.status).toBe("waiting");
+    // A later try, and not a loop: pressing again at once is refused with the same sentence, and Sensei is not asked.
+    const asked = (): number => fake.seen.filter((call) => call === "POST /token" || call === "POST /oauth/key").length;
+    const before = asked();
+    for (let count = 0; count < 5; count++) {
+      const again = await person.api("POST", `/api/items/${item}/answer`, { decision: "approve" });
+      expect([again.status, again.json.error.sentence]).toEqual([503, "Genba cannot reach Sensei to renew your sign-in. Try again in a moment."]);
+    }
+    expect(asked()).toBe(before);
+    fake.advance(MINT_AGAIN_MS / 1000 + 1);
     expect((await person.api("POST", `/api/items/${item}/answer`, { decision: "approve" })).status).toBe(200);
+    expect(asked()).toBe(before + 2);
   });
 
   it("Sensei unreachable during sign-out: Genba forgets the person anyway", async () => {
@@ -484,8 +497,7 @@ describe("the pressure tests of a server", () => {
     expect(laptop.token).not.toBe(phone.token);
     expect(Object.keys(stateOf(engine).team.sessions)).toHaveLength(2);
     expect(Object.keys(stateOf(engine).team.people)).toEqual([dara]);
-    // One key of hers is live on Sensei: the sign-in the second one replaced was taken back.
-    await new Promise((done) => setTimeout(done, 20));
+    // One key of hers is live on Sensei: it holds one sign-in for her and this Genba, and the second key switched the first off.
     const live = (): number => [...fake.world.keys.values()].filter((key) => key.person === dara && !key.off).length;
     expect(live()).toBe(1);
     expect((await laptop.api("POST", "/api/session/sign-out")).json.sentence).toBe("You are signed out, here and on Sensei.");
@@ -994,8 +1006,8 @@ describe("the pressure tests of a server", () => {
   it("has a test for every row of the table in docs/stage-2.md", () => {
     const table = doc("docs/stage-2.md").split("## Pressure tests")[1].split("**Not fully closed.**")[0];
     const rows = [...table.matchAll(/^\| ([^|]+) \| [^|]+ \|$/gm)].map((hit) => hit[1].trim()).filter((row) => row !== "What happens" && !/^-+$/.test(row));
-    expect(rows.length).toBeGreaterThanOrEqual(28);
-    const tests = [...doc("test/team-pressure.test.ts").matchAll(/^ {2}it\("([^"]+)"/gm)].map((hit) => hit[1]);
+    expect(rows.length).toBeGreaterThanOrEqual(36);
+    const tests = ["test/team-pressure.test.ts", "test/sensei-as-built.test.ts"].flatMap((name) => [...doc(name).matchAll(/^ {2}it\("([^"]+)"/gm)].map((hit) => hit[1]));
     for (const row of rows) expect(tests.some((name) => name.startsWith(`${row}:`)), row).toBe(true);
   });
 });

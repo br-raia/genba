@@ -72,8 +72,14 @@ export interface TeamPersonView {
   on_sensei: PersonLevel;
   lowered: boolean;
   you: boolean;
-  /** `in`: signed in here. `again`: was, and is asked to sign in again. `never`: has not signed in here. */
-  signed: "in" | "again" | "never";
+  /**
+   * `in`: signed in here. `before`: signed in here, before their role on
+   * Sensei became one that answers nothing; they see only, until their key
+   * cannot be made new. `again`: was signed in, and is asked to sign in
+   * again. `never`: has not signed in here. `cannot`: their role on Sensei
+   * answers nothing, so Sensei does not let them sign in here.
+   */
+  signed: "in" | "before" | "again" | "never" | "cannot";
   /** True: the one looking may lower this person, or put them back. */
   can_lower: boolean;
   /** Why not, when the one looking is an admin and still cannot. */

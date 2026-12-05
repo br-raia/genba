@@ -189,7 +189,13 @@ function LowerDialog({ person, onClose }: { person: TeamPersonView; onClose(): v
   );
 }
 
-const SIGNED: Record<TeamPersonView["signed"], string> = { in: "signed in", again: "asked to sign in again", never: "has not signed in here" };
+const SIGNED: Record<TeamPersonView["signed"], string> = {
+  in: "signed in",
+  before: "signed in before their role changed",
+  again: "asked to sign in again",
+  never: "has not signed in here",
+  cannot: "cannot sign in here",
+};
 
 function Person({ person, admin, onLower }: { person: TeamPersonView; admin: boolean; onLower(): void }) {
   const { say } = useApp();

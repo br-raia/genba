@@ -59,8 +59,6 @@ export interface ScenePerson {
   lowered?: boolean;
   /** On a server: this person signed in before the demo opens. */
   signed_in?: boolean;
-  /** On a server: the role an admin on Sensei gave this person after they signed in. */
-  becomes?: string;
   /** Set for a person of another account: they are refused at the sign-in. */
   account?: string;
 }
@@ -260,7 +258,8 @@ export const TEAM_PEOPLE: readonly ScenePerson[] = [
   { name: "Dara Okafor", role: "developer", signed_in: true },
   { name: "Sam Reed", role: "developer", lowered: true, signed_in: true },
   { name: "Kofi Mensah", role: "developer" },
-  { name: "Noor Haddad", role: "developer", signed_in: true, becomes: "user" },
+  // Her role on Sensei reads runs and starts none: Sensei does not let her sign a program in, so she cannot sign in here.
+  { name: "Noor Haddad", role: "user" },
   { name: "Lee Park", role: "admin", account: "another" },
 ];
 

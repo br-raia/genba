@@ -12,7 +12,7 @@ import type { AddressInfo } from "node:net";
 import type { FetchLike, FetchResponse } from "@senselab-ai/sensei";
 import type { Agent, Definition, Repo } from "../sensei/types.js";
 import { check } from "./definitions.js";
-import { OAuth } from "./oauth.js";
+import { OAuth, WRITER_ROLES } from "./oauth.js";
 import { publicName, Refused, Runs } from "./runs.js";
 import { Rules } from "./rules.js";
 import { Schedules } from "./schedules.js";
@@ -42,6 +42,8 @@ interface Call {
   query: URLSearchParams;
   headers: Record<string, string>;
   body: unknown;
+  /** The address the call came to, as `https://host`. The sign-in's documents are written with it. */
+  origin?: string;
 }
 
 interface Answer {
@@ -210,7 +212,7 @@ export class FakeSensei {
     } catch {
       return respond({ status: 400, body: errorBody(400, "invalid_json", "The body is not JSON.") });
     }
-    return respond(this.handle({ method: init.method, path: target.pathname, query: target.searchParams, headers, body }));
+    return respond(this.handle({ method: init.method, path: target.pathname, query: target.searchParams, headers, body, origin: target.origin }));
   };
 
   handle(call: Call): Answer {
@@ -244,7 +246,7 @@ export class FakeSensei {
 
     // A person whose role changes nothing may read with their key, and write nothing.
     const role = own ? this.world.people.find((one) => one.id === own.person)?.role : undefined;
-    if (own && call.method !== "GET" && role !== "admin" && role !== "developer") {
+    if (own && call.method !== "GET" && !WRITER_ROLES.includes(role ?? "")) {
       return { status: 403, body: errorBody(403, "role_cannot_change", "This person's role cannot change anything.") };
     }
 
@@ -297,7 +299,7 @@ export class FakeSensei {
         let answer: Answer;
         try {
           const body: unknown = readBody(text, headers["content-type"]);
-          answer = this.handle({ method: request.method ?? "GET", path: target.pathname, query: target.searchParams, headers, body });
+          answer = this.handle({ method: request.method ?? "GET", path: target.pathname, query: target.searchParams, headers, body, origin: `http://${headers.host ?? "127.0.0.1"}` });
         } catch {
           answer = { status: 400, body: errorBody(400, "invalid_json", "The body is not JSON.") };
         }
@@ -468,10 +470,10 @@ export class FakeSensei {
           // A key the sign-in made: who the person is, and what they may do.
           return ok({
             account: { id: person.account ?? ACCOUNT_ID },
-            project: { ...world.project, team: true },
+            project: own.project ? { ...own.project, team: true } : null,
             person: { id: person.id, name: publicName(person.name), role: person.role },
-            can: { change: person.role === "admin" || person.role === "developer", admin: person.role === "admin" },
-            key: { id: own.id, prefix: own.key.slice(0, 9), name: own.name, kind: "person", signed_in: true, expires_at: new Date(own.until).toISOString() },
+            can: { change: WRITER_ROLES.includes(person.role), admin: person.role === "admin" || person.role === "owner" },
+            key: { id: own.id, prefix: own.key.slice(0, 12), name: own.name, kind: "person", signed_in: true, expires_at: new Date(own.until).toISOString() },
             credits_usd,
           });
         }
@@ -654,6 +656,9 @@ function readBody(text: string | undefined, type: string | undefined): unknown {
   return JSON.parse(text);
 }
 
+/** An answer as `fetch` gives it. The headers are there for the one caller that reads them: the sign-in reads `Retry-After`. */
 function respond(answer: Answer): FetchResponse {
-  return { status: answer.status, body: null, text: async () => (answer.body === undefined ? "" : JSON.stringify(answer.body)) };
+  const headers = Object.fromEntries(Object.entries(answer.headers ?? {}).map(([name, value]) => [name.toLowerCase(), value]));
+  const read = { get: (name: string): string | null => headers[name.toLowerCase()] ?? null };
+  return Object.assign({ status: answer.status, body: null, text: async () => (answer.body === undefined || answer.body === null ? "" : JSON.stringify(answer.body)) }, { headers: read });
 }

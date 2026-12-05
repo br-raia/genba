@@ -438,11 +438,6 @@ async function seat(engine: Engine, fake: FakeSensei, scene: Scene): Promise<voi
       await team.finish(back.searchParams, flow);
     }
     if (one.lowered) team.lower(person.id, "see");
-    if (one.becomes) {
-      // The role changed on Sensei after the sign-in, and Genba reads it again as it does every few minutes.
-      person.role = one.becomes;
-      await team.readRole(person.id);
-    }
   }
 }
 

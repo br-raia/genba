@@ -96,10 +96,10 @@ export function held(fake: FakeSensei, ...more: string[]): string[] {
   const out = [...more];
   for (const key of fake.world.keys.values()) out.push(key.key);
   for (const grant of fake.oauth.grants.values()) {
-    out.push(grant.refresh);
+    out.push(grant.refresh, grant.before?.refresh ?? "");
     out.push(...grant.access.keys());
   }
-  for (const client of fake.oauth.clients.values()) out.push(client.secret);
+  for (const client of fake.oauth.clients.values()) out.push(client.secret ?? "");
   return out.filter((one) => one.length > 0);
 }
 

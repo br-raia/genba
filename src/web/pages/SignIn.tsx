@@ -97,6 +97,7 @@ function Step({ x, icon, name, says, lit = false }: { x: number; icon: "review" 
 export function TeamSignInPage() {
   const { session } = useApp();
   const problem = session.server?.problem ?? null;
+  const off = session.server?.sign_in_off ?? null;
   const host = hostOf(session.where.address);
   // After the sign-in the person lands on the page they asked for.
   const next = `${window.location.pathname}${window.location.search}`;
@@ -111,21 +112,35 @@ export function TeamSignInPage() {
           <Step x={190} icon="lock" name="Sensei" says="asks if Genba may work for you" lit />
           <Step x={380} icon="check" name="Genba" says="opens, in your name" />
         </svg>
-        {problem && (
-          <p className="problem" role="alert" data-sign-in-problem>
-            <Glyph name="warn" />
-            <span>{problem}</span>
+        {off ? (
+          // Sign-in is off on this Sensei: nobody did anything wrong, so it is not said as a problem, and there is nothing to press but to look again.
+          <p className="lacks" role="status" data-sign-in-off>
+            <Glyph name="lock" c="var(--mute)" />
+            <span>{off}</span>
           </p>
+        ) : (
+          problem && (
+            <p className="problem" role="alert" data-sign-in-problem>
+              <Glyph name="warn" />
+              <span>{problem}</span>
+            </p>
+          )
         )}
         <div className="signdo">
-          <a className="btn primary big" href={`/auth/sign-in?next=${encodeURIComponent(next)}`} data-do="sign-in">
-            Sign in with Sensei
-          </a>
+          {off ? (
+            <a className="btn big" href={next} data-do="look-again">
+              Look again
+            </a>
+          ) : (
+            <a className="btn primary big" href={`/auth/sign-in?next=${encodeURIComponent(next)}`} data-do="sign-in">
+              Sign in with Sensei
+            </a>
+          )}
           <Help label="What signing in does">
             Sensei asks whether Genba may work for you, and gives it a key in your name. Genba has no password of its own. An admin or a developer of the project can sign in, and what you may do here follows your role there.
           </Help>
         </div>
-        {session.demo && <p className="mute">This is a demo, and its Sensei is made up. Pick who you are on the next page.</p>}
+        {session.demo && !off && <p className="mute">This is a demo, and its Sensei is made up. Pick who you are on the next page.</p>}
       </div>
     </div>
   );

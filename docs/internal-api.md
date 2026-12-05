@@ -37,7 +37,7 @@ Started with `genba serve`, Genba is for a team. [server.md](server.md) says how
 
 **Who may ask.** Everyone signs in with Sensei. Nobody has a password in Genba.
 
-- `GET /auth/sign-in` sends the browser to Sensei, and `GET /auth/callback` is where Sensei sends it back. Both answer with a redirect, never with JSON. A sign-in that was refused comes back to `/?sign_in=<code>`, and `GET /api/session?sign_in=<code>` gives the sentence for the code in `server.problem`. Words in an address are never shown. Each address may start 20 sign-ins a minute, and all of them together 300.
+- `GET /auth/sign-in` sends the browser to Sensei, and `GET /auth/callback` is where Sensei sends it back. Both answer with a redirect, never with JSON. A sign-in that was refused comes back to `/?sign_in=<code>`, and `GET /api/session?sign_in=<code>` gives the sentence for the code in `server.problem`. For `other_project` and `no_project` the address also carries `note`, which Genba sealed for ten minutes and which holds the name of the project the key was for: `GET /api/session?sign_in=<code>&note=<note>` then names both projects. Words in an address are never shown. Someone who is signed in already is sent straight on, and Sensei is asked nothing. Each address may start 20 sign-ins a minute, and all of them together 300.
 - A person who is signed in holds one cookie, `__Host-genba`: `HttpOnly`, `Secure`, `SameSite=Lax`, signed, and good for 30 days. It holds an id and nothing else. A person has five sessions at most.
 - Without the cookie every route but `GET /api/session` answers 401 `signed_out`. The pages then show the sign-in.
 - The token for writes is the session's own. It comes from `GET /api/session` as before and holds until the person signs out.
@@ -260,7 +260,7 @@ GET /api/session
 }
 ```
 
-On a server the same route is the only one that answers someone who is not signed in. It then says where it is and nothing about the account: the sign-in page needs no more.
+On a server the same route is the only one that answers someone who is not signed in. It then says where it is and nothing about the account: the sign-in page needs no more. `server.problem` is the sentence for the `sign_in` code of the address, or why this browser's sign-in ended when Sensei ended it (for a day), or `null`. `server.sign_in_off` is `null`, or the one sentence that says sign-in is not turned on on this Sensei: the page then shows it in place of the button. It is never an error, and Genba asks Sensei about it at most once in twenty seconds.
 
 ```json
 {
@@ -275,7 +275,7 @@ On a server the same route is the only one that answers someone who is not signe
   "token": "",
   "telemetry": {"on": false, "sentence": ""},
   "needs_you": 0,
-  "server": {"viewer": null, "problem": null, "lines_kept_in": null, "cannot": {"answer": "", "change": ""}}
+  "server": {"viewer": null, "problem": null, "sign_in_off": null, "lines_kept_in": null, "cannot": {"answer": "", "change": ""}}
 }
 ```
 
@@ -315,6 +315,7 @@ Signed in, `server.viewer` is the person who asks, with their role on Sensei and
       "lowered": false
     },
     "problem": null,
+    "sign_in_off": null,
     "lines_kept_in": null,
     "cannot": {"answer": "", "change": "Only an admin of the project on Sensei can do this. Ana Lima is one."}
   }
@@ -2273,7 +2274,7 @@ POST /api/items/00000000-0000-4000-8000-000000000008/answer
 
 ### GET /api/items/:id/ask
 
-Who can be asked about an item that waits for a person, and who it waits for now. Genba reads the people from Sensei when this is asked for, so the list is fresh when the dialog opens. People who cannot answer items are left out, and `cannot_answer` says how many. There is never an address in it: a person with no name on Sensei has a `name` of `null` and a `label` to show. `mark` is a short piece of the id, set only where two people would read the same. `truncated` is true when the account has more people than Sensei lists. `handed` is how often this wait was handed on, and `left` how often it still can be.
+Who can be asked about an item that waits for a person, and who it waits for now. Genba reads the people from Sensei when this is asked for, so the list is fresh when the dialog opens. People who cannot answer items are left out, and `cannot_answer` says how many. On a server, people an admin set to see only here are left out too, and `see_only` says how many. There is never an address in it: a person with no name on Sensei has a `name` of `null` and a `label` to show. `mark` is a short piece of the id, set only where two people would read the same. `truncated` is true when the account has more people than Sensei lists. `handed` is how often this wait was handed on, and `left` how often it still can be.
 
 ```
 GET /api/items/00000000-0000-4000-8000-000000000008/ask
@@ -2322,6 +2323,7 @@ GET /api/items/00000000-0000-4000-8000-000000000008/ask
   ],
   "truncated": false,
   "cannot_answer": 1,
+  "see_only": 0,
   "waits_for": {"you": true, "name": null, "asked_at": null, "sentence": null},
   "handed": 0,
   "left": 5,
@@ -2384,6 +2386,7 @@ Each refusal has its own code and sentence. Those that begin with `sensei_` are 
 | `no_ask` | 409 | This Sensei cannot hand a waiting item's question to someone else yet. |
 | `not_waiting` | 409 | This item is not waiting for an answer any more. Or, when Sensei is the one that said so: This item is not waiting for an answer now. If it only just began to wait, ask again in a moment. |
 | `missing_person` | 400 | Pick who to ask. |
+| `sees_only` | 409 | On a server: Sam Reed is set to see only here, so Genba does not ask them. An admin can put them back on the Team page. |
 | `invalid_note` | 400 | The note is too long. Keep it to 500 characters. |
 | `sensei_run_not_found` | 502 | Sensei does not have this item. |
 | `sensei_person_not_found` | 502 | Sensei does not have this person any more. Pick someone else. |
@@ -2890,7 +2893,7 @@ On a server only. On one machine both routes answer 404 `not_a_server`.
 
 ### GET /api/team
 
-Everyone who signed in to this Genba, and the project's other people as Sensei lists them, each once. `level` is what the person may do here and `on_sensei` what their role on Sensei gives. `lowered` says an admin set them to see only. `signed` is `in`, `again` (they must sign in again) or `never`. `asked_by` holds the names of the lines that ask this person. `can_lower` and `why_not` are for an admin's page and say whether this person can be set to see only. The list holds at 200 people, and `total` says how many there are.
+Everyone who signed in to this Genba, and the project's other people as Sensei lists them, each once. `level` is what the person may do here and `on_sensei` what their role on Sensei gives. `lowered` says an admin set them to see only. `signed` is `in`, `before` (signed in, and their role on Sensei dropped since: they see only), `again` (they must sign in again), `never`, or `cannot` (their role on Sensei answers nothing, so Sensei does not let them sign in). `asked_by` holds the names of the lines that ask this person. `can_lower` and `why_not` are for an admin's page and say whether this person can be set to see only. The list holds at 200 people, and `total` says how many there are.
 
 `asks` is who each line's file names, on the line (`station` is `null`) or on a station, with the person found on Sensei or the `problem` that says why not. `server` is the server's own state: its address, the Sensei it talks to and as which project, whether its key works, where the lines are kept and when they were last read, and its version. No part of it is a key or a secret.
 
@@ -2935,7 +2938,7 @@ GET /api/team
       "on_sensei": "see",
       "lowered": false,
       "you": false,
-      "signed": "never",
+      "signed": "cannot",
       "can_lower": false,
       "why_not": "This person can only see already.",
       "asked_by": []
