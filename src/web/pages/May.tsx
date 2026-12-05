@@ -58,10 +58,11 @@ export function Ladder({ now, offered = null, small = false }: { now: Level; off
 }
 
 /** The line's own numbers, each with its colour and its word. */
-export function NumberChips({ numbers }: { numbers: LevelNumbers }) {
+export function NumberChips({ numbers, about }: { numbers: LevelNumbers; about?: string }) {
   const fates = numbers.merged !== null && numbers.closed !== null && numbers.open !== null;
   return (
-    <p className="nums" data-numbers>
+    <p className="nums" data-numbers={about ? "then" : ""}>
+      {about && <b className="about">{about}</b>}
       <span>
         <b>
           The last {numbers.looked_at} {numbers.looked_at === 1 ? "item" : "items"}
@@ -230,8 +231,10 @@ function Steps({ line, level }: { line: LineDetail; level: LevelView }) {
         )}
         <span>{level.sentence}</span>
       </div>
-      <NumberChips numbers={offer?.numbers ?? level.numbers} />
-      {level.reverts > 0 && (
+      {/* Right after a revert lowered it the new count is empty: the numbers it was lowered with say more. */}
+      {(offer !== null || !lowered?.numbers || level.numbers.looked_at > 0) && <NumberChips numbers={offer?.numbers ?? level.numbers} />}
+      {lowered?.numbers && <NumberChips numbers={lowered.numbers} about="When it was lowered" />}
+      {level.reverts > 0 && !lowered?.numbers && (
         <p className="nums" data-reverts={level.reverts}>
           <span>
             <b>Since the line began</b>

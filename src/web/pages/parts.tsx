@@ -91,24 +91,27 @@ export function PlanDialog({ line, name, onClose, onDone, level }: { line: strin
               ))}
             </ul>
           )}
-          <ol className="plan-steps">
-            {found.steps.map((step) => (
-              <li key={`${step.on}:${step.name}`}>
-                <span className={`act ${step.action}`}>{ACT_WORD[step.action]}</span>
-                <div>
-                  <p>{step.sentence}</p>
-                  <code>{step.name}</code>
-                  {step.changes.length > 0 && (
-                    <dl>
-                      {step.changes.slice(0, 6).map((change) => (
-                        <FromTo key={change.what} what={change.what} from={change.from} to={change.to} />
-                      ))}
-                    </dl>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ol>
+          {/* The top step lives in Genba: when Sensei keeps all it has, the list of what it keeps says nothing more. */}
+          {!(level?.to === "merge" && nothing) && (
+            <ol className="plan-steps">
+              {found.steps.map((step) => (
+                <li key={`${step.on}:${step.name}`}>
+                  <span className={`act ${step.action}`}>{ACT_WORD[step.action]}</span>
+                  <div>
+                    <p>{step.sentence}</p>
+                    <code>{step.name}</code>
+                    {step.changes.length > 0 && (
+                      <dl>
+                        {step.changes.slice(0, 6).map((change) => (
+                          <FromTo key={change.what} what={change.what} from={change.from} to={change.to} />
+                        ))}
+                      </dl>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ol>
+          )}
           {found.notes.length > 0 && (
             <ul className="notes">
               {found.notes.map((note) => (

@@ -160,7 +160,7 @@ function MergeNeed({ need }: { need: Extract<Need, { kind: "merge" }> }) {
       <div className="rh">
         <b>{need.item.ref}</b>
         <span>{need.item.title}</span>
-        <span className={`pill ${need.merge.state === "refused" ? "bad" : "ask"}`}>{revert ? "takes a change back" : need.merge.word.toLowerCase()}</span>
+        <span className={`pill ${need.merge.state === "refused" ? "bad" : "ask"}`}>{revert ? "Takes a change back" : need.merge.word}</span>
         <Link className="lnk" to={to.item(need.item.id)}>
           Open its journey
         </Link>
@@ -278,7 +278,15 @@ export function NeedsYouPage({ route }: { route: NeedsRoute }) {
                     </span>
                     <b>{need.kind === "item" || need.kind === "merge" ? `${need.item.ref} ${need.item.title ?? ""}` : need.line_name}</b>
                     <span title={need.sentence}>
-                      {need.kind === "item" ? (other ? `Waits for ${need.waits_for.name} · ${need.line_name}` : need.line_name) : need.for_other ? `For ${need.for_other} · ${need.sentence}` : need.sentence}
+                      {need.kind === "item"
+                        ? other
+                          ? `Waits for ${need.waits_for.name} · ${need.line_name}`
+                          : need.line_name
+                        : need.kind === "merge"
+                          ? `${need.line_name} · ${need.merge.of === "revert" ? "Takes a change back" : need.merge.word}`
+                          : need.for_other
+                            ? `For ${need.for_other} · ${need.sentence}`
+                            : need.sentence}
                     </span>
                   </Link>
                 </li>

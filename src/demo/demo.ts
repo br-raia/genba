@@ -85,8 +85,8 @@ const MERGES: Record<NonNullable<SceneLine["merges"]>, MergeRole[]> = {
 /** What the made-up GitHub says when it will not merge. Long, as such words are. */
 const REFUSED_WITH =
   "Pull request is not mergeable: the base branch main requires 1 approving review from a code owner, and the review by ines asks for changes. " +
-  "Required status check \"build / test (node 24)\" is expected and has not reported. " +
-  "The branch is 3 commits behind main and must be up to date before merging. See the branch protection rule \"main\" of acme/app.";
+  "The branch is 3 commits behind main and must be up to date before merging. " +
+  "The rule \"release freeze\" also holds merges into main until Monday 09:00. See the branch protection rules of acme/app.";
 
 /** How long after the demo opens the checks of the pull request that waits pass, so its merge can be watched. */
 const CHECKS_PASS_AFTER = 20 * MINUTE;

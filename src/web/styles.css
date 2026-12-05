@@ -501,6 +501,7 @@ button.tp:hover { border-color: #bfbfd0; }
 .toward { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 10px; font-weight: 550; }
 .toward .boxes { display: inline-flex; flex-wrap: wrap; gap: 3px; max-width: 100%; } .toward .boxes i { width: 10px; height: 10px; border-radius: 3px; background: #fff; border: 1px solid #d0d0dc; } .toward .boxes i.on { background: var(--done); border-color: var(--done); }
 .toward .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ask); flex: none; }
+.toward .dot + span { flex: 1; min-width: 0; }
 .nums { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 26px; margin-top: 12px; color: var(--soft); font-size: 12.5px; }
 .nums > span { display: inline-flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; } .nums b { color: var(--mute); font-weight: 550; }
 .nums > span > span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; } .nums i { width: 9px; height: 9px; border-radius: 3px; } .nums em { font-style: normal; font-weight: 700; color: var(--ink); }
@@ -591,10 +592,17 @@ a.chip.you:hover { background: #ebebf1; }
 .mq2 { min-height: 0; } .mq2 h4 { margin-bottom: 8px; }
 .will { margin: 0; padding-left: 18px; color: var(--soft); display: grid; gap: 4px; }
 .facts .said { overflow-wrap: anywhere; } .facts code { overflow-wrap: anywhere; }
-.longtext { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; }
+.longtext { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; line-height: 1.55; font-weight: 400; }
 .merges { display: grid; gap: 16px; margin-bottom: 16px; }
 .mergec { padding: 16px 22px; } .mergec .nqr { margin: 8px 0 14px; padding: 14px 12px 4px; } .mergec .nqa { margin-top: 14px; padding-top: 14px; } .mergec .nqa .words .qq { font-size: 16px; }
 .mergec .nqa.flat { border-top: 0; margin-top: 0; padding-top: 2px; }
+.mside { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 4px 28px; align-items: start; }
+.mside h4 { margin-bottom: 8px; } .mside .nqr { margin: 6px 0 12px; } .mside > div:last-child { padding-top: 8px; }
+.revertw { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } .revertw .pill { flex: none; }
+.nqa .words .revertw { margin-top: 8px; }
+.facts .said { font-weight: 450; }
+.nums .about { color: var(--ask-ink); font-weight: 650; }
+
 .heldline { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0 0; padding: 9px 12px; background: #fffaf0; border: 1px solid var(--ask-edge); border-radius: 10px; font-weight: 550; }
 .heldline .glyph { flex: none; margin-top: 2px; } .heldline time { color: var(--mute); font-weight: 500; margin-right: 4px; }
 .tile .ton.ask { color: var(--ask-ink); font-weight: 650; }

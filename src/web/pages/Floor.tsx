@@ -32,10 +32,11 @@ function tell(line: FloorLine): { sentence: string; tone: "ask" | "bad" | "idle"
   if (line.stopping) return { sentence: line.sentence, tone: "bad", button: null };
   const drifted = line.sync.state !== "in_sync" && line.sync.state !== "not_known" && line.sync.state !== "not_pushed";
   if (drifted) return { sentence: line.sync.sentence, tone: "idle", button: "plan" };
+  // A revert lowered the line: said until a person raises it again. A pull request that takes a change back still shows in Needs you.
+  if (line.lowered) return { sentence: line.lowered, tone: "ask", button: "lowered" };
   // A merge that waits holds no item up, so it comes after what does. Nothing merges until a person allows it.
   if (line.merges) return { sentence: line.merges.sentence, tone: "ask", button: "merge" };
   if (line.offer) return { sentence: line.offer.sentence, tone: "ask", button: "offer" };
-  if (line.lowered) return { sentence: line.lowered, tone: "ask", button: "lowered" };
   if (line.state === "quiet") return { sentence: line.sentence, tone: "idle", button: null };
   return null;
 }
@@ -294,7 +295,11 @@ function Tile({ line }: { line: FloorLine }) {
           <Crate key={box.id} x={box.x} y={4} c={box.c} />
         ))}
       </svg>
-      {line.merges ? (
+      {line.lowered ? (
+        <span className="ton ask" data-lowered title={line.lowered}>
+          lowered by a revert
+        </span>
+      ) : line.merges ? (
         <span className="ton ask" data-merges={line.merges.to_allow}>
           {line.merges.to_allow === 1 ? "1 merge to allow" : `${line.merges.to_allow} merges to allow`}
         </span>

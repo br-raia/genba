@@ -183,36 +183,57 @@ function NotYours({ merge }: { merge: MergeView }) {
 
 /**
  * The inside of a merge's card: the path, what it is, what will happen,
- * and the button. The same on Needs you and on the item's page.
+ * and the button. The same on Needs you and on the item's page, where it
+ * is `side` by side so the button stays in view.
  */
-export function MergeBody({ id, merge, big = false, under }: { id: string; merge: MergeView; big?: boolean; under?: ReactNode }) {
+export function MergeBody({ id, merge, big = false, side = false, under, also }: { id: string; merge: MergeView; big?: boolean; side?: boolean; under?: ReactNode; also?: ReactNode }) {
+  const path = (
+    <div className="nqr">
+      <MergePath merge={merge} />
+    </div>
+  );
+  const facts = (
+    <div>
+      <h4>What it is</h4>
+      <MergeFacts merge={merge} />
+    </div>
+  );
+  const will = merge.will.length > 0 && (
+    <div>
+      <h4>When you allow it</h4>
+      <ul className="will" data-will>
+        {merge.will.map((line) => (
+          <li key={line}>{line}</li>
+        ))}
+      </ul>
+    </div>
+  );
   return (
     <>
-      <div className="nqr">
-        <MergePath merge={merge} />
-      </div>
-      <div className="nq2 mq2">
-        <div>
-          <h4>What it is</h4>
-          <MergeFacts merge={merge} />
-        </div>
-        {merge.will.length > 0 && (
+      {side ? (
+        <div className="mside">
           <div>
-            <h4>When you allow it</h4>
-            <ul className="will" data-will>
-              {merge.will.map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-            </ul>
+            {path}
+            {will}
           </div>
-        )}
-      </div>
+          {facts}
+        </div>
+      ) : (
+        <>
+          {path}
+          <div className="nq2 mq2">
+            {facts}
+            {will}
+          </div>
+        </>
+      )}
       <div className="nqa">
         <div className="words">
           <p className="qq">{merge.sentence}</p>
           {under}
         </div>
         <MergeDo id={id} merge={merge} big={big} />
+        {also}
         <NotYours merge={merge} />
       </div>
     </>
@@ -280,64 +301,93 @@ function TakeBackDialog({ item, onClose }: { item: ItemDetail; onClose(): void }
 
 const REVERT_TONE: Record<RevertView["state"], "done" | "ask" | "bad" | "idle"> = { none: "done", proposed: "ask", done: "bad", not_known: "idle" };
 
-/** Whether a merged change was taken back, and the way to take it back. */
-function RevertCard({ item, back }: { item: ItemDetail; back: RevertView }) {
+/** The way to take a merged change back, for the person who can, and who can for the one who cannot. */
+function RevertDo({ item, back }: { item: ItemDetail; back: RevertView }) {
   const [asking, setAsking] = useState(false);
+  if (back.state !== "none") return null;
   return (
-    <div className="card nqd mergec" data-revert={back.state}>
-      <div className="rh">
-        <b>Taking it back</b>
-        <span className={`pill ${REVERT_TONE[back.state]}`}>{back.word}</span>
-        {back.pull && back.merge === null && (
-          <a className="lnk" href={back.pull.url} target="_blank" rel="noreferrer">
-            {back.pull.number !== null ? `Pull request #${back.pull.number}` : "The pull request"}
-          </a>
-        )}
-      </div>
-      {back.merge ? (
-        <MergeBody id={item.id} merge={back.merge} under={<p className="why">{back.sentence}</p>} />
-      ) : (
-        <div className="nqa flat">
-          <div className="words">
-            <p className="qq">{back.sentence}</p>
-          </div>
-          {back.can.ask && (
-            <div className="act-row across">
-              <button type="button" className="btn" data-do="revert" onClick={() => setAsking(true)}>
-                Take it back
-              </button>
-            </div>
-          )}
-          {back.state === "none" && back.not_possible && <Lacks sentence={back.not_possible} />}
-          {back.state === "none" && !back.not_possible && back.for_other && (
-            <p className="lacks cannot" data-cannot="revert">
-              <Glyph name="lock" c="var(--mute)" />
-              <span>{capital(back.for_other)} can take it back.</span>
-            </p>
-          )}
+    <>
+      {back.can.ask && (
+        <div className="act-row across">
+          <button type="button" className="btn" data-do="revert" onClick={() => setAsking(true)}>
+            Take it back
+          </button>
         </div>
       )}
+      {back.not_possible && <Lacks sentence={back.not_possible} />}
+      {!back.not_possible && back.for_other && (
+        <p className="lacks cannot" data-cannot="revert">
+          <Glyph name="lock" c="var(--mute)" />
+          <span>{capital(back.for_other)} can take it back.</span>
+        </p>
+      )}
       {asking && <TakeBackDialog item={item} onClose={() => setAsking(false)} />}
-    </div>
+    </>
   );
 }
 
-/** What an item's page shows of merging: the merge of its pull request, and whether its change was taken back. */
+/** Whether a merged change stands or was taken back, in one line with its word. */
+function RevertWords({ back, bare = false }: { back: RevertView; bare?: boolean }) {
+  return (
+    <p className="why revertw" data-revert-words>
+      {!bare && <span className={`pill ${REVERT_TONE[back.state]}`}>{back.word}</span>} {back.sentence}
+      {back.pull && (
+        <>
+          {" "}
+          <a className="lnk" href={back.pull.url} target="_blank" rel="noreferrer">
+            {back.pull.number !== null ? `Pull request #${back.pull.number}` : "The pull request"}
+          </a>
+        </>
+      )}
+    </p>
+  );
+}
+
+/**
+ * What an item's page shows of merging: the merge of its pull request,
+ * and whether its change was taken back. While a pull request that takes
+ * it back is open, that one has a card of its own, with its own merge.
+ */
 export function ItemMerge({ item }: { item: ItemDetail }) {
   const { merge, taken_back: back } = item;
   if (!merge && !back) return null;
+  // A change that stands, or is gone, is said in the card of its merge. One that is being taken back has its own.
+  const apart = back !== null && back.merge !== null;
+  const within = back !== null && !apart;
   return (
     <div className="merges">
       {merge && (
-        <div className="card nqd mergec" data-merge={merge.state}>
+        <div className="card nqd mergec" data-merge={merge.state} data-revert={within ? back.state : undefined}>
           <div className="rh">
             <b>The merge</b>
             <span className={`pill ${mergeTone(merge)}`}>{merge.word}</span>
           </div>
-          <MergeBody id={item.id} merge={merge} />
+          <MergeBody id={item.id} merge={merge} side under={within ? <RevertWords back={back} /> : undefined} also={within ? <RevertDo item={item} back={back} /> : undefined} />
         </div>
       )}
-      {back && <RevertCard item={item} back={back} />}
+      {!merge && within && (
+        <div className="card nqd mergec" data-revert={back.state}>
+          <div className="rh">
+            <b>{back.state === "none" ? "Taking it back" : "The change"}</b>
+            <span className={`pill ${REVERT_TONE[back.state]}`}>{back.word}</span>
+          </div>
+          <div className="nqa flat">
+            <div className="words">
+              <RevertWords back={back} bare />
+            </div>
+            <RevertDo item={item} back={back} />
+          </div>
+        </div>
+      )}
+      {apart && back.merge && (
+        <div className="card nqd mergec" data-revert={back.state}>
+          <div className="rh">
+            <b>Taking it back</b>
+            <span className={`pill ${REVERT_TONE[back.state]}`}>{back.word}</span>
+          </div>
+          <MergeBody id={item.id} merge={back.merge} side under={<p className="why">{back.sentence}</p>} />
+        </div>
+      )}
     </div>
   );
 }
