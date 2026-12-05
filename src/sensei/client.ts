@@ -9,6 +9,7 @@
 import { Client, type AgentCheck, type FetchLike, type Schedule } from "@senselab-ai/sensei";
 import { toProblem, type SenseiProblem } from "./errors.js";
 import { Limiter } from "./limiter.js";
+import type { MergeAnswer, MergeOf, RevertAnswer } from "./merge.js";
 import type {
   Agent,
   Asked,
@@ -243,6 +244,25 @@ export class SenseiClient {
   tryRule(id: string, items: number[], estimateOnly: boolean): Promise<TryResult> {
     const body = { items, estimate_only: estimateOnly };
     return this.#write(() => this.#sdk.request<TryResult>("POST", `/v1/rules/${seg(id)}/try`, { body }));
+  }
+
+  /**
+   * A person allows the merge of an item's pull request, or of the one that
+   * takes it back. Sent once, with that person's key. GitHub does the merge
+   * when the branch's rules are met.
+   */
+  allowMerge(id: string, of: MergeOf): Promise<MergeAnswer> {
+    return this.#write(() => this.#sdk.request<MergeAnswer>("POST", `/v1/runs/${seg(id)}/merge`, { body: of === "revert" ? { of } : {} }));
+  }
+
+  /** Takes a waiting allowance back. */
+  takeBackMerge(id: string): Promise<MergeAnswer> {
+    return this.#write(() => this.#sdk.request<MergeAnswer>("DELETE", `/v1/runs/${seg(id)}/merge`));
+  }
+
+  /** Asks Sensei to open the pull request that takes a merged change back. It merges nothing. */
+  askRevert(id: string): Promise<RevertAnswer> {
+    return this.#write(() => this.#sdk.request<RevertAnswer>("POST", `/v1/runs/${seg(id)}/revert`, { body: {} }));
   }
 
   sendEvents(body: ClientEventsBody): Promise<ClientEventsKept> {

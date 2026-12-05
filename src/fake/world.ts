@@ -4,6 +4,7 @@
  * `runs.ts`, `rules.ts` and `schedules.ts`.
  */
 import type { Schedule } from "@senselab-ai/sensei";
+import type { Merge, Reverted } from "../sensei/merge.js";
 import type { Definition, PullRequest, Repo, Run, RunEvent, RunItem } from "../sensei/types.js";
 import { isFinished } from "../sensei/types.js";
 import { Clock } from "./clock.js";
@@ -24,6 +25,8 @@ export interface Parts {
   client_events: boolean;
   /** `GET /v1/people` and `POST /v1/runs/{id}/ask`: handing a waiting run's question to someone else. */
   people: boolean;
+  /** `merge` and `reverted` on a run, the routes that allow a merge and ask for a revert, and `can.merge` on a repository. */
+  merge: boolean;
 }
 
 export const ALL_PARTS: Parts = {
@@ -34,6 +37,7 @@ export const ALL_PARTS: Parts = {
   pull_request: true,
   client_events: true,
   people: true,
+  merge: true,
 };
 
 export interface ScriptFile {
@@ -99,6 +103,18 @@ export interface Pull extends PullRequest {
   /** What Sensei read when it last looked. Null: it has not looked yet, and a run says `unread`. */
   seen: Pick<PullRequest, "state" | "checks" | "merged_at" | "closed_at"> | null;
   read_at: string | null;
+  /** Its head commit, and the branch it would merge into. */
+  head: string;
+  base: string;
+  /** The latest allowance to merge it, or to merge the pull request that takes it back. */
+  allowance: Merge | null;
+  /** Whether its change was taken back, once it is merged. */
+  reverted: Reverted | null;
+  /** Set on a pull request that takes another back: that one's address. */
+  reverts: string | null;
+  conflicts: boolean;
+  /** What the merge commit says, once Sensei merged it. */
+  message: string | null;
 }
 
 /**
@@ -193,6 +209,8 @@ export class World {
   pullReads: PullReads = "at_once";
   /** Called when a run that has no parent finishes. */
   onEnd: (kept: Kept) => void = () => undefined;
+  /** Called when a pull request changed on GitHub: its state, its checks, or its head commit. */
+  onPull: (pull: Pull, how: "state" | "checks" | "head") => void = () => undefined;
   #ids = 0;
   #pullNumbers = new Map<string, number>();
 
@@ -243,6 +261,12 @@ export class World {
       run.item = kept.item;
     }
     if (this.parts.pull_request) run.pull_request = this.#pullOf(kept);
+    if (this.parts.merge) {
+      // The two keys are on a run and on each of its steps. Without a pull request both are null.
+      const pull = kept.pull ? this.pulls.get(kept.pull) : undefined;
+      run.merge = pull?.allowance ? { ...pull.allowance } : null;
+      run.reverted = pull?.reverted ? { ...pull.reverted } : null;
+    }
     if (withSteps && kept.kind === "steps") {
       run.steps = Object.values(kept.children).map((id) => this.public(this.runs.get(id) as Kept));
     }

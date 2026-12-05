@@ -76,6 +76,9 @@ export interface Run extends Omit<SdkRun, "steps"> {
   rule_id?: string | null;
   item?: RunItem | null;
   pull_request?: PullRequest | null;
+  /** The latest allowance to merge, and whether the change was taken back. `merge.ts` reads them. A Sensei without merging has neither key. */
+  merge?: unknown;
+  reverted?: unknown;
   steps?: Run[];
 }
 
@@ -83,6 +86,9 @@ export interface Repo extends SdkRepo {
   provider?: string;
   connection?: "token" | "github_app" | "runner" | (string & {});
   error?: string | null;
+  /** On a Sensei with merging: whether an admin switched merging on for it and the connection can merge, and why not. */
+  can?: { merge?: boolean } | null;
+  merge_why?: string | null;
 }
 
 /** Contract part B1. */

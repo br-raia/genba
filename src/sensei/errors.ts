@@ -3,6 +3,7 @@
  * read. Nothing here carries a stack trace or the key.
  */
 import { SenseiError } from "@senselab-ai/sensei";
+import { MERGE_REFUSALS } from "./merge.js";
 
 /** Sentences for the codes Sensei answers with. The fallback is by status. */
 const BY_CODE: Record<string, string> = {
@@ -48,6 +49,7 @@ const BY_CODE: Record<string, string> = {
   body_too_large: "That is too much for Sensei to take at once. Make it shorter.",
   invalid_json: "Sensei could not read what Genba sent. Try again.",
   rule_cannot_start: "Sensei no longer has what this line's rule starts. Turn the line on again.",
+  ...MERGE_REFUSALS,
 };
 
 export class SenseiProblem extends Error {
