@@ -49,7 +49,7 @@ Started with `genba serve`, Genba is for a team. [server.md](server.md) says how
 | --- | --- |
 | none | `GET /api/session` |
 | `see` | every other `GET` but the three below, `POST /api/session/sign-out`, `POST /api/telemetry/seen`, and the stream |
-| `answer` | `POST /api/lines/:line/send`, and under `/api/items/:id`: `POST answer`, `GET ask`, `POST ask`, `POST say`, `POST cancel`, `POST outcome` |
+| `answer` | `POST /api/lines/:line/send`, the three routes under `/api/lines/:line/merge-level`, and under `/api/items/:id`: `POST answer`, `GET ask`, `POST ask`, `POST say`, `POST cancel`, `POST outcome`, `POST merge`, `DELETE merge`, `POST revert` |
 | `change` | every other write, `GET /api/lines/:line/plan`, `GET /api/lines/:line/level/plan` |
 
 A request below its route's level is refused with 403 `level_too_low` and a sentence that says who can:
@@ -60,11 +60,11 @@ A request below its route's level is refused with 403 `level_too_low` and a sent
 
 Genba reads a person's role again every five minutes while they use it, before a `change` when what it knows is older than half a minute, and at once when Sensei refuses them. `POST /api/session/key` and `POST /api/session/look` are for one machine and answer 404 `not_on_a_server`.
 
-**Whose key.** Reading the floor and sending lines to Sensei use the server's key, `SENSEI_API_KEY`. What a person does to an item (answer, say, ask someone, cancel, outcome, send) goes to Sensei with that person's own key, which Sensei gave Genba when they signed in. When Sensei no longer takes it and a new one cannot be had, the answer is 401 `sign_in_again` and the person signs in again. Nothing of theirs is lost.
+**Whose key.** Reading the floor and sending lines to Sensei use the server's key, `SENSEI_API_KEY`. What a person does to an item (answer, say, ask someone, cancel, outcome, send, allow a merge, take an allowance back, ask for a revert) goes to Sensei with that person's own key, which Sensei gave Genba when they signed in. A merge is never allowed with the server's key: without the person's own key the answer is 401 and nothing is sent. When Sensei no longer takes it and a new one cannot be had, the answer is 401 `sign_in_again` and the person signs in again. Nothing of theirs is lost.
 
 **What an answer holds.** Never a key, a token or the secret. Items say what the person who asks may do: for someone who can only see, every `can` is `false`. `GET /api/needs-you` counts what waits for the person who asks in `for_you` and the rest in `for_others`.
 
-**Lines kept in a repository.** With `GENBA_LINES_REPO` the pages do not change a line's text. `POST /api/lines`, `PUT /api/lines/:line/file`, `DELETE /api/lines/:line`, `PATCH /api/lines/:line/limits` and `POST /api/lines/:line/level` answer 409 `kept_in_git`, and `GET /api/lines/:line/file` carries `kept_in`, the sentence that says where to change it.
+**Lines kept in a repository.** With `GENBA_LINES_REPO` the pages do not change a line's text. `POST /api/lines`, `PUT /api/lines/:line/file`, `DELETE /api/lines/:line`, `PATCH /api/lines/:line/limits` and `POST /api/lines/:line/level` answer 409 `kept_in_git` (so does `POST /api/lines/:line/merge-level`, unless the file there says `may: merge` already and the line is raised again after a revert), and `GET /api/lines/:line/file` carries `kept_in`, the sentence that says where to change it.
 
 **Who a line asks.** A line's file can name who is asked, with `asks:` on the line or on a station. On a server `GET /api/lines/:line/file` carries `asks` (who was found) and a name that cannot be found is one of its `problems`, at its line of the file. On one machine `asks:` does nothing, and the same answer says so under `notes`.
 
@@ -121,12 +121,12 @@ The status is 422.
 | 403 | The request is not from Genba's own page. On a server also: the person's level is too low. | `wrong_host`, `other_site`, `no_token`, `level_too_low` |
 | 404 | Genba has nothing of that name. | `not_found`, `not_on_a_server`, `not_a_server` |
 | 405 | The address does not take that kind of request. | `not_allowed` |
-| 409 | Not now: something else must happen first. | `not_signed_in`, `demo`, `plan_changed`, `cannot_turn_on`, `line_is_on`, `line_is_off`, `line_is_paused`, `line_is_full`, `line_changed`, `limit_reached`, `may_not_start`, `no_file`, `no_sources`, `not_on_sensei`, `nothing_to_try_on`, `try_not_started`, `already_known`, `off_by_environment`, `kept_in_git`, `not_in_git`, `admin_stays`, `already_sees` |
+| 409 | Not now: something else must happen first. | `not_signed_in`, `demo`, `plan_changed`, `cannot_turn_on`, `line_is_on`, `line_is_off`, `line_is_paused`, `line_is_full`, `line_changed`, `limit_reached`, `may_not_start`, `no_file`, `no_sources`, `not_on_sensei`, `nothing_to_try_on`, `try_not_started`, `already_known`, `no_merge`, `line_may_not_merge`, the codes of a merge Sensei refused (see `POST /api/items/:id/merge`), `off_by_environment`, `kept_in_git`, `not_in_git`, `admin_stays`, `already_sees` |
 | 413 | The body is too large. | `too_large` |
 | 415 | A write that is not JSON. | `not_json` |
 | 422 | The line's file has problems. | `line_has_problems` |
 | 500 | Genba had a problem of its own. | `genba_problem` |
-| 502 | Sensei refused. The code is `sensei_` and Sensei's own code. On a server also: the repository of the lines could not be read. | `sensei_label_taken`, `sensei_credits_used_up`, ..., `lines_not_read` |
+| 502 | Sensei refused. The code is `sensei_` and Sensei's own code. On a server also: the repository of the lines could not be read. | `sensei_label_taken`, `sensei_credits_used_up`, ..., `sensei_unclear`, `github_did_not_answer`, `lines_not_read` |
 | 503 | Sensei could not be reached, or too many pages are open. | `sensei_unreachable`, `too_many_pages` |
 
 ## Every route
@@ -159,6 +159,9 @@ The status is 422.
 | `GET /api/lines/:line/level/plan` | What changing what the line may do would change on Sensei. |
 | `POST /api/lines/:line/level` | Changes what the line may do: accepts its offer, lowers it, or steps up from only proposing. |
 | `POST /api/lines/:line/offer/decline` | Says no to the line's offer. |
+| `GET /api/lines/:line/merge-level/plan` | What setting the line to offer the merge would change on Sensei: nothing. |
+| `POST /api/lines/:line/merge-level` | Sets the line to offer the merge: accepts that offer, or raises the line again after a revert. |
+| `POST /api/lines/:line/merge-level/decline` | Says no to the offer of the top step. |
 | `GET /api/tries/:id` | How a try is going, and what it found. |
 | `POST /api/stop-all` | Pauses every line. |
 | `GET /api/items` | The items of every line. |
@@ -170,6 +173,9 @@ The status is 422.
 | `POST /api/items/:id/say` | Tells a working item something. |
 | `POST /api/items/:id/cancel` | Cancels an item. |
 | `POST /api/items/:id/outcome` | Says how a pull request turned out, when Sensei does not know. |
+| `POST /api/items/:id/merge` | Allows the merge of the item's pull request, or of the one that takes it back. |
+| `DELETE /api/items/:id/merge` | Takes an allowance back before GitHub merged. |
+| `POST /api/items/:id/revert` | Asks Sensei to open the pull request that takes a merged change back. |
 | `GET /api/needs-you` | Everything that waits for a person. |
 | `GET /api/numbers` | Output, spend, where items go and where the time goes. |
 | `GET /api/sources` | Where work comes from: the connected repositories. |
@@ -953,7 +959,7 @@ GET /api/lines/issues-to-pull-requests
 }
 ```
 
-`level` is what the line may do: the four steps, the one the line is on, the offer, how far the line is from an offer (`toward`), its numbers, and what it was allowed before (`history`, newest first). `can` on a step says what a person can do with it now: `lower`, `accept`, `raise`, or `null`. `level` is `null` for a line that changes no repository. `stops` is when the line stopped itself before, newest first.
+`level` is what the line may do: the five steps, the one the line is on, the offer, how far the line is from an offer (`toward`), its numbers, and what it was allowed before (`history`, newest first). `can` on a step says what a person can do with it now: `lower`, `accept`, `raise`, or `null`. The top step, `merge`, means the merge of each pull request is offered in Needs you, never that the line merges by itself. `lowered` is set while a revert holds the line below that step: when, why (`sentence`), who can raise it again (`who`) and the item whose change was taken back. `merge_note` is one line when this Sensei cannot merge or the repository is not switched on, and `reverts` counts the changes of this line that were taken back. `numbers.reverted` is that count among the items looked at, and `null` on a Sensei that cannot merge. `level` is `null` for a line that changes no repository. `stops` is when the line stopped itself before, newest first.
 
 ```
 GET /api/lines/bugs-reproduced-first
@@ -991,6 +997,13 @@ GET /api/lines/bugs-reproduced-first
         "sentence": "It pushes the change and opens a pull request that is ready for review.",
         "at": "above",
         "can": null
+      },
+      {
+        "id": "merge",
+        "name": "Offers the merge",
+        "sentence": "It opens the pull request, and the merge is offered in Needs you. GitHub merges it once a person allows it and its checks pass. The line never merges by itself.",
+        "at": "above",
+        "can": null
       }
     ],
     "offer": {
@@ -1008,7 +1021,8 @@ GET /api/lines/bugs-reproduced-first
         "corrected": 0,
         "merged": 15,
         "closed": 0,
-        "open": 6
+        "open": 6,
+        "reverted": 0
       }
     },
     "toward": null,
@@ -1020,7 +1034,8 @@ GET /api/lines/bugs-reproduced-first
       "corrected": 0,
       "merged": 17,
       "closed": 0,
-      "open": 7
+      "open": 7,
+      "reverted": 0
     },
     "rule": "Offered after 20 items in a row came out without a correction.",
     "locked": null,
@@ -1033,6 +1048,33 @@ GET /api/lines/bugs-reproduced-first
         "sentence": "The line was turned on. The line asks before it pushes.",
         "numbers": null
       }
+    ],
+    "lowered": null,
+    "merge_note": null,
+    "reverts": 0
+  }
+}
+```
+
+A line that was set to `merge` and that a revert lowered says so. Its top step has `"can": "raise"` for an admin or a developer, and its history has an entry with `"by": "revert"`:
+
+```json
+{
+  "level": {
+    "now": "opens",
+    "lowered": {
+      "at": "2026-12-04T10:28:48.000Z",
+      "sentence": "The change of #1 was taken back, so Genba lowered this line. It opens a pull request, and its merges are no longer offered.",
+      "who": "An admin or a developer can raise it again.",
+      "item": {
+        "id": "00000000-0000-4000-8000-00000000000b",
+        "ref": "#1"
+      }
+    },
+    "merge_note": null,
+    "reverts": 1,
+    "history": [
+      {"at": "2026-12-04T10:28:48.000Z", "from": "merge", "to": "opens", "by": "revert", "sentence": "The change of #1 was taken back, so Genba lowered the line. The line now opens a pull request.", "numbers": null}
     ]
   }
 }
@@ -1654,6 +1696,63 @@ POST /api/lines/bugs-reproduced-first/offer/decline
 
 An offer that was answered already is refused with 409 `offer_answered`.
 
+### GET /api/lines/:line/merge-level/plan
+
+The plan of the top step alone, `merge`. It is the same reading as `GET /api/lines/:line/level/plan?to=merge`, at the level `answer`, since a developer may set this step too. A line that offers the merge is, for Sensei, a line that opens pull requests: every step of the plan is `keep`.
+
+```
+GET /api/lines/issues-to-prs/merge-level/plan
+```
+
+```json
+{
+  "line": "issues-to-prs",
+  "digest": "c61fd09a23b8b720",
+  "summary": "Sensei already has this line as the file says it. Saying yes changes nothing there.",
+  "steps": [
+    {"on": "agent", "name": "genba-issues-to-prs--triage", "action": "keep", "sentence": "Sensei already has the station Triage as the file says it.", "changes": []},
+    {"on": "rule", "name": "Issues to pull requests", "action": "keep", "sentence": "Sensei already starts this line as the file says.", "changes": []}
+  ],
+  "blockers": [],
+  "notes": ["The merge of each pull request is offered in Needs you. A person allows it, and GitHub merges it once its checks pass. Sensei is told nothing new: the line opens pull requests as before."],
+  "can_turn_on": true,
+  "from": "opens",
+  "to": "merge"
+}
+```
+
+Two of the four steps are shown.
+
+### POST /api/lines/:line/merge-level
+
+Sets the line to `merge` and nothing else: whatever `to` the body holds is not read. Send the `digest` of the plan, and `offer` when this accepts the offer of that step. Genba writes `may: merge` into the line's file. Nothing is sent to Sensei.
+
+```
+POST /api/lines/issues-to-prs/merge-level
+{"digest": "c61fd09a23b8b720", "offer": "issues-to-prs-o1"}
+```
+
+```json
+{"ok": true, "sentence": "This line now offers the merge. It opens the pull request, and the merge is offered in Needs you. GitHub merges it once a person allows it and its checks pass. The line never merges by itself."}
+```
+
+Without `offer` it raises a line again that a revert lowered. The file says `may: merge` already, so nothing is written, also where the lines are kept in a repository. On any other line going up without an offer is refused with 409 `no_offer`, as in `POST /api/lines/:line/level`. The other refusals are that route's too.
+
+Lowering a line from `merge` is `POST /api/lines/:line/level`, which an admin does.
+
+### POST /api/lines/:line/merge-level/decline
+
+Says no to the open offer when it is the offer of the top step. Send `offer`, its id. An offer of another step is answered 409 `offer_answered` here: that one is an admin's, through `POST /api/lines/:line/offer/decline`.
+
+```
+POST /api/lines/issues-to-prs/merge-level/decline
+{"offer": "issues-to-prs-o1"}
+```
+
+```json
+{"ok": true, "sentence": "The line still opens a pull request. Genba counts again from here before it offers more."}
+```
+
 ### GET /api/tries/:id
 
 While the try works:
@@ -1821,6 +1920,8 @@ GET /api/items?state=needs_person&limit=1
 
 One item. `stations` has one entry for each station of the line, in order. `question` is set while the item waits for a person. `can` says which actions the item takes now.
 
+`merge` is the merge of the item's pull request, on a line that may merge and on any item an allowance was made for. `null` otherwise. `taken_back` says whether a merged change was taken back, and is `null` for an item whose pull request is not merged. Both are shown below, after the item that came out.
+
 `waits_for` says who a waiting item waits for: `you` is true when it is you, `name` is the word for whoever else it is, and `sentence` with `asked_at` say that its question was handed on and when. `can.ask` is true when the question can be handed to someone else, and false on a Sensei without that. An item handed to someone else can still be answered here.
 
 An item that waits for a person:
@@ -1934,7 +2035,9 @@ GET /api/items/00000000-0000-4000-8000-000000000006
   "waited_s": 132,
   "read_at": "2026-12-04T10:08:05.000Z",
   "waits_for": {"you": true, "name": null, "asked_at": null, "sentence": null},
-  "can": {"answer": true, "ask": true, "say": false, "cancel": true, "say_outcome": false}
+  "can": {"answer": true, "ask": true, "say": false, "cancel": true, "say_outcome": false},
+  "merge": null,
+  "taken_back": null
 }
 ```
 
@@ -2048,7 +2151,9 @@ GET /api/items/00000000-0000-4000-8000-000000000006
   "waited_s": 132,
   "read_at": "2026-12-04T10:08:15.000Z",
   "waits_for": null,
-  "can": {"answer": false, "ask": false, "say": false, "cancel": false, "say_outcome": false}
+  "can": {"answer": false, "ask": false, "say": false, "cancel": false, "say_outcome": false},
+  "merge": null,
+  "taken_back": null
 }
 ```
 
@@ -2142,7 +2247,9 @@ GET /api/items/00000000-0000-4000-8000-000000000006
   "waited_s": 0,
   "read_at": "2026-12-04T10:04:05.000Z",
   "waits_for": null,
-  "can": {"answer": false, "ask": false, "say": true, "cancel": true, "say_outcome": false}
+  "can": {"answer": false, "ask": false, "say": true, "cancel": true, "say_outcome": false},
+  "merge": null,
+  "taken_back": null
 }
 ```
 
@@ -2190,6 +2297,70 @@ GET /api/items/00000000-0000-4000-8000-000000000006
   "closed_at": null,
   "read_at": "2026-12-04T16:06:34.594Z",
   "sentence": "The pull request is open and its checks fail."
+}
+```
+
+
+### The merge of an item
+
+On a line that may merge, an item with a pull request carries `merge`. `state` is `none` (nobody allowed it), `waiting`, `merged`, `refused`, `lapsed`, `taken_back`, or `not_known` when Sensei says a word this Genba does not know. `word` goes beside its picture. `will` is what allowing does, as short lines, and is empty for someone who cannot allow it. `can.allow` and `can.take_back` say what this person can do now. `not_possible` says why nobody can allow it here, and `for_other` who can when this person cannot.
+
+`why` holds GitHub's words when it refused, or why the allowance lapsed. It is other people's text, put on one line and cut to 160 characters. `why_whole` is all of it (2,000 characters at most) when `why` was cut, and `null` when it was not.
+
+```json
+{
+  "merge": {
+    "of": "change",
+    "pull": {
+      "url": "https://github.com/acme/app/pull/27",
+      "number": 27,
+      "branch": "sensei/0000001f",
+      "checks": "pending",
+      "checks_words": "Its checks are running."
+    },
+    "state": "refused",
+    "word": "GitHub refused",
+    "sentence": "GitHub would not merge it.",
+    "allowed_by": "Dara Okafor",
+    "by_you": true,
+    "allowed_at": "2026-12-04T10:26:43.000Z",
+    "merged_at": null,
+    "why": "Changes were requested by a reviewer.",
+    "why_whole": null,
+    "will": [
+      "GitHub merges it once its checks pass.",
+      "The allowance is for this commit and ends in 24 hours.",
+      "Your name is written in the merge commit."
+    ],
+    "can": {
+      "allow": true,
+      "take_back": false
+    },
+    "not_possible": null
+  }
+}
+```
+
+An item whose change was merged carries `taken_back`. `state` is `none` (it stands), `proposed` (a pull request that takes it back is open, and `merge` inside is the merge of that one) or `done`. `asked_by` is the name of whoever asked through Sensei, and `null` when Sensei only saw it on GitHub. `can.ask` is true when this person can ask Sensei to open the pull request that takes it back.
+
+```json
+{
+  "taken_back": {
+    "state": "done",
+    "word": "Taken back",
+    "sentence": "This change was taken back. Dara Okafor asked for it through Sensei.",
+    "pull": {
+      "url": "https://github.com/acme/app/pull/29",
+      "number": 29
+    },
+    "asked_by": "Dara Okafor",
+    "at": "2026-12-04T10:28:08.000Z",
+    "merge": null,
+    "can": {
+      "ask": false
+    },
+    "not_possible": null
+  }
 }
 ```
 
@@ -2478,6 +2649,174 @@ POST /api/items/00000000-0000-4000-8000-000000000006/outcome
 
 The status is 409.
 
+### POST /api/items/:id/merge
+
+Allows the merge of the item's pull request. GitHub merges it once the rules of its branch are met. The allowance is for the commit the pull request is at, and ends after 24 hours. It goes to Sensei with the key of the person who asks, so Sensei writes their name in the merge commit. `docs/merging.md` says the whole of it.
+
+Send nothing, or `{"of": "revert"}` to allow the pull request that takes a merged change back. The line must be set to `merge` for a change. A revert can be allowed on any line.
+
+```
+POST /api/items/00000000-0000-4000-8000-00000000001a/merge
+{}
+```
+
+```json
+{
+  "ok": true,
+  "item": {
+    "id": "00000000-0000-4000-8000-00000000001a",
+    "line": "issues-to-prs",
+    "ref": "#6",
+    "title": "Issue 6",
+    "state": "out",
+    "station": "build",
+    "since": "2026-12-04T10:18:35.600Z",
+    "cost_usd": 0.64,
+    "try": false,
+    "started_at": "2026-12-04T10:16:42.000Z",
+    "finished_at": "2026-12-04T10:18:35.600Z"
+  },
+  "sentence": "The merge is allowed. GitHub merges it once its checks pass.",
+  "merge": {
+    "of": "change",
+    "pull": {
+      "url": "https://github.com/acme/app/pull/26",
+      "number": 26,
+      "branch": "sensei/0000001c",
+      "checks": "pending",
+      "checks_words": "Its checks are running."
+    },
+    "state": "waiting",
+    "word": "Waiting for its checks",
+    "sentence": "You allowed the merge. GitHub merges it once its checks pass.",
+    "allowed_by": "Dara Okafor",
+    "by_you": true,
+    "allowed_at": "2026-12-04T10:26:43.000Z",
+    "merged_at": null,
+    "why": null,
+    "why_whole": null,
+    "will": [],
+    "can": {
+      "allow": false,
+      "take_back": true
+    },
+    "not_possible": null
+  },
+  "taken_back": null
+}
+```
+
+`merge` and `taken_back` are the item's, as `GET /api/items/:id` gives them. Asking twice is safe: the second answer holds the same allowance, and its `sentence` names who allowed it.
+
+```json
+{"ok": true, "sentence": "Dara Okafor allowed this merge already. GitHub merges it once its checks pass.", "...": "the rest as above, with by_you false"}
+```
+
+When Sensei refuses, the answer is 409 with Sensei's code and a sentence a person can act on (502 for `github_did_not_answer`). The codes: `key_cannot_merge`, `role_cannot_merge`, `repository_does_not_allow_merging`, `no_pull_request`, `not_open`, `conflicts`, `connection_cannot_merge`, `branch_has_no_rules`, `auto_merge_is_off`, `github_did_not_answer`. `docs/merging.md` has the sentence of each.
+
+```json
+{"error": {"code": "branch_has_no_rules", "sentence": "The branch has no rules on GitHub, so nothing would check the change before it merges. Add a rule that requires checks to the branch on GitHub."}}
+```
+
+Genba's own refusals:
+
+| Status | Code | When |
+| --- | --- | --- |
+| 400 | `bad_request` | `of` is neither `change` nor `revert`. |
+| 401 | `sign_in_again` | On a server: the person's own key is not there. The server's key is never used instead. |
+| 404 | `not_found` | Genba has no such item. |
+| 409 | `no_merge` | This Sensei cannot merge yet. |
+| 409 | `line_may_not_merge` | The line is not set to `merge`. |
+| 502 | `sensei_unclear` | Sensei answered without saying what became of it. Nothing is shown as allowed. |
+| 502, 503 | `sensei_<code>`, `sensei_unreachable` | Sensei failed or did not answer. Genba does not know whether it took the allowance, shows nothing as allowed, and reads the item again. |
+
+### DELETE /api/items/:id/merge
+
+Takes the allowance back while it waits. Anyone who may allow a merge may take one back, also one somebody else allowed.
+
+```
+DELETE /api/items/00000000-0000-4000-8000-00000000001a/merge
+```
+
+```json
+{
+  "ok": true,
+  "item": {"id": "00000000-0000-4000-8000-00000000001a", "line": "issues-to-prs", "ref": "#6", "title": "Issue 6", "state": "out", "station": "build", "since": "2026-12-04T10:18:35.600Z", "cost_usd": 0.64, "try": false, "started_at": "2026-12-04T10:16:42.000Z", "finished_at": "2026-12-04T10:18:35.600Z"},
+  "sentence": "The allowance was taken back. GitHub does not merge it until a person allows it again.",
+  "merge": {"of": "change", "state": "taken_back", "word": "Allowance taken back", "sentence": "You allowed the merge, and it was taken back before GitHub merged it.", "can": {"allow": true, "take_back": false}, "...": "the rest as above"},
+  "taken_back": null
+}
+```
+
+When it no longer waits, the status is 409:
+
+```json
+{"error": {"code": "not_waiting", "sentence": "This merge is not waiting any more, so there is nothing to take back."}}
+```
+
+### POST /api/items/:id/revert
+
+Asks Sensei to open the pull request that takes a merged change back. That pull request is merged the same way: it shows in Needs you, and a person allows it with `POST /api/items/:id/merge` and `{"of": "revert"}`. Asking twice is safe: the second answer holds the pull request that is open already.
+
+```
+POST /api/items/00000000-0000-4000-8000-00000000000b/revert
+```
+
+```json
+{
+  "ok": true,
+  "item": {"id": "00000000-0000-4000-8000-00000000000b", "line": "issues-to-prs", "ref": "#1", "title": "Issue 1", "state": "out", "station": "build", "since": "2026-12-04T10:01:53.600Z", "cost_usd": 0.64, "try": false, "started_at": "2026-12-04T10:00:00.000Z", "finished_at": "2026-12-04T10:01:53.600Z"},
+  "sentence": "Pull request #29 takes this change back. It waits in Needs you for a person to allow its merge.",
+  "merge": {"of": "change", "state": "merged", "...": "the item's own merge, as before"},
+  "taken_back": {
+    "state": "proposed",
+    "word": "Being taken back",
+    "sentence": "Pull request #29 would take this change back. Dara Okafor asked for it through Sensei.",
+    "pull": {
+      "url": "https://github.com/acme/app/pull/29",
+      "number": 29
+    },
+    "asked_by": "Dara Okafor",
+    "at": "2026-12-04T10:26:48.000Z",
+    "merge": {
+      "of": "revert",
+      "pull": {
+        "url": "https://github.com/acme/app/pull/29",
+        "number": 29,
+        "branch": null,
+        "checks": "not_known",
+        "checks_words": "Its checks show on GitHub."
+      },
+      "state": "none",
+      "word": "Not allowed yet",
+      "sentence": "Pull request #29 takes the change back.",
+      "allowed_by": null,
+      "by_you": false,
+      "allowed_at": null,
+      "merged_at": null,
+      "why": null,
+      "why_whole": null,
+      "will": [
+        "GitHub merges the pull request that takes the change back, once its checks pass.",
+        "The allowance is for this commit and ends in 24 hours.",
+        "Your name is written in the merge commit."
+      ],
+      "can": {
+        "allow": true,
+        "take_back": false
+      },
+      "not_possible": null
+    },
+    "can": {
+      "ask": false
+    },
+    "not_possible": null
+  }
+}
+```
+
+Sensei's refusals are answered 409 with its code: `key_cannot_merge`, `role_cannot_merge`, `repository_does_not_allow_merging`, `not_merged`, `already_reverted`, `connection_cannot_merge`. Genba's own are those of `POST /api/items/:id/merge`, without `line_may_not_merge`: a change can be taken back whatever its line may do.
+
 ## Needs you
 
 ### GET /api/needs-you
@@ -2485,6 +2824,65 @@ The status is 409.
 Everything that waits for a person: items with a question and lines that stopped, oldest first, then offers to let a line do more, then items whose question was handed to someone else. Takes `limit` and `cursor`. `dots` is one mark for each station of the line.
 
 An item says who it waits for in `waits_for`, and `can_ask` is true when its question can be handed to someone else. `for_you` and `for_others` split `total`: what waits for someone else stays in the list, since it can still be answered here, and is not counted in `needs_you` of the session and the floor. On a Sensei that does not say who you are, everything is for you.
+
+A line that may merge adds a third kind, `merge`: an item whose pull request is open and whose merge nobody has allowed, or whose allowance was refused, lapsed or was taken back, and a pull request that takes a change back (`id` then starts with `revert:`). One that is allowed and waits for its checks is not listed: it is on the item. They sort with the offers, oldest first. What nobody can allow here (`merge.not_possible` says why) and what is not this person's to allow (`for_other`) comes last and is not counted.
+
+```json
+{
+  "kind": "merge",
+  "id": "merge:00000000-0000-4000-8000-00000000001a",
+  "line": "issues-to-prs",
+  "line_name": "Issues to pull requests",
+  "since": "2026-12-04T10:18:35.600Z",
+  "sentence": "#6 came out as pull request #26. It waits for a person to allow its merge.",
+  "dots": [
+    "idle",
+    "idle"
+  ],
+  "item": {
+    "id": "00000000-0000-4000-8000-00000000001a",
+    "line": "issues-to-prs",
+    "ref": "#6",
+    "title": "Issue 6",
+    "state": "out",
+    "station": "build",
+    "since": "2026-12-04T10:18:35.600Z",
+    "cost_usd": 0.64,
+    "try": false,
+    "started_at": "2026-12-04T10:16:42.000Z",
+    "finished_at": "2026-12-04T10:18:35.600Z"
+  },
+  "merge": {
+    "of": "change",
+    "pull": {
+      "url": "https://github.com/acme/app/pull/26",
+      "number": 26,
+      "branch": "sensei/0000001c",
+      "checks": "pending",
+      "checks_words": "Its checks are running."
+    },
+    "state": "none",
+    "word": "Not allowed yet",
+    "sentence": "Nobody has allowed the merge yet.",
+    "allowed_by": null,
+    "by_you": false,
+    "allowed_at": null,
+    "merged_at": null,
+    "why": null,
+    "why_whole": null,
+    "will": [
+      "GitHub merges it once its checks pass.",
+      "The allowance is for this commit and ends in 24 hours.",
+      "Your name is written in the merge commit."
+    ],
+    "can": {
+      "allow": true,
+      "take_back": false
+    },
+    "not_possible": null
+  }
+}
+```
 
 ```
 GET /api/needs-you
@@ -2716,7 +3114,7 @@ GET /api/numbers?days=7
 }
 ```
 
-`pull_requests` says what became of the pull requests of the items that came out: merged, closed without merging, still open (`checks_failing` are among the open ones), and `not_known` for those Sensei has not read. `lines` has the same for each line, the four with the most first, and `more_lines` is how many lines are left out. `known` is false when this Sensei does not say what became of a pull request. From the demo:
+`pull_requests` says what became of the pull requests of the items that came out: merged, closed without merging, still open (`checks_failing` are among the open ones), and `not_known` for those Sensei has not read. `lines` has the same for each line, the four with the most first, and `more_lines` is how many lines are left out. `known` is false when this Sensei does not say what became of a pull request. `reverted` is how many of the merged changes were taken back, and `null` on a Sensei that cannot merge. From the demo:
 
 ```
 GET /api/numbers?days=30
@@ -2732,6 +3130,7 @@ GET /api/numbers?days=30
     "open": 17,
     "checks_failing": 2,
     "not_known": 0,
+    "reverted": 0,
     "lines": [
       {
         "id": "issues-to-prs",
@@ -2741,7 +3140,8 @@ GET /api/numbers?days=30
         "closed": 1,
         "open": 9,
         "checks_failing": 2,
-        "not_known": 0
+        "not_known": 0,
+        "reverted": 0
       },
       {
         "id": "bugs-reproduced-first",
@@ -2751,7 +3151,8 @@ GET /api/numbers?days=30
         "closed": 0,
         "open": 7,
         "checks_failing": 0,
-        "not_known": 0
+        "not_known": 0,
+        "reverted": 0
       },
       {
         "id": "fix-failing-checks",
@@ -2761,7 +3162,8 @@ GET /api/numbers?days=30
         "closed": 0,
         "open": 1,
         "checks_failing": 0,
-        "not_known": 0
+        "not_known": 0,
+        "reverted": 0
       }
     ],
     "more_lines": 0,
