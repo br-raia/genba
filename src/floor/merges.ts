@@ -141,6 +141,7 @@ export function mergeView(ctx: Context, item: Item, of: MergeOf, offered: boolea
     allowed_by: who,
     by_you: byYou,
     allowed_at: allowance?.allowed_at ?? null,
+    ends_at: state === "waiting" ? endsAt(allowance?.allowed_at) : null,
     merged_at: of === "change" ? (own?.merged_at ?? allowance?.merged_at ?? null) : (allowance?.merged_at ?? null),
     why: state === "refused" || state === "lapsed" ? cut(whole, WHY_SHOWN) : null,
     why_whole: (state === "refused" || state === "lapsed") && whole !== null && whole.length > WHY_SHOWN ? whole : null,
@@ -153,6 +154,12 @@ export function mergeView(ctx: Context, item: Item, of: MergeOf, offered: boolea
     not_possible: asks ? cannot : null,
     ...(forOther ? { for_other: forOther } : {}),
   };
+}
+
+/** When an allowance ends by itself. Null when Sensei gave no time that can be read. */
+function endsAt(allowed: string | null | undefined): string | null {
+  const at = allowed ? Date.parse(allowed) : Number.NaN;
+  return Number.isNaN(at) ? null : new Date(at + ALLOWANCE_HOURS * 3600_000).toISOString();
 }
 
 function capital(name: string): string {
@@ -254,10 +261,22 @@ export function mergeNeeds(ctx: Context, lineOf: (id: string) => { id: string; n
   return needs;
 }
 
-/** How many merges wait for the person looking: those they can allow. */
-export function mergeNeedsCount(ctx: Context): number {
-  if (ctx.have.merge !== true || !mayAnswer(ctx)) return 0;
-  let count = 0;
+/** The merges that wait on one line: how many, and the one that waited longest. */
+export interface MergeWaits {
+  count: number;
+  /** The id of the need that waited longest, as Needs you lists it. */
+  first: string;
+  since: string;
+}
+
+/**
+ * The merges that wait for a person to allow them, counted by line, where
+ * someone can allow them. Read from the items with an open pull request
+ * only, so it holds at any number of items.
+ */
+export function mergeWaits(ctx: Context): Map<string, MergeWaits> {
+  const waits = new Map<string, MergeWaits>();
+  if (ctx.have.merge !== true) return waits;
   // Whether a line offers merges, and whether one can be allowed on it, is the same for all its items.
   const lines = new Map<string, { offers: boolean; possible: boolean } | null>();
   for (const item of ctx.store.withOpenPull()) {
@@ -273,7 +292,22 @@ export function mergeNeedsCount(ctx: Context): number {
     const allowance = item.merge && item.merge.of === of ? item.merge.state : "none";
     if (allowance === "waiting" || allowance === "merged") continue;
     if (!revert && fateOf(item.pull) !== "open" && fateOf(item.pull) !== "checks_failing") continue;
-    count += 1;
+    const since = (revert ? (item.reverted?.at ?? item.finished_at) : item.finished_at) ?? "";
+    const id = `${revert ? "revert" : "merge"}:${item.id}`;
+    const before = waits.get(item.line);
+    if (!before) waits.set(item.line, { count: 1, first: id, since });
+    else {
+      before.count += 1;
+      if (since < before.since) Object.assign(before, { first: id, since });
+    }
   }
+  return waits;
+}
+
+/** How many merges wait for the person looking: those they can allow. */
+export function mergeNeedsCount(ctx: Context, waits: Map<string, MergeWaits> = mergeWaits(ctx)): number {
+  if (!mayAnswer(ctx)) return 0;
+  let count = 0;
+  for (const one of waits.values()) count += one.count;
   return count;
 }

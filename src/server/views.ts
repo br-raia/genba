@@ -16,7 +16,7 @@ import type {
   SourceView,
 } from "../shared/api.js";
 import type { Context, KnownLine } from "../engine/context.js";
-import { floorLine, limitsOf, needsCount, startOf } from "../floor/lines.js";
+import { limitsOf, needsYouCount, startOf } from "../floor/lines.js";
 import { drift } from "../lines/plan.js";
 import { notFound, Refusal } from "../refusal.js";
 import { describe, WITHOUT } from "../sensei/abilities.js";
@@ -76,7 +76,7 @@ export function session(ctx: Context, address: string, token: string, seat: Seat
     credits_usd: ctx.me?.credits_usd ?? null,
     token: seat ? seat.token : token,
     telemetry: { on: telemetry.on, sentence: telemetry.sentence },
-    needs_you: needsCount(ctx, ctx.lines().map((line) => floorLine(ctx, line))),
+    needs_you: needsYouCount(ctx),
     ...(seat && ctx.team
       ? {
           server: {

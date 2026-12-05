@@ -19,7 +19,7 @@ import type { Context, KnownLine } from "../engine/context.js";
 import { questionOf } from "./items.js";
 import { levelView, stopView } from "./levels.js";
 import { count, dotsOf, floorLine, lastDays, limitsOf, money, pausedOf, sourceOf } from "./lines.js";
-import { mergeNeeds, WHO_CAN_MERGE } from "./merges.js";
+import { mergeNeeds, mergeWaits, WHO_CAN_MERGE } from "./merges.js";
 import { forOther, mayAnswer, waitsView, whoWord } from "./people.js";
 import { brief, dayOf, isLive, type Bucket, type Item } from "./store.js";
 
@@ -27,10 +27,11 @@ import { brief, dayOf, isLive, type Bucket, type Item } from "./store.js";
 
 export function needsYou(ctx: Context, limit: number, cursor: number): NeedsYouResponse {
   const lines = new Map<string, FloorLine>();
+  const waits = mergeWaits(ctx);
   const lineOf = (id: string): FloorLine | undefined => {
     if (!lines.has(id)) {
       const known = ctx.line(id);
-      if (known) lines.set(id, floorLine(ctx, known));
+      if (known) lines.set(id, floorLine(ctx, known, waits));
     }
     return lines.get(id);
   };

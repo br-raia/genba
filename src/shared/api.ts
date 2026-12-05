@@ -285,6 +285,8 @@ export interface MergeView {
   /** True when the person looking is the one who allowed it. */
   by_you: boolean;
   allowed_at: string | null;
+  /** While it waits: when the allowance ends by itself. */
+  ends_at: string | null;
   merged_at: string | null;
   /** GitHub's words when it refused, or why the allowance lapsed. Cut short. Other people's text. */
   why: string | null;
@@ -653,6 +655,10 @@ export interface FloorLine {
   needs: { item: ItemBrief | null; station: string | null; since: string | null; sentence: string; for_you: boolean } | null;
   /** What is wrong in the line's file. A line with problems cannot be turned on. */
   problems: Problem[];
+  /** The merges of this line that wait for a person to allow them. Null when there is none. */
+  merges: { to_allow: number; first: string; since: string | null; sentence: string; for_other?: string } | null;
+  /** Set while a revert holds the line below offering merges: why, in one sentence. */
+  lowered: string | null;
 }
 
 export type FloorCounts = Record<LineState | "all", number>;
