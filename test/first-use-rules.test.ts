@@ -654,4 +654,15 @@ describe("small words and what the browser keeps", () => {
     expect(list.find((one) => one.id === "go-settings")?.label).toBe("Settings");
     expect(commands({ ...facts, server: true }).find((one) => one.id === "go-settings")?.label).toBe("Team and server");
   });
+
+  it("offers in the palette only what the person may do: no new line where lines are not made, nothing that changes a line to someone who only sees", () => {
+    const facts = { lines: [], needsYou: 0, usageOn: false, usageCanSwitch: true };
+    const does = (list: ReturnType<typeof commands>): string[] => list.filter((one) => one.kind === "Do").map((one) => one.id);
+    expect(does(commands(facts))).toEqual(["do-new", "do-stop", "do-usage-on"]);
+    // A server that keeps its lines in a folder nobody writes to from here: the rest stays.
+    expect(does(commands({ ...facts, mayWrite: false }))).toEqual(["do-stop", "do-usage-on"]);
+    expect(does(commands({ ...facts, mayChange: false }))).toEqual([]);
+    // They still go everywhere.
+    expect(commands({ ...facts, mayChange: false }).filter((one) => one.kind === "Go to").length).toBe(commands(facts).filter((one) => one.kind === "Go to").length);
+  });
 });
