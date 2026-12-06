@@ -73,8 +73,14 @@ const body = draftRun("Fix issues labelled bug in acme/app and ask Ana before a 
 } as never);
 if (process.env.UPDATE_GOLDEN === "1" || !existsSync(BODY)) writeFileSync(BODY, `${JSON.stringify(body, null, 1)}\n`);
 
-/** The line "Issues to pull requests" naming who is asked, as Genba compiles it for a Sensei that asks, and the three definitions Genba asks Sensei to check. */
-const asking = compile(parseLine(askingLine("Dara Okafor"), "issues-to-prs", "lines/issues-to-prs.yaml").line!, { step_policy: true, asks: { build: PERSON.toLowerCase() } });
+/**
+ * The line "Issues to pull requests" naming who is asked, as Genba compiles it for a Sensei that asks, and the three definitions Genba asks Sensei to check.
+ * Its file says `draft: true`: that is the line Sensei's code was asked about, and a file that leaves `draft` out beside a person now opens ready for review.
+ */
+const asking = compile(parseLine(askingLine("Dara Okafor").replace("    changes_repo: true\n", "    changes_repo: true\n    draft: true\n"), "issues-to-prs", "lines/issues-to-prs.yaml").line!, {
+  step_policy: true,
+  asks: { build: PERSON.toLowerCase() },
+});
 const sent = { parent: asking.parent, agents: asking.agents, probes: [probe(false), probe(true), probe({ asks: PERSON })] };
 if (process.env.UPDATE_GOLDEN === "1" || !existsSync(LINE)) writeFileSync(LINE, `${JSON.stringify(sent, null, 1)}\n`);
 

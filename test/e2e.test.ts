@@ -205,7 +205,7 @@ describe.each<[string, Partial<Parts>]>([
     const out = await item(idOf("#481"));
     expect(out.state).toBe("out");
     expect(out.pull_request).toMatchObject(full ? { state: "open", number: 485 } : { state: "not_known" });
-    expect([...fake.world.pulls.values()]).toMatchObject([{ where: "acme/app", draft: true, closes: 481 }]);
+    expect([...fake.world.pulls.values()]).toMatchObject([{ where: "acme/app", draft: false, closes: 481 }]);
     expect(await line()).toMatchObject({ state: "needs_person", on_the_line: 1, out_today: 1, sentence: full ? "#483 waits for Dara Okafor at Review." : "#483 waits for you at Review." });
     expect((await ok("GET", "/api/session")).needs_you).toBe(full ? 0 : 1);
     expect((await line()).week.at(-1)).toBe(1);

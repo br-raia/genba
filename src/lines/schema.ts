@@ -197,7 +197,7 @@ type Report = (path: Path, sentence: string, key?: string) => void;
 function build(raw: RawFile, id: string, file: string, report: Report, at: (path: Path, key?: string) => number | null): Line {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(raw.repo)) report(["repo"], `\`repo\` ${MUST.repo}.`);
   const starts_when = startsWhen(raw, report);
-  const stations = raw.stations.map((station, index) => buildStation(station, index, starts_when, report));
+  const stations = raw.stations.map((station, index) => buildStation(station, index, starts_when, report, raw.stations[index + 1]?.person === true));
   checkOrder(stations, report);
   // Who is asked is kept beside the stations: it is not part of what Sensei is sent.
   const asks: Ask[] = [];
@@ -236,7 +236,8 @@ function startsWhen(raw: RawFile, report: Report): StartsWhen {
   return { kind: "by_hand" };
 }
 
-function buildStation(raw: RawStation, index: number, starts: StartsWhen, report: Report): Station {
+/** `looked`: the station right after is a person, who looks at this station's change before it is pushed. */
+function buildStation(raw: RawStation, index: number, starts: StartsWhen, report: Report, looked: boolean): Station {
   const at: Path = ["stations", index];
   const id = raw.id ?? stationIdFrom(raw.name);
   if (!isStationId(id)) {
@@ -295,7 +296,8 @@ function buildStation(raw: RawStation, index: number, starts: StartsWhen, report
     input: raw.input ?? null,
     output: raw.output ?? null,
     check: raw.check ?? null,
-    draft: raw.draft ?? true,
+    // Left out: a change a person approved first opens ready for review, since GitHub merges no draft. One nobody looked at opens as a draft.
+    draft: raw.draft ?? !looked,
     branch: raw.branch ?? null,
   };
   return station;

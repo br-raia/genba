@@ -649,7 +649,7 @@ describe("lowering a line", () => {
     const { engine, fake } = stage;
     await comeOut(stage, ...range(1, 5));
     await accept(stage);
-    expect(await move(stage, "asks")).toBe("This line now asks before it pushes. A person looks at each change before anything is pushed.");
+    expect(await move(stage, "asks")).toBe("This line now asks before it pushes. A person looks at each change before anything is pushed. The pull request then opens ready for review.");
     expect(levelOf(lineOf(fileText(engine)))).toBe("asks");
     expect(policyOnSensei(fake)).toMatchObject({ approve_before_push: true });
     expect(record(engine).levels?.at(-1)).toMatchObject({ from: "draft", to: "asks", by: "person" });

@@ -13,7 +13,7 @@ import type { LevelChange, OfferRecord } from "../data/state.js";
 import type { KnownLine } from "../engine/context.js";
 import type { Engine } from "../engine/engine.js";
 import { does, levelNow, mayOffer, standing } from "../floor/levels.js";
-import { compile, type Compiled } from "../lines/compile.js";
+import { compile, READS, type Compiled } from "../lines/compile.js";
 import { levelOf, levelText } from "../lines/levels.js";
 import { look, plan, push, type OnSensei } from "../lines/plan.js";
 import { parseLine } from "../lines/schema.js";
@@ -188,7 +188,7 @@ export function changeLevel(engine: Engine, id: string, request: LevelRequest, o
       ctx.folder.write(id, ready.text);
       // To and from the top step Sensei is told nothing: it has the line as one that opens pull requests already.
       const nothingToSend = (to === "merge" || from === "merge") && ready.plan.steps.every((step) => step.action === "keep");
-      pushed = nothingToSend ? { ...pushed, at: now, digest: ready.compiled.digest } : await push(client, ready.compiled, ready.sensei, ctx.have, now);
+      pushed = nothingToSend ? { ...pushed, at: now, digest: ready.compiled.digest, reads: READS } : await push(client, ready.compiled, ready.sensei, ctx.have, now);
     }
     const after = await newestOnSensei(engine, line);
     const numbers = accepted?.numbers ?? standing(ctx, line).numbers;

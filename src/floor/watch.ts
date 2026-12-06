@@ -38,6 +38,8 @@ export interface WatchOptions {
   offer?: (line: string) => void;
   /** On a server: hands the question of a waiting item to the person its line names. */
   hand?: () => Promise<void>;
+  /** Sends a line again that is on and that this Genba reads differently than the one that sent it. It never throws. */
+  reread?: () => Promise<unknown>;
   /**
    * Looks at an item whose change Sensei says was reverted: counts it,
    * and lowers its line when the line may merge. Called each time such an
@@ -83,7 +85,7 @@ const WORKING_A_ROUND = 2;
 
 export class Watcher {
   readonly #ctx: Context;
-  readonly #options: Required<Omit<WatchOptions, "judge" | "offer" | "hand" | "reverted">> & Pick<WatchOptions, "judge" | "offer" | "hand" | "reverted">;
+  readonly #options: Required<Omit<WatchOptions, "judge" | "offer" | "hand" | "reread" | "reverted">> & Pick<WatchOptions, "judge" | "offer" | "hand" | "reread" | "reverted">;
   #timer: NodeJS.Timeout | undefined;
   #running = false;
   #stopped = true;
@@ -131,6 +133,7 @@ export class Watcher {
       judge: options.judge,
       offer: options.offer,
       hand: options.hand,
+      reread: options.reread,
       reverted: options.reverted,
     };
   }
@@ -180,6 +183,8 @@ export class Watcher {
       this.#thereAtOpening ??= new Set(ctx.lines().flatMap((line) => (line.record.pushed ? line.id : [])));
       const opening = this.#round === 1;
       await this.#lists();
+      // With the lists in hand, and before anything is shown: a line reads as changed for no longer than this.
+      await this.#options.reread?.();
       const runs = await client.runs({ limit: 200 });
       if (ctx.have.pull_request_fate === null) {
         ctx.have.pull_request_fate = fateFrom(runs);

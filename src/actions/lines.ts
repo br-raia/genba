@@ -9,15 +9,15 @@ import { isMap, parseDocument } from "yaml";
 import type { Done, LimitsRequest, NewLineRequest, PausedBy, Plan, StopAllResult } from "../shared/api.js";
 import type { Line } from "../shared/lines.js";
 import type { Level } from "../shared/rules.js";
-import type { LineRecord } from "../data/state.js";
+import type { LineRecord, Pushed } from "../data/state.js";
 import type { KnownLine } from "../engine/context.js";
 import type { Engine } from "../engine/engine.js";
 import { pausedOf, startOf } from "../floor/lines.js";
 import { isLive } from "../floor/store.js";
-import type { Compiled } from "../lines/compile.js";
+import { digestsBefore, type Compiled } from "../lines/compile.js";
 import { levelBelowMerge, levelOf } from "../lines/levels.js";
 import { isLineId, lineIdFrom, lineOfAgent, PREFIX } from "../lines/names.js";
-import { look, plan, push, type OnSensei } from "../lines/plan.js";
+import { drift, look, plan, push, type OnSensei } from "../lines/plan.js";
 import { parseLine } from "../lines/schema.js";
 import { isShapeId, shapeText } from "../lines/shapes.js";
 import { notFound, Refusal } from "../refusal.js";
@@ -282,6 +282,58 @@ export async function followFiles(engine: Engine): Promise<{ sent: number; could
     ctx.hub.changed("floor", "settings", "sources");
   }
   return { sent, could_not: couldNot };
+}
+
+/** How often Genba tries to send one line again by itself before it is left to a person. */
+const REREAD_TRIES = 3;
+
+/**
+ * A line that is on, whose file is as it was sent, and that this Genba
+ * reads differently than the Genba that sent it: it is sent again without
+ * asking, since nobody changed anything a person would have to look at.
+ * Only while Sensei has the line as it was sent. A line someone changed
+ * there, a file that changed, and a plan Sensei would not take are left
+ * for a person, as before. Never throws: the line runs on as it was.
+ */
+export async function sendReread(engine: Engine): Promise<number> {
+  const { ctx } = engine;
+  let sent = 0;
+  if (!ctx.client) return sent;
+  const before = (known: KnownLine): boolean => {
+    const pushed = known.record.pushed;
+    if (!known.record.on || !pushed || !known.line || !known.compiled || known.compiled.digest === pushed.digest) return false;
+    return digestsBefore(known.line, ctx.compileFor(known.id, known.line), pushed.reads).includes(pushed.digest);
+  };
+  for (const known of ctx.lines()) {
+    if (!before(known)) continue;
+    const pushed = known.record.pushed as Pushed;
+    if (drift(pushed, pushed.digest, ctx.lists, true, known.parent).state !== "in_sync") continue;
+    const key = `${known.id} ${pushed.digest}`;
+    const tried = ctx.reread.get(key) ?? 0;
+    if (tried >= REREAD_TRIES) continue;
+    ctx.reread.set(key, tried + 1);
+    try {
+      const done = await ctx.turn(known.id, async () => {
+        const ready = await prepare(engine, known.id);
+        // Whatever was done to the line while this waited its turn is looked at again.
+        if (!before(ready.line) || !ready.plan.can_turn_on) return false;
+        const now = ctx.now().toISOString();
+        const again = await push(ctx.must(), ready.compiled, ready.sensei, ctx.have, now);
+        const after = await newestOnSensei(engine, ready.line);
+        ctx.data.changeLine(known.id, (kept) => ({ pushed: again, ...levelSent(kept, ready.line.line, after, now).change }));
+        ctx.data.note(known.id, "reread", "Genba sent the line to Sensei again as it reads the file now. The file did not change.", now);
+        return true;
+      });
+      if (done) sent += 1;
+    } catch {
+      // Sensei did not take it now. A later round tries again, and the line runs on as it was.
+    }
+  }
+  if (sent > 0) {
+    await engine.watcher.refreshLists();
+    ctx.hub.changed("floor", "settings", "sources");
+  }
+  return sent;
 }
 
 /** Says, as a usage event, that a line's file set it to offer merges. */

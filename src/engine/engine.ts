@@ -12,7 +12,7 @@ import { SenseiClient } from "../sensei/client.js";
 import type { Limiter } from "../sensei/limiter.js";
 import { checkKey, findSignIn, looksLikeKey, looksLikeUrl, saveKey } from "../signin/config.js";
 import { considerOffer } from "../actions/levels.js";
-import { followFiles } from "../actions/lines.js";
+import { followFiles, sendReread } from "../actions/lines.js";
 import { seeRevert } from "../actions/merge.js";
 import { judgeLine } from "../actions/stops.js";
 import { GitLines, type LinesRead } from "../lines/git.js";
@@ -86,6 +86,7 @@ export class Engine {
       judge: (line) => judgeLine(this, line),
       offer: (line) => considerOffer(this, line),
       reverted: (item) => seeRevert(this, item),
+      reread: () => sendReread(this),
       ...(options.server ? { hand: () => handOn(this) } : {}),
       ...options.watch,
     });

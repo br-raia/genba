@@ -1443,7 +1443,7 @@ GET /api/lines/bugs-reproduced-first
       {
         "id": "asks",
         "name": "Asks before it pushes",
-        "sentence": "A person looks at each change before anything is pushed.",
+        "sentence": "A person looks at each change before anything is pushed. The pull request then opens ready for review.",
         "at": "now",
         "can": null
       },
@@ -2080,6 +2080,11 @@ GET /api/lines/bugs-reproduced-first/level/plan?to=draft
       "sentence": "Sensei will save a new version of the line.",
       "changes": [
         {
+          "what": "steps.fix.policy.draft",
+          "from": "false",
+          "to": "true"
+        },
+        {
           "what": "steps.fix.policy.approve_before_push",
           "from": "true",
           "to": null
@@ -2137,7 +2142,7 @@ POST /api/lines/bugs-reproduced-first/level
 ```
 
 ```json
-{"ok": true, "sentence": "This line now asks before it pushes. A person looks at each change before anything is pushed."}
+{"ok": true, "sentence": "This line now asks before it pushes. A person looks at each change before anything is pushed. The pull request then opens ready for review."}
 ```
 
 Going up without an offer is refused with 409:

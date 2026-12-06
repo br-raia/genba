@@ -72,7 +72,7 @@
             "question": "$reproduce.output.question"
           },
           "policy": {
-            "draft": true,
+            "draft": false,
             "closes": "$input.issue.number",
             "approve_before_push": true
           }
@@ -124,5 +124,5 @@
     }
   ],
   "notes": [],
-  "digest": "c8d3ef3ef9a6fff7"
+  "digest": "ea93a8630501e21c"
 }

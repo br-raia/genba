@@ -100,6 +100,8 @@ export class Context {
   stale: string | null = null;
   /** Lines Genba is trying to stop, where Sensei has not taken the pause yet: the line, and what Sensei said. */
   readonly stopping = new Map<string, string>();
+  /** Lines Genba tried to send again by itself, as it was sent and how often: it tries a few times, then leaves it to a person. */
+  readonly reread = new Map<string, number>();
 
   /** For each line: what is being done to it now, so the next thing waits its turn. */
   #turns = new Map<string, Promise<unknown>>();

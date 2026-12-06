@@ -160,6 +160,31 @@ export function compile(line: Line, sensei: CompileFor): Compiled {
   };
 }
 
+/**
+ * How this Genba reads a line's file, kept with what was sent. 2: `draft`
+ * left out means ready for review when a person approves the change first.
+ * A line sent by a Genba from before that has no number.
+ */
+export const READS = 2;
+
+/**
+ * The digests this file had when a Genba from before read it: then a pull
+ * request opened as a draft unless the file said `draft: false`, also
+ * where a person approved the change first. A line that was sent with one
+ * of these has the file it was sent with, and what moved is how Genba
+ * reads it: that is Genba's to send again, not a person's change to look
+ * at. `reads` is how the Genba that sent it read: one that read as this
+ * one does sent what the file said, so a difference is the file's.
+ */
+export function digestsBefore(line: Line, sensei: CompileFor, reads: number | undefined): string[] {
+  if (reads !== undefined && reads >= READS) return [];
+  const first = line.stations.find((station): station is AgentStation => station.kind === "agent" && station.changes_repo);
+  const looked = first !== undefined && line.stations[line.stations.indexOf(first) + 1]?.kind === "person";
+  if (!first || first.draft || !looked) return [];
+  const drafted = { ...line, stations: line.stations.map((station) => (station === first ? { ...first, draft: true } : station)) };
+  return [compile(drafted, sensei).digest];
+}
+
 /** A step as it is with nobody asked. */
 function unasked(step: LineStep): LineStep {
   if (step.policy?.asks === undefined) return step;

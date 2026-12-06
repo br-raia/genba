@@ -33,7 +33,10 @@ export interface AgentStation {
   output: Record<string, FieldType> | null;
   /** The command that tests a change. Only on a station that changes the repository. */
   check: string | null;
-  /** Whether the pull request opens as a draft. Only on a station that changes the repository. */
+  /**
+   * Whether the pull request opens as a draft. Only on a station that changes the repository.
+   * When the file does not say: ready for review if the station right after is a person, a draft otherwise.
+   */
   draft: boolean;
   /** A fixed branch. Only on a line that starts on a schedule. */
   branch: string | null;

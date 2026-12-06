@@ -69,7 +69,7 @@
             "question": "$triage.output.question"
           },
           "policy": {
-            "draft": true,
+            "draft": false,
             "closes": "$input.issue.number",
             "approve_before_push": true
           }
@@ -121,5 +121,5 @@
     }
   ],
   "notes": [],
-  "digest": "a7c84620078560c6"
+  "digest": "f5e1ba37fa9c4d69"
 }
