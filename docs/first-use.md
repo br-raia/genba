@@ -145,7 +145,7 @@ Where a line is, and what the path says there:
 | It waits for you | "#471 is waiting for you." | Look at #471 |
 | It waits for someone else | "#471 is waiting for (name)." | none, with a link to the issue |
 | The first issues all stopped | "#471 was stopped at Triage." | See why |
-| The first pull request is open | "(name) opened its first pull request: #501." | Open it on GitHub |
+| The first pull request is open | "(name) opened its first pull request: #501." For a draft: "(name) opened its first pull request as a draft: #501." | Open it on GitHub |
 
 A step that was skipped says so: a line turned on without a try shows under "Try it" the words "Skipped: it was turned on without a try."
 
@@ -217,7 +217,7 @@ The page is the issue's story.
 3. **What was asked.** The issue's number and title, with the link to it on GitHub.
 4. **What was done.** The route through the line's steps as a picture, then step by step in words.
 5. **The proof.** What was checked, what Sensei was not sure of, and the change with its files.
-6. **What happens after.** For an open pull request: its number, the link to GitHub, and what is left ("What is left is yours: read it and merge it on GitHub. The issue closes then."). For an issue of a try: that it was a rehearsal, the way back to its try, and the next step of the path. For a change a person said no to, while the line is on: "If that was not meant, give the line this issue again. Sensei starts over."
+6. **What happens after.** For an open pull request: its number, the link to GitHub, and what is left ("What is left is yours: read it and merge it on GitHub. The issue closes then."). A pull request that opened as a draft says so, and what is left starts with marking it ready ("What is left is yours: read it, press Ready for review on GitHub, then merge it. The issue closes then."), because GitHub merges no draft. For an issue of a try: that it was a rehearsal, the way back to its try, and the next step of the path. For a change a person said no to, while the line is on: "If that was not meant, give the line this issue again. Sensei starts over."
 
 In the moment between a no and Sensei ending the issue, the headline is "A person said no. Sensei is stopping it." with "Nothing was opened. There is nothing to do." An issue that was cancelled shows the step it was at as cancelled, not as working, also while that step has not said yet that it stopped.
 

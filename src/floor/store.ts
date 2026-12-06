@@ -54,6 +54,8 @@ export interface Item {
   steps: [id: string, status: string][];
   why: string | null;
   pr_url: string | null;
+  /** Whether its pull request opened as a draft. Kept on the item, so it holds when the detail is let go. Null: its stations were not read. */
+  draft: boolean | null;
   pull: PullRequest | null;
   /** The latest allowance of a merge, as Sensei says it. Null: none, or this Sensei has no merging. */
   merge: Merge | null;
@@ -315,6 +317,7 @@ export class FloorStore {
       steps: read.steps,
       why: before?.detail?.why ?? read.why,
       pr_url: read.pr_url ?? before?.pr_url ?? null,
+      draft: before?.draft ?? null,
       // A Sensei that leaves the key out of one answer has not said the pull request is gone.
       pull: pullOf(run) ?? ("pull_request" in run ? null : (before?.pull ?? null)),
       // The same holds for the two keys of merging: left out of one answer is not taken back.
@@ -351,6 +354,7 @@ export class FloorStore {
     item.detail = detail;
     item.detail_print = item.fingerprint;
     item.pr_url = detail.pr_url ?? item.pr_url;
+    item.draft = detail.draft ?? item.draft;
     if (detail.why) item.why = detail.why;
     item.corrected = detail.corrected;
     if (detail.rejected && item.state === "failed") {

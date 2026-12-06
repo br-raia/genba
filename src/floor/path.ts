@@ -10,10 +10,10 @@
 import type { GoTo, HomeWork, PathAction, PathResponse, PathRow, PathStep, PathView } from "../shared/api.js";
 import type { TryRecord } from "../data/state.js";
 import type { Context, KnownLine } from "../engine/context.js";
-import { stepNow, tryOf } from "./items.js";
+import { draftLeft, stepNow, tryOf } from "./items.js";
 import { count, pausedOf, sourceOf } from "./lines.js";
 import { mayAnswer, waitsView, whoWord } from "./people.js";
-import { cut, pullRequestView } from "./read.js";
+import { cut, DRAFT_LEFT, pullRequestView } from "./read.js";
 import { brief, type Item } from "./store.js";
 import { lastTry, triedWords, tryTally, type TryTally } from "./tries.js";
 
@@ -111,7 +111,7 @@ function placeOf(ctx: Context, way: Way): Place {
 
   if (way.result && way.first) {
     const item = way.first;
-    const pull = pullRequestView(item.pr_url, ctx.have.pull_request_fate === true ? (item.pull ?? undefined) : undefined, item.outcome);
+    const pull = pullRequestView(item.pr_url, ctx.have.pull_request_fate === true ? (item.pull ?? undefined) : undefined, item.outcome, draftLeft(ctx, item));
     const ref = brief(item).ref;
     const starts = source.kind === "github" && source.label ? `put the label ${source.label} on an issue, or start one from the line's page` : "start an issue from the line's page";
     const after = [
@@ -122,10 +122,10 @@ function placeOf(ctx: Context, way: Way): Place {
       return { at: "done", headline: `${name} finished its first issue: ${ref}.`, means: "This line opens no pull request. Its result is on the issue's page.", action: go(`Open ${ref}`, "Opens the issue with what each step did.", { page: "item", id: item.id }), second: null, next: `${name} finished its first issue.`, item: null, pull: null, after };
     }
     const number = pull.number !== null ? ` #${pull.number}` : "";
-    const left = pull.fate === "merged" ? "It is merged. Nothing is left to do." : pull.fate === "closed" ? "It was closed without merging." : "What is left is yours: read it and merge it on GitHub. The issue closes then.";
+    const left = pull.fate === "merged" ? "It is merged. Nothing is left to do." : pull.fate === "closed" ? "It was closed without merging." : pull.draft ? DRAFT_LEFT : "What is left is yours: read it and merge it on GitHub. The issue closes then.";
     return {
       at: "done",
-      headline: `${name} opened its first pull request:${number || " it is on GitHub"}.`,
+      headline: `${name} opened its first pull request${pull.draft ? " as a draft" : ""}:${number || " it is on GitHub"}.`,
       means: left,
       action: go("Open it on GitHub", "Opens the pull request on GitHub.", { page: "url", url: pull.url }),
       second: go(`See what was done on ${ref}`, "Opens the issue with what each step did and the proof.", { page: "item", id: item.id }),

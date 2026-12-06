@@ -52,7 +52,7 @@ function listen(address: string): { text: () => string; stop: () => void } {
 
 describe.each<[string, Partial<Parts>]>([
   ["a Sensei with every part", {}],
-  ["Sensei as built today, with parts A and B", { me: false, pull_request: false, client_events: false, people: false }],
+  ["Sensei as built today, with parts A and B", { me: false, pull_request: false, client_events: false, people: false, title_policy: false }],
 ])("Genba from end to end on %s", (_name, parts) => {
   it("makes a line, turns it on, sends items, answers one, pauses, and stops all lines", async () => {
     const printed: string[] = [];
@@ -205,7 +205,10 @@ describe.each<[string, Partial<Parts>]>([
     const out = await item(idOf("#481"));
     expect(out.state).toBe("out");
     expect(out.pull_request).toMatchObject(full ? { state: "open", number: 485 } : { state: "not_known" });
-    expect([...fake.world.pulls.values()]).toMatchObject([{ where: "acme/app", draft: true, closes: 481 }]);
+    expect([...fake.world.pulls.values()]).toMatchObject([{ where: "acme/app", draft: false, closes: 481 }]);
+    // It is called what the issue is called, where Sensei takes a title. A Sensei from before gives it its own, and the line works as it did.
+    expect([...fake.world.pulls.values()][0].title).toBe(parts.title_policy === false ? null : `${PRIVATE.title} 481`);
+    expect(engine.ctx.noTitle).toBe(parts.title_policy === false);
     expect(await line()).toMatchObject({ state: "needs_person", on_the_line: 1, out_today: 1, sentence: full ? "#483 waits for Dara Okafor at Review." : "#483 waits for you at Review." });
     expect((await ok("GET", "/api/session")).needs_you).toBe(full ? 0 : 1);
     expect((await line()).week.at(-1)).toBe(1);

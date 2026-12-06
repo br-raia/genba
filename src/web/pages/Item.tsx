@@ -102,7 +102,7 @@ function NowCard({ item, pressed, onCancel }: { item: ItemDetail; pressed: Press
   // Opening the pull request is the main thing only while reading and merging it on GitHub is what is left.
   // Where a merge is allowed here the card below has the main button, and once it is merged or closed nothing is.
   const mainPull = mainIsPull(item);
-  const pill = storyPill(item, tone, storyWord(item.state, item.try, item.pull_request !== null));
+  const pill = storyPill(item, tone, storyWord(item.state, item.try, item.pull_request !== null, item.pull_request?.draft === true));
   return (
     <section className={`card story${asked ? " ask" : item.state === "failed" || item.state === "sent_back" ? " badc" : ""}`} data-now={item.state} aria-label="Where this issue stands">
       <div className="sw">

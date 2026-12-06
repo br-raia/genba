@@ -12,7 +12,7 @@ import type { Have } from "../sensei/abilities.js";
 import type { SenseiClient } from "../sensei/client.js";
 import type { Agent, Definition, Rule, RuleSpec, Source } from "../sensei/types.js";
 import { Refusal } from "../refusal.js";
-import { baseOf, type Compiled } from "./compile.js";
+import { baseOf, READS, type Compiled } from "./compile.js";
 
 /** What Sensei has of one line, as far as it was read. */
 export interface OnSensei {
@@ -280,6 +280,7 @@ export async function push(
     request: compiled.request,
     takes_issue: compiled.takes_issue,
     ...(compiled.asks ? { asks: compiled.asks, base: baseOf(compiled) } : {}),
+    reads: READS,
   };
 }
 

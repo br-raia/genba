@@ -50,7 +50,7 @@
             "question": "$triage.output.question"
           },
           "policy": {
-            "draft": true,
+            "draft": false,
             "approve_before_push": true
           }
         }
@@ -92,5 +92,5 @@
     }
   ],
   "notes": [],
-  "digest": "4cf1ba33ddf550e3"
+  "digest": "8935faec867fca58"
 }

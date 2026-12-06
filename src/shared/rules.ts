@@ -49,8 +49,8 @@ export const LEVEL_WORDS: Record<Level, LevelWords> = {
   asks: {
     id: "asks",
     name: "Asks before it pushes",
-    sentence: "A person looks at each change before anything is pushed.",
-    on_sensei: "The step that changes the repository waits for a yes before it pushes.",
+    sentence: "A person looks at each change before anything is pushed. The pull request then opens ready for review.",
+    on_sensei: "The step that changes the repository waits for a yes before it pushes, and its pull request opens ready for review.",
   },
   draft: {
     id: "draft",

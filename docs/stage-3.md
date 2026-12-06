@@ -90,9 +90,37 @@ says, so there is no new key.
 | Level | On the page | In the file | On Sensei |
 | --- | --- | --- | --- |
 | `proposes` | Only proposes | `may: propose_only` | the request's `dry_run: true` |
-| `asks` | Asks before it pushes | a person station after the station that changes the repository | that step's `approve_before_push: true` |
+| `asks` | Asks before it pushes | a person station after the station that changes the repository | that step's `approve_before_push: true`, and `draft: false` unless the file says `draft: true` |
 | `draft` | Opens a draft pull request | no person station, `draft: true` | the step's `draft: true` |
 | `opens` | Opens a pull request | no person station, `draft: false` | the step's `draft: false` |
+
+A file that leaves `draft` out is read by who looks first. When the station
+right after the one that opens the pull request is a person, that person
+approves the change before it is pushed, so the pull request opens ready for
+review: GitHub merges no draft. When nobody looks first it opens as a draft.
+`draft: true` or `draft: false` written in the file is obeyed. With two
+stations that change the repository the first one opens the pull request, and
+the person a line at `asks` has comes after the last. The first change is
+pushed unseen, so its pull request opens as a draft unless the file says
+`draft: false` or has a person right after the first station too. Lowering a
+line to `asks` takes out the `draft` a higher level wrote, when the line has
+one station that changes the repository.
+
+A line that is on and whose file did not change is sent to Sensei again by
+Genba itself when a newer Genba reads the same file differently, as it does
+here. Genba does that once, on its next round, only while Sensei has the line
+as Genba last sent it. Nobody has to turn the line on again.
+
+On a line that takes an issue, the step that opens the pull request also
+carries `closes: $input.issue.number` and `title: $input.issue.title`: the
+pull request closes the issue, and it and its commit are called what the issue
+is called. A Sensei from before `title` refuses a line that has the key.
+Genba then sends the line once more without it, and leaves it out while the
+server runs. Nothing of that is shown, and the pull request has the title
+Sensei gives it by itself. Started again on a Sensei that has the key since,
+Genba sends a line that is on with it on its next round. An issue started by
+hand on a Sensei that cannot read the repository is handed on by its number
+alone, so there is no title to give and the pull request has Sensei's.
 
 Of the three keys of Sensei's step policy, Genba writes two:
 `approve_before_push` and `draft`. It never writes `open_pr`, so Sensei opens

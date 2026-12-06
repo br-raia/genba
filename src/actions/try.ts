@@ -11,12 +11,12 @@ import { count, money } from "../floor/lines.js";
 import { tryView } from "../floor/pages.js";
 import type { Pushed } from "../data/state.js";
 import { baseOf, type Compiled } from "../lines/compile.js";
-import { look, push } from "../lines/plan.js";
+import { look } from "../lines/plan.js";
 import { SHAPES } from "../lines/shapes.js";
 import { notFound, Refusal } from "../refusal.js";
 import { toProblem } from "../sensei/errors.js";
 import { issueInput } from "./items.js";
-import { freshPeople, mustLine } from "./lines.js";
+import { freshPeople, mustLine, sendLine } from "./lines.js";
 
 /** Sensei's own limit for an item when a line sets none. */
 const SENSEI_ITEM_USD = 5;
@@ -82,7 +82,7 @@ export async function tryLine(engine: Engine, id: string, request: TryRequest): 
   if (line.record.on && line.record.pushed?.digest !== compiled.digest) throw changed(line.record.pushed, compiled);
   const now = ctx.now().toISOString();
   const sensei = await look(client, compiled, ctx.have);
-  const saved = await push(client, compiled, sensei, ctx.have, now, false);
+  const saved = await sendLine(engine, id, compiled, sensei, now, false);
   if (!line.record.on) ctx.data.setLine(id, { pushed: saved, on: false });
   // The stations are on Sensei now. Read the lists again, or the line would look as if part of it were gone.
   await engine.watcher.refreshLists();

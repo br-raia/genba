@@ -1474,7 +1474,7 @@ GET /api/lines/bugs-reproduced-first
       {
         "id": "asks",
         "name": "Asks before it pushes",
-        "sentence": "A person looks at each change before anything is pushed.",
+        "sentence": "A person looks at each change before anything is pushed. The pull request then opens ready for review.",
         "at": "now",
         "can": null
       },
@@ -2111,6 +2111,11 @@ GET /api/lines/bugs-reproduced-first/level/plan?to=draft
       "sentence": "Sensei will save a new version of the line.",
       "changes": [
         {
+          "what": "steps.fix.policy.draft",
+          "from": "false",
+          "to": "true"
+        },
+        {
           "what": "steps.fix.policy.approve_before_push",
           "from": "true",
           "to": null
@@ -2168,7 +2173,7 @@ POST /api/lines/bugs-reproduced-first/level
 ```
 
 ```json
-{"ok": true, "sentence": "This line now asks before it pushes. A person looks at each change before anything is pushed."}
+{"ok": true, "sentence": "This line now asks before it pushes. A person looks at each change before anything is pushed. The pull request then opens ready for review."}
 ```
 
 Going up without an offer is refused with 409:
@@ -2738,7 +2743,7 @@ GET /api/items/00000000-0000-4000-8000-000000000006
 }
 ```
 
-An item that came out. `pull_request.state` is `open`, `merged`, `closed`, `missing` or `not_known`. `checks` is `none`, `pending`, `passed`, `failing`, `failed` or `not_known`. A word Genba does not know in either is given as `not_known`. `fate` is the two read together (`open`, `checks_failing`, `merged`, `closed`, `missing`, `not_known`), `word` says it beside its picture, and `read_at` is when Sensei last read the pull request from GitHub:
+An item that came out. `pull_request.state` is `open`, `merged`, `closed`, `missing` or `not_known`. `checks` is `none`, `pending`, `passed`, `failing`, `failed` or `not_known`. A word Genba does not know in either is given as `not_known`. `fate` is the two read together (`open`, `checks_failing`, `merged`, `closed`, `missing`, `not_known`), `word` says it beside its picture, and `read_at` is when Sensei last read the pull request from GitHub. `draft` is `true` for a pull request that opened as a draft and is not merged or closed: GitHub merges no draft, so the page then says "It opened draft pull request #485." and "What is left is yours: read it, press Ready for review on GitHub, then merge it. The issue closes then." It is `null` when Genba has not read how the pull request opened, and where its merge is offered in Genba, since Sensei marks it ready then. Genba reads it from the step that opened the pull request. Sensei does not say whether a person marked it ready since:
 
 ```
 GET /api/items/00000000-0000-4000-8000-000000000006
@@ -2844,7 +2849,8 @@ GET /api/items/00000000-0000-4000-8000-000000000006
     "merged_at": null,
     "closed_at": null,
     "read_at": "2026-12-04T10:08:15.000Z",
-    "sentence": "The pull request is open."
+    "sentence": "The pull request is open.",
+    "draft": false
   },
   "outcome": null,
   "on_sensei": "https://sensei.demo.invalid/sensei/runs/00000000-0000-4000-8000-000000000006",
@@ -2971,7 +2977,8 @@ GET /api/items/00000000-0000-4000-8000-000000000006
   "merged_at": "2026-12-04T17:23:00.979Z",
   "closed_at": null,
   "read_at": "2026-12-04T18:18:34.594Z",
-  "sentence": "The pull request was merged."
+  "sentence": "The pull request was merged.",
+  "draft": false
 }
 ```
 
@@ -2986,7 +2993,8 @@ GET /api/items/00000000-0000-4000-8000-000000000006
   "merged_at": null,
   "closed_at": "2026-12-02T04:04:45.218Z",
   "read_at": "2026-12-04T16:06:34.594Z",
-  "sentence": "The pull request was closed without merging."
+  "sentence": "The pull request was closed without merging.",
+  "draft": false
 }
 ```
 
@@ -3001,7 +3009,8 @@ GET /api/items/00000000-0000-4000-8000-000000000006
   "merged_at": null,
   "closed_at": null,
   "read_at": "2026-12-04T16:06:34.594Z",
-  "sentence": "The pull request is open and its checks fail."
+  "sentence": "The pull request is open and its checks fail.",
+  "draft": false
 }
 ```
 

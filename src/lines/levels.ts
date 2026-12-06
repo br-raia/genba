@@ -38,6 +38,9 @@ export function levelBelowMerge(line: Line | null | undefined): Level | null {
  * of changes: `may`, the person stations, and `draft` of the first station
  * that changes the repository. Comments and everything else stay. For the
  * top step only `may` changes.
+ *
+ * `draft` left out of a file is read by who looks first: ready for review
+ * when the station right after is a person, a draft when nobody looks.
  */
 export function levelText(text: string, to: Level): string {
   const doc = parseDocument(text);
@@ -62,6 +65,10 @@ export function levelText(text: string, to: Level): string {
     for (let n = 2; ids.has(stationIdFrom(name)); n++) name = `Review ${n}`;
     const after = stations.items.indexOf(changes[changes.length - 1]);
     stations.items.splice(after + 1, 0, doc.createNode({ name, person: true }));
+    // The person now looks at the change of the station that opens the pull request, so what a step without one
+    // wrote about `draft` goes: left out, a change a person approved opens ready for review. With two stations
+    // that change the repository the first still pushes unseen, so its `draft` stays as it is written.
+    if (changes.length === 1) changes[0].delete("draft");
   }
   return doc.toString({ lineWidth: 0 });
 }

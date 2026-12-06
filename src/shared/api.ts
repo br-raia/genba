@@ -256,6 +256,14 @@ export interface PullRequestView {
   /** When Sensei last read it from GitHub. Null when it does not say. */
   read_at: string | null;
   sentence: string;
+  /**
+   * True: it opened as a draft that a person marks ready for review on
+   * GitHub before it can be merged, and it is not merged or closed. False:
+   * it opened ready, or is no longer open. Null: Genba has not read how it
+   * opened, or its merge is offered here and Sensei marks it ready. Sensei
+   * does not say whether a person marked it ready since it opened.
+   */
+  draft: boolean | null;
 }
 
 /** Where the merge of a pull request stands. `none`: nobody allowed it yet. `not_known`: Sensei says a word this Genba does not know. */

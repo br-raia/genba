@@ -236,6 +236,8 @@ describe("How Genba tells whether Sensei asks by itself", () => {
     expect((await detect(clientFor(fake))).asks_policy).toBe(true);
 
     fake.world.parts.asks_policy = false;
+    // A Sensei from before `asks` is from before `title` too.
+    fake.world.parts.title_policy = false;
     const old = call(fake, "POST", "/v1/agents/check", { definition: { steps: [{ id: "one", agent: "nobody-saved", input: {}, policy: { asks: "00000000-0000-4000-8000-000000000000" } }] } });
     expect(old.body).toMatchObject({ ok: false, error: "steps[0].policy: unknown key 'asks'. Known: draft, closes, branch, pr, approve_before_push, open_pr" });
     expect((await detect(clientFor(fake))).asks_policy).toBe(false);

@@ -38,7 +38,7 @@ describe("the fake Sensei runs a compiled line", () => {
     expect(run.waiting_for).toBe("step");
     const build = run.steps?.find((step) => step.step === "build");
     expect(build?.waiting_for).toBe("approval");
-    expect(build?.policy).toMatchObject({ draft: true, closes: 1, approve_before_push: true });
+    expect(build?.policy).toMatchObject({ draft: false, closes: 1, approve_before_push: true });
 
     await client.answer(run.id, "approve");
     fake.advance(5);

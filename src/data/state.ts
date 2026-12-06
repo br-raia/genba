@@ -39,6 +39,8 @@ export interface Pushed {
   asks?: Record<string, string>;
   /** The digest with nobody asked. Left out when nobody is: it is the digest then. */
   base?: string;
+  /** How the Genba that sent this read the file: `READS`. Left out by a Genba from before there was more than one way. */
+  reads?: number;
 }
 
 /** One time a line stopped itself. */
