@@ -147,9 +147,9 @@ Where a line is, and what the path says there:
 | The first issues all stopped | "#471 was stopped at Triage." | See why |
 | The first pull request is open | "(name) opened its first pull request: #501." | Open it on GitHub |
 
-A step that was skipped says so: a line turned on without a try shows "Try it: skipped".
+A step that was skipped says so: a line turned on without a try shows under "Try it" the words "Skipped: it was turned on without a try."
 
-**Which line the path is about.** A line is in setup until one of its issues has a pull request (or, on a line that changes no repository, until one is done). Home shows the whole path for one line: the one that moved last. Up to three more are one row each ("Bugs, reproduced first: next, turn it on"), and the rest are counted. A team with a hundred lines that all have work behind them sees no path at all.
+**Which line the path is about.** A line is in setup until one of its issues has a pull request (or, on a line that changes no repository, until one is done). Home shows the whole path for one line: the one that moved last. Up to three more are one row each (the line's name, then "Next: turn on Bugs, reproduced first." and the link "Go on"), and the rest are counted. A team with a hundred lines that all have work behind them sees no path at all.
 
 **When it goes away.** The finished path stays on Home for a day after the first pull request, with what is left for the person and two sentences on how to use the line from now on. A person can close it sooner. Closing it and hiding the strip are kept in the browser, so hiding it for yourself hides it for nobody else.
 
@@ -202,7 +202,7 @@ Genba reads a working issue's steps again every few seconds while a page is open
 When it ends:
 
 - The pill above the headline says how it went, and has the colour of that: "A try: all worked" in green, "A try: 2 of 3 worked" in amber, "A try: none worked" in red, "A try: cancelled" in grey. A try that ended is not a success by ending.
-- The verdict: "It worked on 3 of 3 issues." What it means: "For each, Sensei made the change and the tests pass." What it did not do: "Nothing changed on GitHub. No pull request was opened and the issues are as they were. A try is a rehearsal."
+- The verdict: "It worked on 3 of 3 issues." What it means: "For each, Sensei made a change that passed the line's checks." What it did not do: "Nothing changed on GitHub. No pull request was opened and the issues are as they were. A try is a rehearsal."
 - The one next step, with what it does: "Turn the line on. From then on Sensei works for real on each issue you give it, and asks you before it opens a pull request."
 - Each card: what Sensei did in a sentence or two, the files, the proof from the step that made the change ("214 tests pass"), and "Open this issue's story".
 
@@ -217,7 +217,7 @@ The page is the issue's story.
 3. **What was asked.** The issue's number and title, with the link to it on GitHub.
 4. **What was done.** The route through the line's steps as a picture, then step by step in words.
 5. **The proof.** What was checked, what Sensei was not sure of, and the change with its files.
-6. **What happens after.** For an open pull request: its number, the link to GitHub, and what is left ("Merge it on GitHub. The issue closes then."). For an issue of a try: that it was a rehearsal, the way back to its try, and the next step of the path. For a change a person said no to, while the line is on: "If that was not meant, give the line this issue again. Sensei starts over."
+6. **What happens after.** For an open pull request: its number, the link to GitHub, and what is left ("What is left is yours: read it and merge it on GitHub. The issue closes then."). For an issue of a try: that it was a rehearsal, the way back to its try, and the next step of the path. For a change a person said no to, while the line is on: "If that was not meant, give the line this issue again. Sensei starts over."
 
 In the moment between a no and Sensei ending the issue, the headline is "A person said no. Sensei is stopping it." with "Nothing was opened. There is nothing to do." An issue that was cancelled shows the step it was at as cancelled, not as working, also while that step has not said yet that it stopped.
 
