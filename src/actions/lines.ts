@@ -102,7 +102,7 @@ function askedBy(engine: Engine, id: unknown): string | undefined {
   const people = ctx.people?.all;
   const person = typeof id === "string" ? people?.find((one) => one.id === id) : undefined;
   if (!person) throw new Refusal("bad_asks", "Genba does not have that person among the project's people. Pick who is asked again.");
-  if (!person.can_answer) throw new Refusal("bad_asks", `${person.name ?? "That person"} cannot answer items on Sensei. Pick someone who can.`);
+  if (!person.can_answer) throw new Refusal("bad_asks", `${person.name ?? "That person"} cannot answer a line's questions on Sensei. Pick someone who can.`);
   const sameName = person.name === null ? 0 : (people ?? []).filter((one) => one.name !== null && one.name.trim().toLowerCase() === (person.name as string).trim().toLowerCase()).length;
   return sameName === 1 ? (person.name as string) : person.id;
 }
@@ -217,7 +217,7 @@ export async function turnOn(engine: Engine, id: string, digest: unknown): Promi
   let sent: ReturnType<typeof levelSent> | null = null;
   ctx.data.changeLine(id, (kept) => {
     sent = levelSent(kept, ready.line.line, after, now);
-    return { pushed, on: true, paused: null, failures_after: after, ...sent.change };
+    return { pushed, on: true, was_on: true, paused: null, failures_after: after, ...sent.change };
   });
   toldMerge(engine, id, pushed.rule_id, sent);
   const made = (action: string): number => ready.plan.steps.filter((step) => step.action === action).length;
@@ -235,7 +235,7 @@ export async function turnOn(engine: Engine, id: string, digest: unknown): Promi
       ? `It starts when an issue of ${pushed.start.repo} gets the label ${pushed.start.rule.when.label}.`
       : pushed.start.kind === "schedule"
         ? `It starts ${pushed.start.schedule.when}.`
-        : "It starts when you send it an item.";
+        : "It starts when you give it an issue.";
   return { ok: true, sentence: `The line is on. ${how}` };
 }
 
@@ -308,13 +308,14 @@ export async function turnOff(engine: Engine, id: string): Promise<Done> {
   if (schedule) await client.removeSchedule(schedule.id);
   const now = ctx.now().toISOString();
   ctx.stopping.delete(id);
-  ctx.data.setLine(id, { pushed: { ...pushed, rule_id: null, schedule_id: null, schedule_cron: null }, on: false, paused: null });
+  // Only a line that was on is turned off. A line turned on before Genba wrote that down has it written down here.
+  ctx.data.setLine(id, { pushed: { ...pushed, rule_id: null, schedule_id: null, schedule_cron: null }, on: false, paused: null, ...(line.record.on ? { was_on: true } : {}) });
   ctx.data.note(id, "turned_off", "The line was turned off.", now);
   ctx.telemetry.record("line.turned_off", { line: id });
   await engine.watcher.refreshLists();
   ctx.hub.changed("floor", "settings", "sources", `line:${id}`);
   const working = ctx.store.live(id).length;
-  return { ok: true, sentence: working > 0 ? `The line is off. ${working === 1 ? "1 item already at work finishes" : `${working} items already at work finish`}.` : "The line is off. Nothing starts it." };
+  return { ok: true, sentence: working > 0 ? `The line is off. ${working === 1 ? "The 1 issue being worked on finishes" : `The ${working} issues being worked on finish`}.` : "The line is off. Nothing starts it." };
 }
 
 // ---------------------------------------------------------------- pause and resume
@@ -349,7 +350,7 @@ export function pauseLine(engine: Engine, id: string, by: PausedBy = "person", w
       ok: true,
       sentence:
         keptOn === "sensei"
-          ? "The line is paused on Sensei. It stays paused when Genba is closed. Items already at work finish."
+          ? "The line is paused on Sensei. It stays paused when Genba is closed. Issues being worked on finish."
           : "The line is paused here. It starts by hand, so Genba sends it nothing until you resume it.",
     };
   });
@@ -454,7 +455,7 @@ export async function stopAll(engine: Engine): Promise<StopAllResult> {
     paused.length === 0 ? "No line was running" : paused.length === 1 ? "1 line was paused" : `${paused.length} lines were paused`,
     couldNot.length > 0 ? `${couldNot.length} could not be paused` : "",
   ].filter(Boolean);
-  const rest = working > 0 ? ` ${working === 1 ? "1 item already at work finishes" : `${working} items already at work finish`}.` : "";
+  const rest = working > 0 ? ` ${working === 1 ? "The 1 issue being worked on finishes" : `The ${working} issues being worked on finish`}.` : "";
   return { ok: true, sentence: `${parts.join(", and ")}.${rest}`, paused, could_not: couldNot, still_working: working };
 }
 

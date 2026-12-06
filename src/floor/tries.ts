@@ -3,7 +3,7 @@
  * it has ended what it found, what it did not do, and the one thing to do
  * next. Built on demand from the store. Nothing here calls Sensei.
  */
-import type { ItemStation, PathAction, StationRunState, TryItem, TryStep, TryView } from "../shared/api.js";
+import type { ItemStation, PathAction, StationRunState, TryItem, TryRow, TryStep, TryView } from "../shared/api.js";
 import type { TryRecord } from "../data/state.js";
 import type { Context, KnownLine } from "../engine/context.js";
 import { outlineStations } from "./items.js";
@@ -59,6 +59,18 @@ export function triedWords(tally: TryTally): string {
   if (!tally.done) return `A try is running on ${count(tally.issues, "issue")}.`;
   if (tally.issues === 1) return tally.worked === 1 ? "Tried on 1 issue: it worked." : "Tried on 1 issue: it did not work.";
   return `Tried on ${tally.issues} issues: ${tally.worked === 0 ? "none" : tally.worked} of ${tally.issues} worked.`;
+}
+
+/** The tries Genba keeps, newest first: of one line, or of all. */
+export function triesOf(ctx: Context, line?: string): TryRow[] {
+  return ctx.data
+    .tries()
+    .filter((one) => !line || one.line === line)
+    .sort((a, b) => b.at.localeCompare(a.at))
+    .map((one) => {
+      const tally = tryTally(ctx, one);
+      return { id: one.id, line: one.line, line_name: ctx.line(one.line)?.name ?? one.line, at: one.at, said: triedWords(tally), running: !tally.done, worked: tally.worked, issues: tally.issues };
+    });
 }
 
 const STEP_WORDS: Record<StationRunState, string> = {

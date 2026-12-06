@@ -141,7 +141,7 @@ describe("the pressure tests of a line from a sentence", () => {
 
     const cannot = lineOf(await draftOf(admin, fake, asking("Noor Haddad")));
     expect(cannot.asks).toBeNull();
-    expect(notesOf(cannot, "asks")).toEqual(["Noor Haddad cannot answer items on Sensei. Pick someone who can."]);
+    expect(notesOf(cannot, "asks")).toEqual(["Noor Haddad cannot answer a line's questions on Sensei. Pick someone who can."]);
 
     const two = lineOf(await draftOf(admin, fake, asking("Alex Kim")));
     expect(two.asks).toBeNull();
@@ -167,7 +167,7 @@ describe("the pressure tests of a line from a sentence", () => {
       ["00000000-0000-4000-8000-00000000dead", "Genba does not have that person among the project's people. Pick who is asked again."],
       ["Dara Okafor", "Genba does not have that person among the project's people. Pick who is asked again."],
       [{ id: dara }, "Genba does not have that person among the project's people. Pick who is asked again."],
-      [noor, "Noor Haddad cannot answer items on Sensei. Pick someone who can."],
+      [noor, "Noor Haddad cannot answer a line's questions on Sensei. Pick someone who can."],
     ] as const) {
       const refused = await admin.api("POST", "/api/lines", request(who, "Refused"));
       expect(refused.status).toBe(400);
@@ -694,7 +694,7 @@ describe("the pressure tests of a line from a sentence", () => {
     // Her role changes so that she can answer nothing: the people are read again when the line is made.
     const role = fake.world.people.find((person) => person.id === dara) as { role: string };
     role.role = "user";
-    expect((await admin.api("POST", "/api/lines", request)).json).toEqual({ error: { code: "bad_asks", sentence: "Dara Okafor cannot answer items on Sensei. Pick someone who can." } });
+    expect((await admin.api("POST", "/api/lines", request)).json).toEqual({ error: { code: "bad_asks", sentence: "Dara Okafor cannot answer a line's questions on Sensei. Pick someone who can." } });
     role.role = "developer";
     fake.removePerson(dara);
     expect((await admin.api("POST", "/api/lines", request)).json).toEqual({ error: { code: "bad_asks", sentence: "Genba does not have that person among the project's people. Pick who is asked again." } });

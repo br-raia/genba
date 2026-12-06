@@ -44,7 +44,7 @@ export function considerOffer(engine: Engine, id: string): void {
     if (!broken) return;
     const gone = ctx.data.changeLine(id, (kept) => (kept.offer?.id === open.id ? { offer: null } : null));
     if (!gone) return;
-    ctx.data.note(id, "offer_taken_back", "The offer to let the line do more was taken back: its items no longer came out in a row.", now);
+    ctx.data.note(id, "offer_taken_back", "The offer to let the line do more was taken back: its issues no longer finished in a row without a correction.", now);
     ctx.hub.changed("floor", "needs_you", `line:${id}`);
     return;
   }

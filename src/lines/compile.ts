@@ -103,13 +103,13 @@ export function compile(line: Line, sensei: CompileFor): Compiled {
   if (!sensei.step_policy && changes.length > 0) {
     notes.push(
       opens
-        ? "This Sensei cannot give a station its own rules yet. Pull requests open ready for review and do not close the issue."
-        : "This Sensei cannot give a station its own rules yet.",
+        ? "This Sensei cannot give a step its own rules yet. Pull requests open ready for review and do not close the issue."
+        : "This Sensei cannot give a step its own rules yet.",
     );
     if (changes.length > 1 && opens) {
-      notes.push("Each station that changes the repository opens a pull request of its own, because none can be told to work on another's.");
+      notes.push("Each step that changes the repository opens a pull request of its own, because none can be told to work on another's.");
     }
-    if (asksPerson) notes.push("A person is asked only about items sent by hand, because only a request can ask for it.");
+    if (asksPerson) notes.push("A person is asked only about issues given by hand, because only a request can ask for it.");
   }
   if (sensei.step_policy && changes.length > 1 && opens) {
     notes.push(

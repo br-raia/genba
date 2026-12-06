@@ -84,9 +84,9 @@ describe("reading the new commands", () => {
 
   it.each([
     [["needs", "now"], "genba needs takes nothing after it."],
-    [["answer"], "Say which item and what to answer: genba answer <item> approve|correct|reject [words]"],
-    [["answer", "482"], "Say which item and what to answer: genba answer <item> approve|correct|reject [words]"],
-    [["answer", "482", "merge"], "Say which item and what to answer: genba answer <item> approve|correct|reject [words]"],
+    [["answer"], "Say which issue and what to answer: genba answer <issue> approve|correct|reject [words]"],
+    [["answer", "482"], "Say which issue and what to answer: genba answer <issue> approve|correct|reject [words]"],
+    [["answer", "482", "merge"], "Say which issue and what to answer: genba answer <issue> approve|correct|reject [words]"],
     [["answer", "482", "correct"], "Say what to change after correct."],
     [["plan"], "Say which line: genba plan <line>"],
     [["plan", "a-line", "b-line"], "genba plan takes one line."],
@@ -110,7 +110,7 @@ describe("reading the new commands", () => {
   });
 
   it("names every command in the help, and nothing that merges", () => {
-    for (const word of ["genba needs", "genba answer <item>", "genba resume <line>", "genba plan <line>", "genba push <line>", "genba try <line>", "genba numbers <line>", "genba may <line>", "accept", "decline", "lower", "raise", "--yes"]) {
+    for (const word of ["genba needs", "genba answer <issue>", "genba resume <line>", "genba plan <line>", "genba push <line>", "genba try <line>", "genba numbers <line>", "genba may <line>", "accept", "decline", "lower", "raise", "--yes"]) {
       expect(HELP, word).toContain(word);
     }
     expect(HELP.toLowerCase()).not.toContain("merg");
@@ -138,10 +138,10 @@ describe("genba needs", () => {
     const { said } = await run(stage, ["needs"]);
     const needs = needsYou(stage.engine.ctx, 50, 0).items;
     expect(needs.map((need) => need.kind)).toEqual(["item", "offer"]);
-    expect(said[0]).toBe(`item   ${waiting.id}  Issues to pull requests: ${needs[0].sentence}`);
+    expect(said[0]).toBe(`issue  ${waiting.id}  Issues to pull requests: ${needs[0].sentence}`);
     expect(said[1]).toBe(`offer  ${LINE.padEnd(36)}  Issues to pull requests: ${needs[1].sentence}`);
     expect(said.slice(2)).toEqual([
-      "Answer an item with: genba answer <item> approve|correct|reject [words]",
+      "Answer an issue with: genba answer <issue> approve|correct|reject [words]",
       `Answer an offer with: genba may <line> accept, or genba may <line> decline`,
     ]);
 
@@ -149,7 +149,7 @@ describe("genba needs", () => {
     await fail(stopped, 1, 2, 3);
     const lines = (await run(stopped, ["needs"])).said;
     expect(lines).toEqual([
-      `line   ${LINE.padEnd(36)}  Issues to pull requests: This line stopped itself: Build failed the same way three times (tests_failed). Look at the last item, then resume the line.`,
+      `line   ${LINE.padEnd(36)}  Issues to pull requests: This line stopped itself: Build failed the same way three times (tests_failed). Look at the last issue, then resume the line.`,
       "Start a line again with: genba resume <line>",
     ]);
   });
@@ -172,14 +172,14 @@ describe("genba answer", () => {
 
   it("refuses an item that does not wait, and a number that two waiting items share", async () => {
     const stage = await ready();
-    expect(await run(stage, ["answer", "#7", "approve"])).toMatchObject({ code: "not_found", refused: "No item #7 waits for an answer. genba needs lists what waits.", said: [] });
+    expect(await run(stage, ["answer", "#7", "approve"])).toMatchObject({ code: "not_found", refused: "No issue #7 waits for an answer. genba needs lists what waits.", said: [] });
     expect((await run(stage, ["answer", "no-such-item", "approve"])).code).toBe("not_found");
     // The label started the issue, and a person sent the same issue by hand: two items of it wait.
     await send(stage, 1);
     await sendItem(stage.engine, LINE, 1);
     await pass(stage);
     expect(stage.engine.ctx.store.allLive().filter((item) => item.number === 1 && item.state === "needs_person")).toHaveLength(2);
-    expect(await run(stage, ["answer", "#1", "approve"])).toMatchObject({ code: "more_than_one", refused: "2 items that wait are #1. Use the id that genba needs prints." });
+    expect(await run(stage, ["answer", "#1", "approve"])).toMatchObject({ code: "more_than_one", refused: "2 issues that wait are #1. Use the id that genba needs prints." });
     const [out] = await comeOut(stage, 3);
     expect((await run(stage, ["answer", out.id, "approve"])).refused).not.toBeNull();
   });
@@ -278,7 +278,7 @@ describe("genba try", () => {
     const stage = await ready();
     const runs = stage.fake.world.runs.size;
     const done = await run(stage, ["try", LINE, "1", "2"], false);
-    expect(done.said[0]).toMatch(/^At most \$\d+ for 2 items.* A try pushes nothing and opens nothing\.$/);
+    expect(done.said[0]).toMatch(/^At most \$\d+ for 2 issues.* A try pushes nothing and opens nothing\.$/);
     expect(done.asked).toEqual(["Try it?"]);
     expect(done.said.at(-1)).toBe("Nothing was tried.");
     expect(stage.fake.world.runs.size).toBe(runs);
@@ -312,11 +312,11 @@ describe("genba numbers", () => {
     const { said, refused } = await run(stage, ["numbers", "Issues to pull requests"]);
     expect(refused).toBeNull();
     expect(said[0]).toBe("Issues to pull requests, the last 30 days");
-    expect(said[1]).toBe("Items: 4 came in, 3 came out.");
+    expect(said[1]).toBe("Issues: 4 started, 3 finished.");
     expect(said).toContain("  Build stopped 1 of the 4 that reached it.");
     expect(said).toContain("Of 3 pull requests, 1 was merged, 0 closed without merging, and 2 are still open. 1 of the open has failing checks.");
     expect(said.some((line) => line.startsWith("Spent: $"))).toBe(true);
-    expect(said).toContain("This line asks before it pushes. 0 of 20 items in a row came out without a correction.");
+    expect(said).toContain("This line asks before it pushes. 0 of 20 issues in a row finished without a correction.");
     expect(said.join("\n").toLowerCase()).not.toContain("revert");
   });
 });
@@ -333,9 +333,9 @@ describe("genba may", () => {
       "  draft     Opens a draft pull request",
       "  opens     Opens a pull request",
       "  merge     Offers the merge",
-      "2 of 5 items in a row came out without a correction.",
-      "Of the last 2 items, 2 came out and 0 needed a correction. Pull requests: 0 merged, 0 closed without merging, 2 still open.",
-      "Offered after 5 items in a row came out without a correction.",
+      "2 of 5 issues in a row finished without a correction.",
+      "Of the last 2 issues, 2 finished and 0 needed a correction. Pull requests: 0 merged, 0 closed without merging, 2 still open.",
+      "Offered after 5 issues in a row finished without a correction.",
     ]);
   });
 
@@ -357,7 +357,7 @@ describe("genba may", () => {
     const plan = await planLevel(engine, LINE, "draft");
     const no = await run(stage, ["may", LINE, "accept"], false);
     expect(no.said[0]).toBe(offer.sentence);
-    expect(no.said[1]).toBe("Of the last 5 items, 5 came out and 0 needed a correction. Pull requests: 0 merged, 0 closed without merging, 5 still open.");
+    expect(no.said[1]).toBe("Of the last 5 issues, 5 finished and 0 needed a correction. Pull requests: 0 merged, 0 closed without merging, 5 still open.");
     expect(no.said[2]).toBe(plan.summary);
     expect(no.asked).toEqual(["Let it?"]);
     expect(no.said.at(-1)).toBe("Nothing was changed. The offer still stands.");
@@ -445,7 +445,7 @@ describe("genba may", () => {
     // Nothing changes on Sensei for this step, and the push still takes it.
     expect((await run(stage, ["push", LINE, "--yes"])).said.at(-1)).not.toBe("Nothing was changed.");
     expect(level(engine).now).toBe("merge");
-    expect(await run(stage, ["may", LINE, "raise", "--yes"])).toMatchObject({ code: "highest", refused: "This line is on the top step already." });
+    expect(await run(stage, ["may", LINE, "raise", "--yes"])).toMatchObject({ code: "highest", refused: "This line is on the top level already." });
   });
 });
 

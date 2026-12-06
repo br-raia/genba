@@ -11,7 +11,7 @@ import { Link, useApp, useMay, useRead } from "../ctx.js";
 import { C, CrateSvg, Glyph } from "../draw.js";
 import { count, cut, since, type Tone } from "../lib/format.js";
 import { drawnInFull } from "../lib/layout.js";
-import { hiddenName, pathShown } from "../lib/path.js";
+import { hiddenName, pathShown, stripHidden } from "../lib/path.js";
 import { to, type Route } from "../lib/route.js";
 import { Lacks, Loading, PageProblem, Unable } from "../ui.js";
 import { CursorKeeper, Lane, ManyLines, PAGE } from "./Floor.js";
@@ -20,7 +20,7 @@ import { Clock, Go, NextAction, PathSteps, useHidden, useSeconds } from "./path.
 type HomeRoute = Extract<Route, { page: "floor" }>;
 
 /** The path of a line: its steps, where it is in plain words, what that means, and the one thing to do. */
-export function PathCard({ path, others = [], more = 0, onClose }: { path: PathView; others?: PathRow[]; more?: number; onClose?: () => void }) {
+export function PathCard({ path, others = [], more = 0, onClose, onShow }: { path: PathView; others?: PathRow[]; more?: number; onClose?: () => void; onShow?: () => void }) {
   const now = useSeconds(path.item !== null);
   const tone = path.at === "waiting" ? " ask" : path.at === "done" ? " donec" : path.at === "stopped" || path.at === "tried_none" || path.at === "problems" || path.at === "held" ? " badc" : "";
   return (
@@ -87,6 +87,15 @@ export function PathCard({ path, others = [], more = 0, onClose }: { path: PathV
           {more > 0 && <li className="mute">and {count(more, "more line")} being set up</li>}
         </ul>
       )}
+      {/* A person hid the strip on some other page. Here is where it is said, and undone. */}
+      {onShow && (
+        <p className="phidden" data-strip-hidden>
+          The reminder of this step on other pages is hidden.
+          <button type="button" className="lnk" data-do="show-strip" onClick={onShow}>
+            Show it again
+          </button>
+        </p>
+      )}
     </section>
   );
 }
@@ -145,7 +154,7 @@ function WorkRows({ items, more }: { items: HomeWork[]; more: number }) {
             <span className="cutline">{work.item.title}</span>
           </Link>
           <span className="hsaid">
-            {work.try_id && <span className="pill idle">a try</span>}
+            {work.try_id && <span className="pill idle">A try</span>}
             <span className={`pill ${work.item.state === "working" ? "work" : "idle"}`}>{work.item.state === "working" ? (work.step ?? "working") : "waits to start"}</span>
             <span className="cutline">{work.item.state === "working" ? (work.doing ?? "") : ""}</span>
           </span>
@@ -217,7 +226,7 @@ function Part({ title, asks, children }: { title: string; asks: string; children
 export function HomePage({ route }: { route: HomeRoute }) {
   const { abilities } = useApp();
   const may = useMay();
-  const [hidden, put] = useHidden();
+  const [hidden, put, take] = useHidden();
   // The cursor of the page shown: kept here, and dropped when the search changes.
   const [cursor, setCursor] = useState<string[]>([]);
   useEffect(() => setCursor([]), [route.state, route.q]);
@@ -255,7 +264,15 @@ export function HomePage({ route }: { route: HomeRoute }) {
       <Part title="Needs you" asks="Do I need to do anything?">
         {others > 0 && <i data-home-needs={others}>{others}</i>}
       </Part>
-      {path && <PathCard path={path} others={data.others} more={data.more} onClose={path.at === "done" ? () => put("done", hiddenName(path)) : undefined} />}
+      {path && (
+        <PathCard
+          path={path}
+          others={data.others}
+          more={data.more}
+          onClose={path.at === "done" ? () => put("done", hiddenName(path)) : undefined}
+          onShow={stripHidden(path, hidden) ? () => take("strip", hiddenName(path)) : undefined}
+        />
+      )}
       {needs.length > 0 && others > 0 && <NeedsRows needs={needs} total={others} main={path?.action == null} />}
       {!path && others === 0 && (
         <div className="card calm" data-nothing>
@@ -328,7 +345,13 @@ export function HomePage({ route }: { route: HomeRoute }) {
 
       {!filtered && (
         <>
-          <Part title="What it did" asks="What did it do?" />
+          <Part title="What it did" asks="What did it do?">
+            {data.did.items.length > 0 && (
+              <Link className="lnk" to={to.work()} data-do="all-work">
+                Everything, in Work
+              </Link>
+            )}
+          </Part>
           {data.did.items.length > 0 ? (
             <DidRows items={data.did.items} />
           ) : (

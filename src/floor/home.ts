@@ -5,7 +5,7 @@
 import type { HomeDid, HomeResponse } from "../shared/api.js";
 import type { Context } from "../engine/context.js";
 import { tryOf } from "./items.js";
-import { sourceOf } from "./lines.js";
+import { pausedOf, sourceOf } from "./lines.js";
 import { needsYou } from "./pages.js";
 import { mayAnswer } from "./people.js";
 import { path, workOf } from "./path.js";
@@ -53,17 +53,27 @@ export function home(ctx: Context): HomeResponse {
   const on = lines.filter((line) => line.record.pushed !== null && line.record.on);
   const only = on.length === 1 ? on[0] : null;
   const source = only ? sourceOf(ctx, only) : null;
+  // A line that is on and paused starts nothing: Home says that, and not what would start it.
+  const allPaused = on.length > 0 && on.every((line) => pausedOf(ctx, line) !== null);
+  // Someone who may only see is not told they can give a line an issue.
+  const give = mayAnswer(ctx);
   const starts =
     lines.length === 0
       ? "There is no line yet."
       : on.length === 0
         ? "No line is on, so nothing starts."
-        : only && source?.kind === "github" && source.label
-          ? `${only.name} starts when an issue gets the label ${source.label}, or when you give it one.`
+        : allPaused
+          ? only
+            ? `${only.name} is paused, so it starts nothing.`
+            : "Every line that is on is paused, so nothing starts."
+          : only && source?.kind === "github" && source.label
+          ? `${only.name} starts when an issue gets the label ${source.label}${give ? ", or when you give it one" : ""}.`
           : only && source?.kind === "schedule"
             ? `${only.name} starts ${source.text.charAt(0).toLowerCase()}${source.text.slice(1)}.`
             : only
-              ? `${only.name} starts when you give it an issue.`
+              ? give
+                ? `${only.name} starts when you give it an issue.`
+                : `${only.name} starts when it is given an issue.`
               : "A line starts when one of its issues comes in.";
   return {
     ...path(ctx),

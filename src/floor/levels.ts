@@ -165,7 +165,7 @@ export function offerView(line: KnownLine, offer: OfferRecord, after: number): O
     sentence:
       offer.to === "merge"
         ? `The last ${row} pull requests of this line were merged by a person, and none was reverted. ${ASKS.merge}`
-        : `The last ${row} items came out without a correction. ${ASKS[offer.to] ?? `Let this line do more: ${does(offer.to)}?`}`,
+        : `The last ${row} issues finished without a correction. ${ASKS[offer.to] ?? `Let this line do more: ${does(offer.to)}?`}`,
     rule: offerRule(after, offer.to),
     numbers: offer.numbers,
   };
@@ -183,7 +183,7 @@ function changeView(change: LevelChange): LevelChangeView {
   const raised = change.from !== null && LEVELS.indexOf(change.to) > LEVELS.indexOf(change.from);
   const sentence =
     change.by === "revert"
-      ? `The change of ${change.item ?? "an item"} was reverted, so Genba lowered the line. ${now}`
+      ? `The change of ${change.item ?? "an issue"} was reverted, so Genba lowered the line. ${now}`
       : change.by === "offer"
         ? `A person accepted the offer. ${now}`
         : change.by === "person"
@@ -224,7 +224,7 @@ export function levelView(ctx: Context, line: KnownLine): LevelView | null {
     ctx.have.merge !== true
       ? ctx.have.merge === false
         ? WITHOUT.merge
-        : "Genba will know whether this Sensei can merge once a line has an item."
+        : "Genba will know whether this Sensei can merge once a line has worked on an issue."
       : merging.can === false
         ? (merging.why ?? "")
         : !stand.countable
@@ -233,14 +233,14 @@ export function levelView(ctx: Context, line: KnownLine): LevelView | null {
   const sentence = offer
     ? offer.sentence
     : now === "proposes"
-      ? "Step up when you are ready. On the next step every change still waits for a person."
+      ? "Let it do more when you are ready. On the next level every change still waits for a person."
       : stand.next === null
-        ? "This is the top step. The merge of each pull request is offered in Needs you, and a person allows it."
+        ? "This is the top level. The merge of each pull request is offered in Needs you, and a person allows it."
         : stand.next === "merge"
           ? towardMerge
           : !stand.countable
             ? "This Sensei does not say how often a person was asked, so Genba cannot count toward an offer."
-            : `${toward?.in_a_row ?? 0} of ${stand.after} items in a row came out without a correction.`;
+            : `${toward?.in_a_row ?? 0} of ${stand.after} issues in a row finished without a correction.`;
   const who = ctx.team ? "An admin or a developer can raise it again." : "You can raise it again.";
   return {
     now,
@@ -286,7 +286,7 @@ export function stopView(stop: StopRecord, told?: string | null): StopView {
 
 /** The numbers behind an offer or a level, in one or two sentences. */
 export function numbersSentence(numbers: LevelNumbers): string {
-  const items = `Of the last ${numbers.looked_at} ${numbers.looked_at === 1 ? "item" : "items"}, ${numbers.out} came out and ${numbers.corrected} needed a correction.`;
+  const items = `Of the last ${numbers.looked_at} ${numbers.looked_at === 1 ? "issue" : "issues"}, ${numbers.out} finished and ${numbers.corrected} needed a correction.`;
   if (numbers.merged === null || numbers.closed === null || numbers.open === null) return items;
   const back = numbers.reverted ? `, ${numbers.reverted} reverted` : "";
   return `${items} Pull requests: ${numbers.merged} merged${back}, ${numbers.closed} closed without merging, ${numbers.open} still open.`;

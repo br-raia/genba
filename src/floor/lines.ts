@@ -1,6 +1,6 @@
 /**
- * A line as the floor shows it: its state in one sentence, its stations
- * and what is on each, what came out, its limits and who keeps them.
+ * A line as the pages show it: its state in one sentence, its steps and
+ * what is at each, what it finished, its limits and who keeps them.
  * Built on demand from what the store and the context hold. Nothing here
  * calls Sensei.
  */
@@ -32,7 +32,7 @@ export function money(usd: number): string {
   return Number.isInteger(usd) ? `$${usd}` : `$${usd.toFixed(2)}`;
 }
 
-/** `3 items`, `1 item`. */
+/** `3 issues`, `1 issue`. */
 export function count(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
@@ -99,15 +99,15 @@ export function limitsOf(ctx: Context, line: KnownLine): LineLimits {
   const cap = (value: number | null, each: "day" | "month"): LimitView => {
     if (value === null) return { value, kept_by: "nobody", sentence: `This line has no limit for a ${each}.` };
     if (by === "sensei") return { value, kept_by: "sensei", sentence: `Sensei starts nothing more on this line once ${money(value)} is spent in a ${each}.` };
-    if (by === "genba") return { value, kept_by: "genba", sentence: `Genba sends nothing more to this line once ${money(value)} is spent in a ${each}. Sensei does not keep this limit.` };
+    if (by === "genba") return { value, kept_by: "genba", sentence: `Genba gives this line nothing more once ${money(value)} is spent in a ${each}. Sensei does not keep this limit.` };
     return { value, kept_by: "nobody", sentence: `Sensei has no limit for a ${each} on a line that starts on a schedule, so this one is not kept.` };
   };
   const atOnce: LimitView =
     by === "sensei"
-      ? { value: limits.at_once, kept_by: "sensei", sentence: `Sensei works on at most ${count(limits.at_once, "item")} of this line at once. The rest wait in order.` }
+      ? { value: limits.at_once, kept_by: "sensei", sentence: `Sensei works on at most ${count(limits.at_once, "issue")} of this line at once. The rest wait in order.` }
       : by === "genba"
-        ? { value: limits.at_once, kept_by: "genba", sentence: `Genba sends at most ${count(limits.at_once, "item")} to this line at once. Sensei does not keep this limit.` }
-        : { value: 1, kept_by: "sensei", sentence: "A schedule starts one item at a time." };
+        ? { value: limits.at_once, kept_by: "genba", sentence: `Genba gives this line at most ${count(limits.at_once, "issue")} at once. Sensei does not keep this limit.` }
+        : { value: 1, kept_by: "sensei", sentence: "A schedule starts one issue at a time." };
   const spentDay = rule?.today.spent_usd ?? counted?.today ?? null;
   const spentMonth = rule?.month.spent_usd ?? counted?.month ?? null;
   return {
@@ -116,8 +116,8 @@ export function limitsOf(ctx: Context, line: KnownLine): LineLimits {
     a_month: { ...cap(limits.a_month, "month"), spent_usd: spentMonth, reached: limits.a_month !== null && spentMonth !== null && spentMonth >= limits.a_month },
     an_item:
       limits.an_item === null
-        ? { value: null, kept_by: "sensei", sentence: "Sensei stops an item at its own limit, $5 unless the account says otherwise." }
-        : { value: limits.an_item, kept_by: "sensei", sentence: `Sensei stops an item at ${money(limits.an_item)}.` },
+        ? { value: null, kept_by: "sensei", sentence: "Sensei stops work on an issue at its own limit, $5 unless the account says otherwise." }
+        : { value: limits.an_item, kept_by: "sensei", sentence: `Sensei stops work on an issue at ${money(limits.an_item)}.` },
   };
 }
 
@@ -127,7 +127,7 @@ export function pausedOf(ctx: Context, line: KnownLine): FloorLine["paused"] {
   if (kept) {
     const sentence =
       kept.by === "itself"
-        ? `This line stopped itself: ${kept.why} Look at the last item, then resume the line.`
+        ? `This line stopped itself: ${kept.why} Look at the last issue, then resume the line.`
         : kept.by === "person"
           ? "This line is paused. Resume it when you are ready."
           : `Sensei paused this line: ${kept.why}`;
@@ -212,6 +212,24 @@ function mergesOf(ctx: Context, waits: MergeWaits | undefined): FloorLine["merge
   };
 }
 
+/** How far back in a line's history a turning on is looked for, for a line from before Genba wrote it down. */
+const HISTORY_READ = 500;
+
+/**
+ * True when the line was turned on at some time, whether or not it is on
+ * now. A try sends a line to Sensei too, so having been sent is not it.
+ * Genba writes it down when a line is turned on. A line from before it did
+ * has its own work and its history to go by: only a line that was on worked
+ * on an issue that was no try, and the store keeps a try apart from them.
+ */
+export function wasOn(ctx: Context, line: KnownLine): boolean {
+  if (!line.record.pushed) return false;
+  if (line.record.on || line.record.was_on === true) return true;
+  if (ctx.store.recent(line.id).length > 0 || ctx.store.live(line.id).length > 0) return true;
+  // A line that was only tried can be taken off Sensei too, so having been turned off does not say it.
+  return ctx.data.history(line.id, HISTORY_READ).some((one) => one.what === "turned_on");
+}
+
 /** `waits`: the merges that wait, by line, when the caller counted them once for many lines. */
 export function floorLine(ctx: Context, line: KnownLine, waits: Map<string, MergeWaits> = mergeWaits(ctx)): FloorLine {
   const store = ctx.store;
@@ -231,18 +249,22 @@ export function floorLine(ctx: Context, line: KnownLine, waits: Map<string, Merg
   const waiting = [...whos.keys()].sort((a, b) => Number(!whos.get(a)?.you) - Number(!whos.get(b)?.you) || (a.since ?? "").localeCompare(b.since ?? ""));
   const first = waiting[0];
   const firstWho = first ? (whos.get(first) ?? null) : null;
-  const firstStation = first ? (line.stations.find((station) => station.id === first.station)?.name ?? "a station") : null;
+  const firstStation = first ? (line.stations.find((station) => station.id === first.station)?.name ?? "a step") : null;
   const days = lastDays(now, 7);
   const held = line.record.held ?? null;
 
   let state: LineState;
   let sentence: string;
-  if (!pushed) {
+  // A try sends a line to Sensei too. A line that was tried and never turned on is not one that was turned off.
+  const neverOn = !wasOn(ctx, line);
+  if (neverOn) {
     state = "not_pushed";
     sentence =
       line.problems.length > 0
         ? `The file has ${count(line.problems.length, "problem")}, so this line cannot be turned on.`
-        : "This line is not on Sensei yet. Try it on a few items, then turn it on.";
+        : pushed
+          ? "This line was tried and has not been turned on yet. Turn it on to have Sensei work for real."
+          : "This line has not been turned on yet. Try it on a few issues, then turn it on.";
   } else if (!line.record.on) {
     state = "off";
     sentence = "This line is off. Nothing starts it.";
@@ -255,7 +277,7 @@ export function floorLine(ctx: Context, line: KnownLine, waits: Map<string, Merg
     sentence = `${brief(first).ref} waits for ${whoWord(firstWho ?? { name: null })} at ${firstStation}${more}.`;
   } else if (live.length > 0) {
     state = "flowing";
-    sentence = `${count(live.length, "item")} on the line.`;
+    sentence = live.length === 1 ? "1 issue is being worked on." : `${live.length} issues are being worked on.`;
   } else {
     state = "quiet";
     sentence = limits.a_day.reached
@@ -263,10 +285,10 @@ export function floorLine(ctx: Context, line: KnownLine, waits: Map<string, Merg
       : limits.a_month.reached
         ? `The line has spent its ${money(limits.a_month.value ?? 0)} for this month.`
         : source.kind === "github"
-          ? `Nothing is on the line. It starts when an issue gets the label ${source.label}.`
+          ? `Nothing is being worked on. It starts when an issue gets the label ${source.label}.`
           : source.kind === "schedule"
-            ? `Nothing is on the line. It starts ${source.text.charAt(0).toLowerCase()}${source.text.slice(1)}.`
-            : "Nothing is on the line. Send it an item to start.";
+            ? `Nothing is being worked on. It starts ${source.text.charAt(0).toLowerCase()}${source.text.slice(1)}.`
+            : "Nothing is being worked on. It starts when you give it an issue.";
   }
   // Genba decided to stop the line and Sensei has not taken the pause: say so, it is asked again each round.
   if (stopping !== undefined) sentence = "Genba is stopping this line, but Sensei has not taken the pause yet. Genba asks again shortly.";

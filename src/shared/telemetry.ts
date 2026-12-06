@@ -52,7 +52,7 @@ export const EVENT_KINDS = [
 export type EventKind = (typeof EVENT_KINDS)[number];
 
 /** The pages a `page.viewed` event may name. */
-export const PAGES = ["floor", "station", "item", "start", "try", "needs_you", "numbers", "sources", "settings", "team"] as const;
+export const PAGES = ["floor", "station", "item", "start", "try", "needs_you", "numbers", "sources", "settings", "team", "work", "lines"] as const;
 export type PageName = (typeof PAGES)[number];
 
 /** What `data` may hold: numbers, yes or no, and short words from Genba's own lists. Never free text. */

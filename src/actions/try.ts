@@ -29,8 +29,8 @@ function ceiling(items: number, each: number, about: number | null): TryEstimate
     at_most_usd: atMost,
     about_usd: about,
     sentence:
-      `At most ${money(atMost)} for ${count(items, "item")}: Sensei stops each at ${money(each)}.` +
-      (about !== null ? ` Going by this line's last items, about ${money(about)}.` : ""),
+      `At most ${money(atMost)} for ${count(items, "issue")}: Sensei stops each at ${money(each)}.` +
+      (about !== null ? ` Going by this line's last issues, about ${money(about)}.` : ""),
   };
 }
 
@@ -63,7 +63,7 @@ export async function tryLine(engine: Engine, id: string, request: TryRequest): 
   const line = mustLine(engine, id);
   if (!line.compiled || !line.line) throw new Refusal("line_has_problems", "The line's file has problems. Fix them, then try it.", 422, line.problems);
   if (!line.compiled.takes_issue) {
-    throw new Refusal("nothing_to_try_on", "This line starts on a schedule and takes no issue, so there are no items to try it on.", 409);
+    throw new Refusal("nothing_to_try_on", "This line starts on a schedule and takes no issue, so there is no issue to try it on.", 409);
   }
   const items = Array.isArray(request?.items) ? [...new Set(request.items)] : [];
   if (items.length < 1 || items.length > 5 || !items.every((one) => Number.isInteger(one) && one > 0)) {
@@ -113,8 +113,8 @@ export async function tryLine(engine: Engine, id: string, request: TryRequest): 
     try_id: record.id,
     sentence:
       started === items.length
-        ? `The line is trying ${count(started, "item")}. Nothing will be opened.`
-        : `The line is trying ${started} of ${items.length} items. The rest did not start: ${stoppedBy}`,
+        ? `The line is trying ${count(started, "issue")}. Nothing will be opened.`
+        : `The line is trying ${started} of ${items.length} issues. The rest did not start: ${stoppedBy}`,
   };
 }
 

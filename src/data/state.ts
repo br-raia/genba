@@ -115,6 +115,13 @@ export interface LineRecord {
   pushed: Pushed | null;
   /** Whether what starts the line is on Sensei. */
   on: boolean;
+  /**
+   * True once the line was turned on, and it stays true when it is turned
+   * off. A try sends a line to Sensei too, so `pushed` alone does not say
+   * it. A file from before this field has none: the line's history and its
+   * own work say it then.
+   */
+  was_on?: boolean;
   paused: { by: PausedBy; at: string; why: string } | null;
   /**
    * Only items Sensei made after this count toward "the same failure three

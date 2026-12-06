@@ -769,8 +769,76 @@ export interface StationDetail {
   };
 }
 
+/** How a piece of work ended. `going`: it has not. */
+export type WorkEnded = "going" | "finished" | "stopped" | "failed" | "cancelled";
+
+/** One piece of work: an issue a line worked on, for real or in a try. */
+export interface WorkRow {
+  item: ItemBrief;
+  line_name: string;
+  ended: WorkEnded;
+  result: "working" | "waiting" | "pull_request" | "done" | "stopped" | "failed" | "cancelled";
+  /** `Opened pull request #501`, `Stopped at Triage`, `A try: it worked. Nothing was opened.` */
+  words: string;
+  /** Why it was stopped or failed. Other people's text. */
+  why: string | null;
+  pull: { number: number | null; url: string; word: string; fate: Fate } | null;
+  /** The try it is of. Null: it is the line's own work. */
+  try_id: string | null;
+  /** When it ended, or when it began while it has not. */
+  at: string;
+}
+
+/** `GET /api/work` */
+export interface WorkResponse extends Page<WorkRow> {
+  /** How many fit what was asked for. */
+  total: number;
+  /** How many pieces of work Genba holds in all. */
+  everything: number;
+  /** The lines, to filter by. */
+  lines: { id: string; name: string }[];
+  /** Why the list is empty, in one sentence. Null: it is not. */
+  empty: string | null;
+}
+
+/** A try, as a list shows it. */
+export interface TryRow {
+  id: string;
+  line: string;
+  line_name: string;
+  at: string;
+  /** `Tried on 3 issues: 2 of 3 worked.` */
+  said: string;
+  running: boolean;
+  worked: number;
+  issues: number;
+}
+
+/** `GET /api/tries` */
+export interface TriesResponse {
+  tries: TryRow[];
+}
+
+/** What a line's page says first: its state, what that means, and the one thing to do. */
+export interface LineNow {
+  headline: string;
+  means: string;
+  /** Null: nothing is needed, and `means` says what happens by itself. */
+  action: PathAction | null;
+  second: PathAction | null;
+}
+
 /** `GET /api/lines/:line` */
 export interface LineDetail extends FloorLine {
+  now: LineNow;
+  /** What starts it, in one sentence. */
+  starts: string;
+  /** Its tries, newest first. A few. */
+  tries: TryRow[];
+  /** How many tries Genba keeps of it. */
+  tried: number;
+  /** The newest of its own work. A few. */
+  recent: WorkRow[];
   /** The line as its file says it. Null when the file has problems. */
   definition: Line | null;
   /** What happened to the line itself, newest first. Only Genba keeps this. */
@@ -1031,8 +1099,13 @@ export type GoTo =
   | { page: "setup"; line: string | null }
   | { page: "try"; id: string }
   | { page: "item"; id: string }
-  | { page: "line"; id: string }
+  /** A line's own page. `tab`: its file (`rules`), what it may do (`may`) or its issues (`history`). Left out: the page itself. */
+  | { page: "line"; id: string; tab?: "rules" | "may" | "history" }
   | { page: "needs_you"; at: string | null }
+  /** The list of lines. */
+  | { page: "lines" }
+  /** Everything that ran. With a line, only its work. */
+  | { page: "work"; line?: string }
   | { page: "url"; url: string };
 
 /** The one thing to do next. */
@@ -1041,8 +1114,8 @@ export interface PathAction {
   label: string;
   /** What pressing it does, in one sentence. */
   does: string;
-  /** `turn_on`: the button opens the plan of turning the line on. `go`: it leads to `to`. */
-  do: "go" | "turn_on";
+  /** `turn_on`: the button opens the plan of turning the line on. `resume`: it starts a line that is paused again. `go`: it leads to `to`. */
+  do: "go" | "turn_on" | "resume";
   to: GoTo;
   /** The level a person needs for it. Null: anyone who can see. */
   needs: "answer" | "change" | null;
@@ -1316,6 +1389,11 @@ export interface NumbersResponse {
   };
   /** What the numbers are built from, said plainly. */
   built_from: { items: number; sentence: string };
+  /** Set when there is nothing to count: why, and what fills the page. */
+  /** `line`: the one line the action is about, when it is about one. */
+  empty: { headline: string; means: string; action: PathAction | null; line?: { id: string; name: string } } | null;
+  /** Tries are not counted. How many were run, a sentence that says so, and the newest few to open. */
+  tries: { count: number; sentence: string; newest: TryRow[] };
 }
 
 // ---------------------------------------------------------------- sources

@@ -49,7 +49,7 @@ describe("the top step", () => {
       rule: "Offered after 5 pull requests in a row were merged by a person, with none reverted.",
       numbers: { in_a_row: 5, merged: 5, reverted: 0 },
     });
-    expect(numbersSentence(offer.numbers)).toBe("Of the last 5 items, 5 came out and 0 needed a correction. Pull requests: 5 merged, 0 closed without merging, 0 still open.");
+    expect(numbersSentence(offer.numbers)).toBe("Of the last 5 issues, 5 finished and 0 needed a correction. Pull requests: 5 merged, 0 closed without merging, 0 still open.");
     expect(needs(stage)).toMatchObject([{ kind: "offer", id: offer.id, offer: { to: "merge" } }]);
     expect(shown(engine).offer?.id).toBe(offer.id);
   });
@@ -62,7 +62,7 @@ describe("the top step", () => {
     await mergedByHand(stage, 3, 4, 5, 6);
     // Newest first: four merged, then the one that was reverted.
     expect(level(engine).numbers).toMatchObject({ in_a_row: 4, merged: 6, reverted: 1 });
-    expect(numbersSentence(level(engine).numbers)).toBe("Of the last 6 items, 6 came out and 0 needed a correction. Pull requests: 6 merged, 1 reverted, 0 closed without merging, 0 still open.");
+    expect(numbersSentence(level(engine).numbers)).toBe("Of the last 6 issues, 6 finished and 0 needed a correction. Pull requests: 6 merged, 1 reverted, 0 closed without merging, 0 still open.");
     expect(level(engine).offer).toBeNull();
     const [closed] = await out(stage, "passed", 7);
     fake.pull(closed.pr_url as string, null, "closed");
@@ -94,7 +94,7 @@ describe("the top step", () => {
     expect(levelOf(engine.ctx.line(LINE)!.line!)).toBe("merge");
     expect(JSON.stringify([...fake.world.agents.values()].map((agent) => agent.versions.at(-1)?.definition))).toBe(agents);
     expect(JSON.stringify(fake.rules.list()[0])).toBe(rule);
-    expect(level(engine)).toMatchObject({ now: "merge", offer: null, toward: null, sentence: "This is the top step. The merge of each pull request is offered in Needs you, and a person allows it." });
+    expect(level(engine)).toMatchObject({ now: "merge", offer: null, toward: null, sentence: "This is the top level. The merge of each pull request is offered in Needs you, and a person allows it." });
     expect(level(engine).history[0]).toMatchObject({ from: "opens", to: "merge", by: "offer" });
     expect(events(engine, "level.merge_set").map((event) => event.data)).toEqual([{ from: "opens", by: "offer" }]);
 
@@ -332,7 +332,7 @@ describe("Needs you with merges", () => {
     const stage = await merging();
     const [item] = await out(stage, "passed", 1);
     const [need] = mergeNeeds(stage);
-    expect(need).toMatchObject({ id: `merge:${item.id}`, line: LINE, line_name: "Issues to pull requests", sentence: `#1 came out as pull request #${item.pull?.number}. It waits for a person to allow its merge.` });
+    expect(need).toMatchObject({ id: `merge:${item.id}`, line: LINE, line_name: "Issues to pull requests", sentence: `Pull request #${item.pull?.number} was opened for #1. It waits for a person to allow its merge.` });
     expect(need.merge).toMatchObject({
       of: "change",
       state: "none",
@@ -369,7 +369,7 @@ describe("no command", () => {
     const io: Io = { say: (text: string) => void said.push(text), ask: null, wait: async () => undefined };
     await runCommand(stage.engine, { name: "needs" } as LineCommand, io);
     expect(said[0]).toContain(`merge  ${item.id}`);
-    expect(said.at(-1)).toBe("Allow a merge on the item's page. No command allows a merge.");
+    expect(said.at(-1)).toBe("Allow a merge on the issue's page. No command allows a merge.");
     // Answering it as a question is refused: it is not one.
     const answered = await refusal(runCommand(stage.engine, { name: "answer", item: item.id, decision: "approve", text: "" } as LineCommand, io));
     expect(answered?.code).toBeTruthy();

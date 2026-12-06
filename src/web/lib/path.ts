@@ -16,9 +16,13 @@ export function addressOf(where: GoTo): { href: string; outside: boolean } {
     case "item":
       return { href: to.item(where.id), outside: false };
     case "line":
-      return { href: to.line(where.id), outside: false };
+      return { href: to.line(where.id, where.tab ?? "about"), outside: false };
     case "needs_you":
       return { href: to.needsYou(where.at), outside: false };
+    case "lines":
+      return { href: to.lines(), outside: false };
+    case "work":
+      return { href: to.work({ line: where.line }), outside: false };
     case "url":
       // Only an address of the web is followed. Anything else leads home.
       return /^https?:\/\//.test(where.url) ? { href: where.url, outside: true } : { href: to.floor(), outside: false };
@@ -52,22 +56,43 @@ export function hide(hidden: Hidden, part: keyof Hidden, what: string): Hidden {
   return { ...hidden, [part]: [...hidden[part].filter((one) => one !== what), what].slice(-MOST_HIDDEN) };
 }
 
+/** The same with one of them shown again. */
+export function show(hidden: Hidden, part: keyof Hidden, what: string): Hidden {
+  return { ...hidden, [part]: hidden[part].filter((one) => one !== what) };
+}
+
 const nameOf = (path: PathView): string => path.line ?? "none";
+
+/** Whether a person hid the strip of this path. Home says so then, and has the way to show it again. */
+export function stripHidden(path: PathView | null | undefined, hidden: Hidden): boolean {
+  return Boolean(path) && path?.at !== "done" && hidden.strip.includes(nameOf(path as PathView));
+}
 
 /**
  * Whether the strip `Next: ...` stands under the top bar. Home, the setup,
- * a try and the issue the strip leads to say the next step themselves. It
- * goes once the first pull request is open, and when a person hid it for
- * this line. `saysIt`: the page shown has the next step as its own button
- * (the issue of a try does), so the strip would be a second one.
+ * a try, the line's own page and the issue the strip leads to say the next
+ * step themselves. It goes once the first pull request is open, and when a
+ * person hid it for this line. `saysIt`: the page shown has the next step
+ * as its own button (the issue of a try does), so the strip would say it
+ * twice.
+ *
+ * The strip is a reminder and never a main button: what it offers is a
+ * plain button. The filled button of a page is the page's own.
  */
 export function stripShown(path: PathView | null | undefined, route: Route, hidden: Hidden, saysIt = false): boolean {
   if (!path || path.at === "done" || saysIt) return false;
   if (route.page === "floor" || route.page === "start" || route.page === "try" || route.page === "not_found") return false;
+  // The page of the line the path is about says the same thing as its headline.
+  if (route.page === "station" && route.station === null && route.tab === "about" && route.line === path.line) return false;
   // The page the strip would lead to says it itself.
   const leads = (path.action ?? path.second)?.to;
   if (route.page === "item" && leads?.page === "item" && leads.id === route.id) return false;
   return !hidden.strip.includes(nameOf(path));
+}
+
+/** What the strip offers beside its words: the next thing to do, else the smaller way on. Always drawn as a plain button. */
+export function stripOffer(path: PathView): PathView["action"] {
+  return path.action ?? path.second;
 }
 
 /** Whether Home shows the path: always while a line is on it, and the finished one until a person closes it. */

@@ -82,9 +82,9 @@ export function whyOf(stationName: string, failure: Failure, count: number, late
 
 export function stopRecord(row: Extract<Row, { stop: true }>, stations: StationRef[], at: string): StopRecord {
   const { failure } = row;
-  // A step Genba has no station for is named by its id, as Sensei names it.
+  // A step of Sensei's that Genba has no step of the line for is named by its id, as Sensei names it.
   const station = stations.find((one) => one.kind !== "person" && one.step === failure.step);
-  const name = station?.name ?? (failure.step ? `The step ${failure.step}` : "A station");
+  const name = station?.name ?? (failure.step ? `The step ${failure.step}` : "A step");
   return {
     at,
     station: station?.id ?? null,

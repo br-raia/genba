@@ -230,7 +230,7 @@ export const MERGE_REFUSALS: Record<string, string> = {
   key_cannot_merge: "Sensei takes a merge only from a key a person made for themselves, and this key is not one. Sign in to Sensei as yourself, then try again.",
   role_cannot_merge: "Your role on Sensei cannot allow a merge, or you are no longer on the account. An admin or a developer can.",
   repository_does_not_allow_merging: "No admin has allowed merging into this repository. An admin allows it in Sensei, under Runs, Connections.",
-  no_pull_request: "This item has no pull request to merge.",
+  no_pull_request: "This issue has no pull request to merge.",
   not_open: "The pull request is not open any more. It was merged or closed on GitHub.",
   conflicts: "The pull request has conflicts with its base branch. Resolve them on GitHub, then allow the merge again.",
   connection_cannot_merge:
@@ -239,7 +239,7 @@ export const MERGE_REFUSALS: Record<string, string> = {
   merge_queue: "The base branch has a merge queue on GitHub, and Sensei does not merge into a queue. Add the pull request to the queue on GitHub.",
   auto_merge_is_off: "The repository does not allow auto-merge on GitHub. Turn on \"Allow auto-merge\" in its settings on GitHub, then allow the merge again.",
   head_moved: "The pull request got a new commit since you looked at it, so nothing was allowed. Look at the new commit, then allow the merge.",
-  invalid_sha: "Sensei could not read the commit Genba sent, so nothing was allowed. Look at the item again, then allow the merge.",
+  invalid_sha: "Sensei could not read the commit Genba sent, so nothing was allowed. Look at the issue's page again, then allow the merge.",
   github_did_not_answer: "GitHub did not answer Sensei, so nothing was allowed. Try again in a moment.",
   merging_unavailable: "Merging is not ready on this Sensei yet, so nothing was done. Try again in a moment.",
   role_not_read: "Sensei could not read who your key belongs to, so nothing was done. Try again in a moment.",
@@ -273,7 +273,7 @@ const REFUSALS_FOR: Record<MergeAsk, Record<string, string>> = {
 
 /** For the pull request that reverts a change: what the same code means there. */
 const REFUSALS_OF_REVERT: Record<string, string> = {
-  no_pull_request: "No pull request that reverts this change is open any more. Revert the change again from its item.",
+  no_pull_request: "No pull request that reverts this change is open any more. Revert the change again from its issue's page.",
   not_open: "The pull request that reverts this change is not open any more. It was merged or closed on GitHub.",
 };
 

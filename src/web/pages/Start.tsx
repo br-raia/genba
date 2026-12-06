@@ -38,7 +38,7 @@ import { C, Glyph, MarkSvg, MiniLine } from "../draw.js";
 import { extraForShape, marksLeft, repoOfDraft, requestOfDraft, type DraftExtra } from "../lib/draft.js";
 import { count, draftNow } from "../lib/format.js";
 import { to, type Route } from "../lib/route.js";
-import { githubPages, labelCheck, setupStep, typedIssues, type LabelCheck, type SetupStep } from "../lib/setup.js";
+import { githubPages, keptSetupOf, labelCheck, SETUP_KEY, setupStep, setupTouched, startWords, typedIssues, type KeptSetup, type LabelCheck, type SetupStep } from "../lib/setup.js";
 import { Cannot, Help, Lacks, Loading, PageProblem, Pager, ProblemLine, Unable } from "../ui.js";
 import { Crumbs, Go, NextAction } from "./path.js";
 import { DraftCard, type Drafted } from "./StartDraft.js";
@@ -223,7 +223,28 @@ function useLabelCheck(source: SourceView | null, label: string, repo: string): 
   }, [source, labels.data, labels.problem, label, repo]);
 }
 
-/** The first two steps: a line that is not made yet. Nothing here is kept until the line is saved. */
+function readKept(): KeptSetup | null {
+  try {
+    return keptSetupOf(window.localStorage.getItem(SETUP_KEY));
+  } catch {
+    return null;
+  }
+}
+
+function writeKept(kept: KeptSetup | null): void {
+  try {
+    if (kept && setupTouched(kept)) window.localStorage.setItem(SETUP_KEY, JSON.stringify(kept));
+    else window.localStorage.removeItem(SETUP_KEY);
+  } catch {
+    // A browser that keeps nothing holds the choices until the page is left.
+  }
+}
+
+/**
+ * The first two steps: a line that is not made yet. Genba keeps nothing of
+ * it until the line is saved. This browser keeps what was chosen, so
+ * leaving the page loses nothing, and the page says so on the way back.
+ */
 function NewLine() {
   const { session, go, say } = useApp();
   const may = useMay();
@@ -232,13 +253,17 @@ function NewLine() {
   const noRules = useLacks("rules");
   const noSources = useLacks("sources");
 
-  const [focus, setFocus] = useState<1 | 2>(1);
-  const [sourceId, setSourceId] = useState<string | null>(null);
-  const [repoTyped, setRepoTyped] = useState("");
-  const [shapeId, setShapeId] = useState<string>("fix-it");
-  const [label, setLabel] = useState<string | null>(null);
-  const [name, setName] = useState<string | null>(null);
+  // What this browser kept of a setup that was left before the line was saved.
+  const [before] = useState<KeptSetup | null>(readKept);
+  const [cameBack, setCameBack] = useState(before !== null);
+  const [focus, setFocus] = useState<1 | 2>(before?.focus ?? 1);
+  const [sourceId, setSourceId] = useState<string | null>(before?.source ?? null);
+  const [repoTyped, setRepoTyped] = useState(before?.repoTyped ?? "");
+  const [shapeId, setShapeId] = useState<string>(before?.shape ?? "fix-it");
+  const [label, setLabel] = useState<string | null>(before?.label ?? null);
+  const [name, setName] = useState<string | null>(before?.name ?? null);
   const act = useAct();
+  useEffect(() => writeKept({ focus, source: sourceId, repoTyped, shape: shapeId, label, name }), [focus, sourceId, repoTyped, shapeId, label, name]);
 
   // A line from a sentence: what was typed, the draft, and the parts of it the steps have no field for.
   const drafts = useRead<DraftsView>(may.change ? "/api/drafts" : null, []);
@@ -359,6 +384,8 @@ function NewLine() {
     };
     const line = await act.run<LineDetail>("POST", "/api/lines", request);
     if (!line) return;
+    // The line is saved: Genba keeps it from here, so the browser lets its copy go.
+    writeKept(null);
     say(`${line.name} is saved. It is off.`);
     // From here on the address names the line, so coming back opens its setup where it was left.
     go(to.start(line.id), { replace: true });
@@ -415,11 +442,34 @@ function NewLine() {
 
   return (
     <div className="setup" data-page="setup" data-setup="new">
-      <Crumbs trail={[]} here="Set up a line" />
+      <Crumbs trail={[{ name: "Lines", to: to.lines() }]} here="Set up a line" />
       <div className="head">
         <h1>Set up a line</h1>
         <p className="sub">Five steps. Nothing runs, and nothing changes on GitHub, until you turn the line on.</p>
       </div>
+      {cameBack && (
+        <p className="sukept" role="status" data-kept>
+          <Glyph name="clock" s={14} c="currentColor" />
+          <span>These choices are not saved yet. This browser kept them from last time. They are saved when you press Save the line in step 2.</span>
+          <button
+            type="button"
+            className="lnk"
+            data-do="start-over"
+            onClick={() => {
+              writeKept(null);
+              setCameBack(false);
+              setFocus(1);
+              setSourceId(null);
+              setRepoTyped("");
+              setShapeId("fix-it");
+              setLabel(null);
+              setName(null);
+            }}
+          >
+            Start over
+          </button>
+        </p>
+      )}
 
       {focus === 1 ? (
         <Step n={1} state="now" sub="Sensei reads the issues of this repository, and later opens its pull requests there. Choosing it changes nothing.">
@@ -682,7 +732,7 @@ function TryStep({ line, path, source }: { line: LineDetail; path: PathView; sou
           {may.change ? (
             <>
               <button type="button" className="btn primary" disabled={items.length === 0 || act.busy} data-do="try" onClick={() => void tryIt()}>
-                <Glyph name="play" s={13} c="#fff" w={2.2} /> {items.length === 0 ? "Try it" : `Try it on ${count(items.length, "issue")}`}
+                <Glyph name="play" s={13} c="#fff" w={2.2} /> {startWords("Try it on", items)}
               </button>
               <p className="does">Sensei works on each as a rehearsal while you watch. It opens no pull request and changes no issue.</p>
               <ProblemLine problem={act.problem} seen />
@@ -750,19 +800,25 @@ function GiveStep({ line, path, source }: { line: LineDetail; path: PathView; so
         ) : (
           <div className="supick">
             <p className="nothing" data-full>
-              {line.name} already works on {count(line.on_the_line, "issue")}, which is as many as it takes at once. Give it another when one ends.
+              {line.name} already works on {count(line.on_the_line, "issue")}, which is as many as it takes at once. Give it another when one ends.{" "}
+              <Link className="lnk" to={to.line(line.id)}>
+                See what it works on
+              </Link>
             </p>
           </div>
         )}
         <aside className="suside" aria-label="Start it">
-          <b className="sucount" data-count={items.length}>
-            {items.length === 0 ? (room > 0 ? `Tick up to ${room === 1 ? "1 issue" : `${room} issues`}` : "No room now") : `${count(items.length, "issue")} picked`}
-          </b>
+          {/* A line with no room is said once, beside this. No button is shown that cannot be pressed. */}
+          {room > 0 && (
+            <b className="sucount" data-count={items.length}>
+              {items.length === 0 ? `Tick up to ${room === 1 ? "1 issue" : `${room} issues`}` : `${count(items.length, "issue")} picked`}
+            </b>
+          )}
           <Picked items={items} />
-          {may.answer ? (
+          {room === 0 ? null : may.answer ? (
             <>
               <button type="button" className="btn primary" disabled={items.length === 0 || act.busy} data-do="give" onClick={() => void give()}>
-                <Glyph name="play" s={13} c="#fff" w={2.2} /> {items.length === 0 ? "Start on it" : `Start on ${items.length === 1 ? `#${items[0]}` : count(items.length, "issue")}`}
+                <Glyph name="play" s={13} c="#fff" w={2.2} /> {startWords("Start on", items)}
               </button>
               <p className="does">
                 {asks
@@ -778,7 +834,7 @@ function GiveStep({ line, path, source }: { line: LineDetail; path: PathView; so
           )}
           {label && (
             <div className="suway" data-way="label">
-              <b>Or let GitHub start it</b>
+              <b>{room > 0 ? "Or let GitHub start it" : "Its label on GitHub"}</b>
               <p>
                 Put the label <code>{label}</code> on an issue of {repo}. Sensei starts on it within seconds of GitHub telling it, and it shows on Home by itself.
               </p>
@@ -811,7 +867,7 @@ function LineSetup({ id }: { id: string }) {
   const line = detail.data;
   if (!path || !line) {
     const problem = read.problem ?? detail.problem;
-    return problem ? <PageProblem problem={problem} retry={() => (read.reload(), detail.reload())} /> : <Loading what="Reading where the setup stands" />;
+    return problem ? <PageProblem problem={problem} retry={() => (read.reload(), detail.reload())} back={{ label: "See the lines", to: to.lines() }} /> : <Loading what="Reading where the setup stands" />;
   }
   const source = sources.data?.have === false ? null : ((sources.data?.sources ?? []).find((one) => one.where === line.repo) ?? null);
   const waitsForSources = !sources.data && !sources.problem;
@@ -825,7 +881,7 @@ function LineSetup({ id }: { id: string }) {
   const label = line.source.kind === "github" ? line.source.label : null;
   const does = `${line.stations.map((station) => station.name).join(", ")}. ${label ? `Starts on the label ${label}.` : "Starts on the issues you give it."}`;
   const change = may.writes ? (
-    <Link className="lnk" to={to.line(id)} title="Opens the line's page, where its file is changed.">
+    <Link className="lnk" to={to.line(id, "rules")} title="Opens the line's file, where this is changed.">
       Change
     </Link>
   ) : null;

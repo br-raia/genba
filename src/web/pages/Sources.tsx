@@ -1,6 +1,7 @@
 /**
- * Sources: the repositories work comes from, what waits in each, which
- * lines start from it, and what it cannot do with the reason.
+ * Repositories, a part of Settings: the repositories work comes from, what
+ * waits in each, which lines start from it, and what it cannot do with the
+ * reason. A repository is connected on Sensei, and the page says so.
  */
 import { useEffect, useState } from "react";
 import type { Page, SourceItem, SourceShape, SourcesResponse, SourceView } from "../../shared/api.js";
@@ -10,7 +11,7 @@ import { C, Glyph, MarkSvg } from "../draw.js";
 import { moment } from "../lib/format.js";
 import { to, type Route } from "../lib/route.js";
 import { Lacks, Loading, PageProblem, Pager, ProblemLine } from "../ui.js";
-import { Head } from "./parts.js";
+import { SettingsHead } from "./Settings.js";
 
 type SourcesRoute = Extract<Route, { page: "sources" }>;
 
@@ -107,7 +108,7 @@ function Waiting({ source }: { source: SourceView }) {
             <span>
               {item.item_id ? (
                 <Link className="pill work" to={to.item(item.item_id)}>
-                  on a line
+                  a line has it
                 </Link>
               ) : item.may_start ? (
                 <span className="pill idle">waits</span>
@@ -140,27 +141,38 @@ export function SourcesPage({ route }: { route: SourcesRoute }) {
   const lacks = useLacks("sources");
   const may = useMay();
   const found = sources.data;
-  if (!found) return sources.problem ? <PageProblem problem={sources.problem} retry={sources.reload} /> : <Loading what="Reading the sources" />;
+  if (!found) {
+    return (
+      <>
+        <SettingsHead on="repositories" />
+        {sources.problem ? <PageProblem problem={sources.problem} retry={sources.reload} /> : <Loading what="Reading the repositories" />}
+      </>
+    );
+  }
   const open = found.sources.find((one) => one.id === route.source) ?? found.sources[0] ?? null;
+  const none = found.have && found.sources.length === 0;
 
   return (
     <>
-      <Head title="Sources" sub="Where the work comes from.">
-        {may.writes && (
-          <div className="end">
-            <Link className="btn primary" to={to.start()}>
-              <Glyph name="plus" s={14} c="#fff" w={2.2} /> New line
-            </Link>
-          </div>
+      <SettingsHead on="repositories" />
+      <div className="reposay" data-repositories={found.sources.length}>
+        <p>
+          <b>{none ? "No repository is connected yet." : "The repositories Sensei is connected to."}</b> A line takes its issues from one of them and opens its pull requests there. A repository is connected on Sensei, under Runs, Connections,
+          not here: Genba shows the ones Sensei has.
+        </p>
+        {may.writes && !none && found.have && (
+          <Link className="btn small" to={to.newLine()} data-do="new-line">
+            Set up a line from one
+          </Link>
         )}
-      </Head>
+      </div>
       {!found.have && (
         <div className="card" data-no-sources>
           <p className="qq">{lacks ?? found.sentence}</p>
           <ul className="cant">
             <li>
               <Glyph name="hand" s={14} c={C.done} />
-              <span>A line can still be sent an issue by hand, by its number.</span>
+              <span>A line can still be given an issue by hand, by its number.</span>
             </li>
             <li>
               <Glyph name="clock" s={14} c={C.done} />
@@ -182,7 +194,11 @@ export function SourcesPage({ route }: { route: SourcesRoute }) {
                 <em style={{ color: one.state === "connected" ? "var(--done-ink)" : "var(--bad-ink)" }}>{one.state === "connected" ? "connected" : "lapsed"}</em>
               </Link>
             ))}
-            {found.sources.length === 0 && found.sentence && <p className="card">{found.sentence}</p>}
+            {found.sources.length === 0 && found.sentence && (
+              <p className="card" data-empty="repositories">
+                {found.sentence} It is listed here a moment after.
+              </p>
+            )}
             {found.later.map((one) => (
               <div className="src later" key={one.kind} title={one.sentence}>
                 <MarkSvg kind={one.kind} s={30} />
@@ -206,7 +222,7 @@ export function SourcesPage({ route }: { route: SourcesRoute }) {
                 <ul className="cant">
                   {open.lines.map((line) => (
                     <li key={line.id}>
-                      <Link className="lnk" to={to.line(line.id, "now")}>
+                      <Link className="lnk" to={to.line(line.id)}>
                         {line.name}
                       </Link>
                     </li>

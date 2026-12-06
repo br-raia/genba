@@ -10,7 +10,8 @@ import { Link, useAct, useApp, useLacks, useMay, useRead } from "../ctx.js";
 import { C, Glyph } from "../draw.js";
 import { asksWord, count, cut, duration, itemTone, moment, money, since, stopTone, storyWord } from "../lib/format.js";
 import { needsYouKey } from "../lib/keys.js";
-import { to, type Route } from "../lib/route.js";
+import { to, trailOf, type Route } from "../lib/route.js";
+import { mainIsPull, storyPill } from "../lib/work.js";
 import { Cannot, Dialog, Loading, PageProblem, ProblemLine, Seg } from "../ui.js";
 import { AskButton, AskedLine } from "./Ask.js";
 import { ItemMerge } from "./Merge.js";
@@ -98,12 +99,20 @@ function NowCard({ item, pressed, onCancel }: { item: ItemDetail; pressed: Press
   const onward = next && next.action && (next.at === "tried" || next.at === "made" || next.at === "on" || next.at === "tried_none") ? next.action : null;
   // The next step is this page's own button then, so the strip under the top bar stays away.
   useSaysNext(item.try_id !== null && onward !== null && !live);
+  // Opening the pull request is the main thing only while reading and merging it on GitHub is what is left.
+  // Where a merge is allowed here the card below has the main button, and once it is merged or closed nothing is.
+  const mainPull = mainIsPull(item);
+  const pill = storyPill(item, tone, storyWord(item.state, item.try, item.pull_request !== null));
   return (
     <section className={`card story${asked ? " ask" : item.state === "failed" || item.state === "sent_back" ? " badc" : ""}`} data-now={item.state} aria-label="Where this issue stands">
       <div className="sw">
         <h4>
-          <span className={`pill ${tone}`}>{storyWord(item.state, item.try, item.pull_request !== null)}</span>
-          {item.state === "needs_person" && waited && waited !== "now" && <em>for {waited}</em>}
+          {/* The headline says who it waits for. Above it stands only what the headline does not say: since when. */}
+          {item.state === "needs_person" ? (
+            <em data-waited>{waited && waited !== "now" ? `Asked ${waited} ago` : "Asked just now"}</em>
+          ) : (
+            <span className={`pill ${pill.tone}`}>{pill.words}</span>
+          )}
         </h4>
         <h1 className="qq" data-headline>
           {item.headline}
@@ -151,7 +160,7 @@ function NowCard({ item, pressed, onCancel }: { item: ItemDetail; pressed: Press
           </div>
         )}
         {item.pull_request && !item.try && (
-          <a className="btn primary" href={item.pull_request.url} target="_blank" rel="noreferrer" data-do="open-pr">
+          <a className={mainPull ? "btn primary" : "btn"} href={item.pull_request.url} target="_blank" rel="noreferrer" data-do="open-pr">
             Open the pull request on GitHub
           </a>
         )}
@@ -194,7 +203,7 @@ function Asked({ item }: { item: ItemDetail }) {
   );
 }
 
-/** Each station of the journey in words: what it did, what it checked, what it was not sure of. */
+/** Each step of the story in words: what it did, what it checked, what it was not sure of. */
 function Stops({ item }: { item: ItemDetail }) {
   const shown = item.stations.filter((station) => station.state !== "ahead" && station.state !== "skipped");
   if (shown.length === 0) return null;
@@ -344,9 +353,10 @@ export function ItemPage({ route }: { route: ItemRoute }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [keyed, route.tab]);
 
-  if (!found) return item.problem ? <PageProblem problem={item.problem} retry={item.reload} /> : <Loading what="Reading the issue" />;
+  if (!found) return item.problem ? <PageProblem problem={item.problem} retry={item.reload} back={{ label: "See the work", to: to.work() }} /> : <Loading what="Reading the issue" />;
   
-  const trail = [{ name: found.line_name, to: to.line(found.line, "history") }, ...(found.try_id ? [{ name: "A try", to: to.try(found.try_id) }] : [])];
+  // Home, then the line, then the try when it is an issue of one: each a way up.
+  const trail = trailOf({ line: found.line, line_name: found.line_name, try_id: found.try_id });
 
   return (
     <>

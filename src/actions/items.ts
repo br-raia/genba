@@ -1,7 +1,8 @@
 /**
- * What a person does to an item: send one by hand, answer it, say
- * something to it while it works, cancel it, say how its pull request
- * turned out. What the person typed goes to Sensei and nowhere else.
+ * What a person does to an issue a line works on: give the line one by
+ * hand, answer it, say something to it while it is worked on, cancel it,
+ * say how its pull request turned out. What the person typed goes to
+ * Sensei and nowhere else.
  */
 import type { AnswerRequest, Done, ItemDone, OutcomeRequest } from "../shared/api.js";
 import type { KnownLine } from "../engine/context.js";
@@ -18,11 +19,11 @@ const RUN_ID = /^[0-9a-f-]{36}$/;
 
 /** The item, read from Sensei when Genba does not hold it. Only items of Genba's own lines are found. */
 export async function mustItem(engine: Engine, id: string): Promise<Item> {
-  if (!RUN_ID.test(id)) throw notFound("an item of that id");
+  if (!RUN_ID.test(id)) throw notFound("an issue of that id");
   const kept = engine.ctx.store.get(id);
   if (kept) return kept;
   const item = await engine.watcher.read(id).catch(() => undefined);
-  if (!item) throw notFound("an item of that id");
+  if (!item) throw notFound("an issue of that id");
   return item;
 }
 
@@ -56,14 +57,14 @@ export async function sendItem(engine: Engine, lineId: string, issue: unknown): 
   ctx.must();
   const line = mustLine(engine, lineId);
   const pushed = line.record.pushed;
-  if (!pushed || !line.record.on) throw new Refusal("line_is_off", "This line is off. Turn it on, then send it an item.", 409);
-  if (pausedOf(ctx, line)) throw new Refusal("line_is_paused", "This line is paused. Resume it, then send it an item.", 409);
+  if (!pushed || !line.record.on) throw new Refusal("line_is_off", "This line is off. Turn it on, then give it an issue.", 409);
+  if (pausedOf(ctx, line)) throw new Refusal("line_is_paused", "This line is paused. Resume it, then give it an issue.", 409);
   const limits = limitsOf(ctx, line);
   const live = ctx.store.live(line.id).length;
   const most = line.line?.limits.at_once ?? limits.at_once.value ?? 3;
-  if (live >= most) throw new Refusal("line_is_full", `This line already has ${count(live, "item")} at work, which is its limit. Wait for one to finish.`, 409);
+  if (live >= most) throw new Refusal("line_is_full", `This line is already working on ${count(live, "issue")}, which is its limit. Wait for one to finish.`, 409);
   if (limits.a_day.reached) throw new Refusal("limit_reached", "This line has spent what it may today. Raise the limit, or wait until tomorrow.", 409);
-  if (limits.a_month.reached) throw new Refusal("limit_reached", "This line has spent what it may this month. Raise the limit to send more.", 409);
+  if (limits.a_month.reached) throw new Refusal("limit_reached", "This line has spent what it may this month. Raise the limit to give it more.", 409);
 
   let input: Record<string, unknown> = {};
   let read = true;
@@ -81,14 +82,14 @@ export async function sendItem(engine: Engine, lineId: string, issue: unknown): 
   }
   const run = await ctx.write((client) => client.start(body));
   const item = engine.watcher.take(run);
-  if (!item) throw new Refusal("genba_problem", "Sensei started the item, but Genba could not read it. It will show on the floor shortly.", 500);
+  if (!item) throw new Refusal("genba_problem", "Sensei started on the issue, but Genba could not read it. It will show on Home shortly.", 500);
   ctx.telemetry.record("item.sent", { line: line.id, run_id: run.id }, { by: "hand" });
   engine.watcher.soon();
   const ref = brief(item).ref;
   return {
     ok: true,
     item: brief(item),
-    sentence: read ? `${ref} is on the line.` : `${ref} is on the line. This Sensei cannot read the issue for Genba, so the stations were given only its number.`,
+    sentence: read ? `${ref} is being worked on.` : `${ref} is being worked on. This Sensei cannot read the issue for Genba, so the steps were given only its number.`,
   };
 }
 
@@ -115,14 +116,14 @@ export async function answerItem(engine: Engine, id: string, request: AnswerRequ
   const now = (await refreshed(engine, id, run)) ?? item;
   const sentence =
     decision === "correct"
-      ? "The station works on it again with what you said."
+      ? "The step works on it again with what you said."
       : kind === "action"
         ? decision === "approve"
-          ? "The station goes on."
-          : "The station was told no, and goes on without it."
+          ? "The step goes on."
+          : "The step was told no, and goes on without it."
         : decision === "approve"
           ? "Sensei is pushing the change."
-          : "The item was sent back. Nothing was opened.";
+          : "The issue was stopped. Nothing was opened.";
   return { ok: true, item: brief(now), sentence };
 }
 
@@ -130,11 +131,11 @@ export async function sayToItem(engine: Engine, id: string, text: unknown): Prom
   const { ctx } = engine;
   const item = await mustItem(engine, id);
   const words = typeof text === "string" ? text.trim() : "";
-  if (!words) throw new Refusal("missing_text", "Say something for the station to read.");
+  if (!words) throw new Refusal("missing_text", "Say something for the step to read.");
   if (words.length > 4000) throw new Refusal("text_too_long", "That is too long for Sensei to take. Keep it under 4,000 characters.");
   await ctx.write((client) => client.say(id, words));
   ctx.telemetry.record("item.said", { line: item.line, run_id: id, station: item.station });
-  return { ok: true, sentence: "The station reads it at its next step." };
+  return { ok: true, sentence: "The step reads it as soon as it can." };
 }
 
 export async function cancelItem(engine: Engine, id: string): Promise<ItemDone> {
@@ -146,7 +147,7 @@ export async function cancelItem(engine: Engine, id: string): Promise<ItemDone> 
   // Sensei cancels at once what is queued, waits, or is between two steps. What is at work it only tells to stop:
   // the run stays `running` with this error until its next step, and is cancelled then.
   const stopping = run.status === "running" && run.error === "cancel_requested";
-  return { ok: true, item: brief(now), sentence: now.state === "cancelled" ? "The item was cancelled." : stopping ? "Sensei is stopping the item." : "The item had already finished." };
+  return { ok: true, item: brief(now), sentence: now.state === "cancelled" ? "The work on it was cancelled." : stopping ? "Sensei is stopping the work on it." : "The work on it had already finished." };
 }
 
 /** A person says what became of an item's pull request. Only for when Sensei cannot say. */

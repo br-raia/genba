@@ -360,6 +360,13 @@ export class FloorStore {
       item.rejected = true;
     }
     if (item.failed) item.failed = { ...item.failed, reason: detail.failed_with, read: true };
+    if (item.state === "needs_person" && detail.none_waits === true) {
+      // Its question was answered a moment ago and Sensei has not said yet that the run goes on. No step waits, so it is not asked about again.
+      const at = stations.find((one) => one.id === item.station);
+      item.state = "working";
+      item.station = stations.find((one) => one.kind !== "person" && one.step === at?.step)?.id ?? item.station;
+      item.since = detail.read_at;
+    }
     if (item.state === "needs_person" && detail.waiting_since) item.since = detail.waiting_since;
     if (detail.question?.station) item.station = detail.question.station;
     this.#count(item, stations);

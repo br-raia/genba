@@ -7,9 +7,10 @@ import { Fragment, useCallback, useEffect, useState, useSyncExternalStore, type 
 import type { GoTo, PathAction, PathResponse, PathStep, PathView } from "../../shared/api.js";
 import { Link, useApp, useMay, useRead } from "../ctx.js";
 import { C, Glyph } from "../draw.js";
-import { addressOf, clock, clockWords, HIDDEN_KEY, hiddenName, hiddenOf, hide, stripShown, type Hidden } from "../lib/path.js";
+import { addressOf, clock, clockWords, HIDDEN_KEY, hiddenName, hiddenOf, hide, show, stripOffer, stripShown, type Hidden } from "../lib/path.js";
 import { to } from "../lib/route.js";
 import { Unable } from "../ui.js";
+import { ResumeButton } from "./May.js";
 import { PlanDialog } from "./parts.js";
 
 /** The time, moving on each second while something on the page counts. */
@@ -43,21 +44,32 @@ function readHidden(): Hidden {
   }
 }
 
-/** What this browser hid of the path, and the way to hide more. Kept in the browser: hiding it for yourself hides it for nobody else. */
-export function useHidden(): [Hidden, (part: keyof Hidden, what: string) => void] {
+// Every part of the page that reads what was hidden, so the strip and Home never say different things.
+const readers = new Set<(hidden: Hidden) => void>();
+
+function keep(after: Hidden): void {
+  try {
+    window.localStorage.setItem(HIDDEN_KEY, JSON.stringify(after));
+  } catch {
+    // A browser that keeps nothing hides it until the page is loaded again.
+  }
+  readers.forEach((one) => one(after));
+}
+
+/**
+ * What this browser hid of the path, the way to hide more, and the way to
+ * show one again. Kept in the browser: hiding it for yourself hides it for
+ * nobody else.
+ */
+export function useHidden(): [Hidden, (part: keyof Hidden, what: string) => void, (part: keyof Hidden, what: string) => void] {
   const [hidden, setHidden] = useState<Hidden>(readHidden);
-  const put = useCallback((part: keyof Hidden, what: string) => {
-    setHidden((before) => {
-      const after = hide(before, part, what);
-      try {
-        window.localStorage.setItem(HIDDEN_KEY, JSON.stringify(after));
-      } catch {
-        // A browser that keeps nothing hides it until the page is loaded again.
-      }
-      return after;
-    });
+  useEffect(() => {
+    readers.add(setHidden);
+    return () => void readers.delete(setHidden);
   }, []);
-  return [hidden, put];
+  const put = useCallback((part: keyof Hidden, what: string) => keep(hide(readHidden(), part, what)), []);
+  const take = useCallback((part: keyof Hidden, what: string) => keep(show(readHidden(), part, what)), []);
+  return [hidden, put, take];
 }
 
 // How many parts of the page shown have the next step as their own button, and who is told when that changes.
@@ -110,13 +122,14 @@ export function NextAction({ action, line, name, small = false, quiet = false }:
   const allowed = action.needs === null || (makes ? may.writes : may[action.needs]);
   if (!allowed) return small ? null : <Unable needs={action.needs ?? "change"} text={makes} />;
   const look = `btn${quiet ? "" : " primary"}${small ? " small" : ""}`;
+  if (action.do === "resume" && line) return <ResumeButton line={line} size={small ? "small" : ""} words={action.label} quiet={quiet} />;
   if (action.do === "turn_on" && line) {
     return (
       <>
         <button type="button" className={look} data-do="turn-on" onClick={() => setPlan(true)}>
           {action.label}
         </button>
-        {plan && <PlanDialog line={line} name={name ?? line} onClose={() => setPlan(false)} onDone={() => go(to.start(line))} />}
+        {plan && <PlanDialog line={line} name={name ?? line} onClose={() => setPlan(false)} onDone={() => go(addressOf(action.to).href)} />}
       </>
     );
   }
@@ -173,12 +186,13 @@ export function NextStrip() {
   const path: PathView | null | undefined = read.data?.path;
   if (!path || !stripShown(path, route, hidden, saysIt)) return null;
   const tone = path.at === "waiting" ? " ask" : "";
+  const offered = stripOffer(path);
   return (
     <div className={`nextstrip${tone}`} role="status" data-next={path.at}>
       <Glyph name="next" s={14} c="currentColor" w={2.2} />
       <span className="ns">{path.next}</span>
-      {path.action && <NextAction action={path.action} line={path.line} name={path.line_name} small />}
-      {!path.action && path.second && <NextAction action={path.second} line={path.line} name={path.line_name} small quiet />}
+      {/* The strip reminds. It is never a page's main button, so what it offers is a plain one. */}
+      {offered && <NextAction action={offered} line={path.line} name={path.line_name} small quiet />}
       <Link className="lnk" to={to.floor()}>
         See all steps
       </Link>

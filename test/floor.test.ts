@@ -61,11 +61,11 @@ describe("the floor", () => {
 
     await on(engine);
     await pass(fake, engine, 0);
-    expect(line(engine)).toMatchObject({ state: "quiet", sentence: "Nothing is on the line. It starts when an issue gets the label genba." });
+    expect(line(engine)).toMatchObject({ state: "quiet", sentence: "Nothing is being worked on. It starts when an issue gets the label genba." });
 
     fake.label("acme/app", 1, "genba");
     await pass(fake, engine, 5);
-    expect(line(engine)).toMatchObject({ state: "flowing", on_the_line: 1, sentence: "1 item on the line." });
+    expect(line(engine)).toMatchObject({ state: "flowing", on_the_line: 1, sentence: "1 issue is being worked on." });
     expect(line(engine).stations.map((station) => [station.id, station.lamp, station.on])).toEqual([
       ["triage", "working", 1],
       ["build", "idle", 0],

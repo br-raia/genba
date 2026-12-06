@@ -7,6 +7,7 @@ import type { ApiProblem } from "./api.js";
 import { Link, useMay } from "./ctx.js";
 import { Glyph } from "./draw.js";
 import { closesDialog } from "./lib/keys.js";
+import { waysOut } from "./lib/work.js";
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -34,7 +35,9 @@ export function Dialog({
   const heading = useId();
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
-    const first = box.current?.querySelector<HTMLElement>("[data-first]") ?? box.current?.querySelector<HTMLElement>(FOCUSABLE);
+    // The button a dialog opens on may not be ready yet, while Sensei is asked. The dialog itself is focused then, so Escape still closes it.
+    const wanted = box.current?.querySelector<HTMLElement>("[data-first]");
+    const first = wanted ? (wanted.matches(":disabled") ? null : wanted) : box.current?.querySelector<HTMLElement>(FOCUSABLE);
     (first ?? box.current)?.focus();
     return () => before?.focus?.();
   }, []);
@@ -173,17 +176,22 @@ export function ProblemLine({ problem, retry, seen = false }: { problem: ApiProb
 }
 
 /** A page that could not be read: one sentence, and a way to try again. */
-export function PageProblem({ problem, retry }: { problem: ApiProblem; retry(): void }) {
+export function PageProblem({ problem, retry, back = null }: { problem: ApiProblem; retry(): void; back?: { label: string; to: string } | null }) {
   return (
-    <div className="card empty" role="alert">
+    <div className="card empty" role="alert" data-problem={problem.code}>
       <p className="qq">{problem.message}</p>
       <div className="row-btns">
-        <button type="button" className="btn" onClick={retry}>
-          Try again
-        </button>
-        <Link className="btn" to="/">
-          Go home
-        </Link>
+        {waysOut(problem.code, back).map((way) =>
+          way.do === "retry" ? (
+            <button key={way.label} type="button" className="btn" data-do="retry" onClick={retry}>
+              {way.label}
+            </button>
+          ) : (
+            <Link key={way.label} className="btn" to={way.to} data-do={way.to === "/" ? "home" : "back"}>
+              {way.label}
+            </Link>
+          ),
+        )}
       </div>
     </div>
   );

@@ -65,7 +65,7 @@ export function plan(compiled: Compiled, sensei: OnSensei, have: Have): Plan {
 
   for (const definition of compiled.agents) {
     const name = definition.agent as string;
-    const what = name === compiled.parent ? "the line" : `the station ${stationOf(compiled, name)}`;
+    const what = name === compiled.parent ? "the line" : `the step ${stationOf(compiled, name)}`;
     const saved = sensei.agents.get(name);
     if (!saved) {
       steps.push({ on: "agent", name, action: "create", sentence: `Sensei will save ${what} as ${name}.`, changes: [] });
@@ -91,7 +91,7 @@ export function plan(compiled: Compiled, sensei: OnSensei, have: Have): Plan {
       blockers.push(sensei.source.why ?? `Sensei cannot start work from ${start.repo}. Connect it through Sensei's GitHub App.`);
     }
     if (compiled.request.approve_before_push) {
-      blockers.push("This Sensei cannot ask a person about an item a label started. Remove the person station, or start the line by hand.");
+      blockers.push("This Sensei cannot ask a person about an issue a label started. Remove the step where a person decides, or start the line by hand.");
     }
     const label = start.rule.when.label;
     if (sensei.label_taken_by) {
@@ -130,7 +130,7 @@ export function plan(compiled: Compiled, sensei: OnSensei, have: Have): Plan {
 
   if (start.kind === "schedule") {
     if (compiled.request.approve_before_push) {
-      blockers.push("This Sensei cannot ask a person about an item a schedule started. Remove the person station, or start the line by hand.");
+      blockers.push("This Sensei cannot ask a person about work a schedule started. Remove the step where a person decides, or start the line by hand.");
     }
     const wanted = start.schedule;
     if (!sensei.schedule) {

@@ -44,12 +44,12 @@ export const HELP = `genba                      start Genba here and open it in 
 genba serve                start Genba as a server for a team: docs/server.md
 genba status               say how each line is doing
 genba needs                list what waits for you
-genba answer <item> approve|correct|reject [words]
-                           answer an item that waits
-genba people               list who can be asked about an item that waits
-genba ask <item> <person> [note words]
-                           hand an item's question to someone else
-genba send <line> <issue>  send one issue to a line
+genba answer <issue> approve|correct|reject [words]
+                           answer an issue that waits
+genba people               list who can be asked about an issue that waits
+genba ask <issue> <person> [note words]
+                           hand an issue's question to someone else
+genba send <line> <issue>  give a line one issue
 genba pause <line>         pause a line
 genba resume <line>        start a line again, also one that stopped itself
 genba stop-all             pause every line
@@ -63,7 +63,7 @@ genba may <line> accept    say yes to the offer
 genba may <line> decline   say no to the offer
 genba may <line> lower [level]
                            let the line do less
-genba may <line> raise     step up from only proposing
+genba may <line> raise     let a line that only proposes do more
 genba draft <sentence>     draft a line from one sentence and print it
 genba draft <sentence> --save
                            the same, and save the draft as a line's file
@@ -71,10 +71,10 @@ genba draft <sentence> --save
   --yes            do not ask before a change, or before a draft is paid for
   --dir <folder>   the folder with lines/ in it (default: this folder)
   --port <number>  the port to listen on (default: 4747, or the next free one)
-  --demo           show a made-up floor, with no Sensei key
+  --demo           show four made-up lines, with no Sensei key
   --demo=many      the same, with seventeen lines
   --demo=first     the first run: no sign-in yet, and no lines
-  --demo=team      the floor on a server: people sign in, each with a level
+  --demo=team      the same lines on a server: people sign in, each with a level
   --host <address> with genba serve: where to listen (default: 0.0.0.0)
   --no-open        do not open the browser
   --version        say which Genba this is`;
@@ -169,7 +169,7 @@ export function parseArgs(argv: string[]): Args | { problem: string } {
     return { ...args, command: { name, sentence, save, yes } };
   }
   if (name === "ask") {
-    if (!line || !issue) return { problem: "Say which item and who to ask: genba ask <item> <person> [note words]. Put a name of two words in quotes." };
+    if (!line || !issue) return { problem: "Say which issue and who to ask: genba ask <issue> <person> [note words]. Put a name of two words in quotes." };
     return { ...args, command: { name, item: line, person: issue, note: more.join(" ").trim() } };
   }
   if (name === "status" || name === "stop-all" || name === "needs" || name === "people") {
@@ -178,7 +178,7 @@ export function parseArgs(argv: string[]): Args | { problem: string } {
   }
   if (name === "answer") {
     const decision = DECISIONS.find((one) => one === issue);
-    if (!line || !decision) return { problem: "Say which item and what to answer: genba answer <item> approve|correct|reject [words]" };
+    if (!line || !decision) return { problem: "Say which issue and what to answer: genba answer <issue> approve|correct|reject [words]" };
     const text = more.join(" ").trim();
     if (decision === "correct" && !text) return { problem: "Say what to change after correct." };
     return { ...args, command: { name, item: line, decision, text } };

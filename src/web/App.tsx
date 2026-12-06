@@ -11,6 +11,7 @@ import { parse, pageName, title, type Route } from "./lib/route.js";
 import { FIRST_LINK, linkAfter, linkIsDown, Readers, type Link } from "./lib/stream.js";
 import { HomePage } from "./pages/Home.js";
 import { ItemPage } from "./pages/Item.js";
+import { LinesPage } from "./pages/Lines.js";
 import { NeedsYouPage } from "./pages/NeedsYou.js";
 import { NumbersPage } from "./pages/Numbers.js";
 import { SettingsPage } from "./pages/Settings.js";
@@ -20,6 +21,7 @@ import { StartPage } from "./pages/Start.js";
 import { StationPage } from "./pages/Station.js";
 import { TryPage } from "./pages/Try.js";
 import { Link as To } from "./ctx.js";
+import { WorkPage } from "./pages/Work.js";
 import { Unable } from "./ui.js";
 
 const here = (): Route => parse(window.location.pathname, window.location.search);
@@ -46,6 +48,10 @@ function Page({ route }: { route: Route }) {
   switch (route.page) {
     case "floor":
       return <HomePage route={route} />;
+    case "work":
+      return <WorkPage route={route} />;
+    case "lines":
+      return <LinesPage route={route} />;
     case "station":
       return <StationPage key={`${route.line}/${route.station ?? ""}`} route={route} />;
     case "item":

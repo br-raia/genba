@@ -93,19 +93,19 @@ describe("a line's file", () => {
     const { problems } = read(text);
     expect(problems).toHaveLength(1);
     expect(problems[0].line).toBe(9);
-    expect(problems[0].sentence).toMatch(/^Station 2 is a person, so it must come right after a station that changes the repository\./);
+    expect(problems[0].sentence).toMatch(/^Step 2 is a person, so it must come right after a step that changes the repository\./);
   });
 
   it("finds every problem at once, in the order of the file", () => {
     const text = GOOD.replace("repo: acme/app", "repo: not a repo").replace("at_once: 2", "at_once: 2\n  an_item: 80").replace("  an_item: 4\n", "");
     const { problems } = read(text);
     expect(problems.map((problem) => problem.line)).toEqual([2, 16]);
-    expect(problems[1].sentence).toBe("`limits.an_item` can be at most $50: that is the most Sensei lets one item cost.");
+    expect(problems[1].sentence).toBe("`limits.an_item` can be at most $50: that is the most Sensei lets one issue cost.");
   });
 
   it("refuses two stations of one name, and a fixed branch on a line that starts from issues", () => {
     const twice = read(GOOD.replace("- name: Build", "- name: Triage"));
-    expect(twice.problems[0].sentence).toMatch(/^Two stations are called `triage`\./);
+    expect(twice.problems[0].sentence).toMatch(/^Two steps are called `triage`\./);
     const branch = read(GOOD.replace("    changes_repo: true\n", "    changes_repo: true\n    branch: updates\n"));
     expect(branch.problems[0]).toMatchObject({ line: 11 });
     expect(branch.problems[0].sentence).toMatch(/^A fixed `branch` only goes on a line that starts on a schedule\./);

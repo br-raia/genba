@@ -315,7 +315,7 @@ function mustHaveSources(ctx: Context): void {
 const SOURCE_ID = /^[\w.:-]{1,80}$/;
 
 function mustSourceId(id: string): string {
-  if (!SOURCE_ID.test(id)) throw notFound("a source of that id");
+  if (!SOURCE_ID.test(id)) throw notFound("a repository of that id");
   return id;
 }
 

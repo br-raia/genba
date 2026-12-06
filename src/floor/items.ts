@@ -57,11 +57,11 @@ export function outlineStations(item: Item, line: KnownLine): ItemStation[] {
   });
 }
 
-/** What a person is asked when the stations were not read yet: only that the item waits. */
+/** What a person is asked when the steps were not read yet: only that the issue waits. */
 function plainQuestion(item: Item): Question {
   return {
     kind: "approval",
-    text: "This item waits for an answer.",
+    text: "This issue waits for an answer.",
     why: null,
     action: null,
     station: item.station,
@@ -80,7 +80,7 @@ export function questionOf(item: Item): Question | null {
 }
 
 function sentenceOf(item: Item, station: string | null, who: string): string {
-  const at = station ?? "a station";
+  const at = station ?? "a step";
   switch (item.state) {
     case "waiting_to_start":
       return "It waits to start.";
@@ -89,10 +89,10 @@ function sentenceOf(item: Item, station: string | null, who: string): string {
     case "needs_person":
       return `It waits for ${who} at ${at}.`;
     case "out":
-      if (item.try) return item.detail?.change ? "A try: it would open a pull request. Nothing was opened." : "A try: it got through every station. Nothing was opened.";
-      return item.pr_url ? "It came out as a pull request." : "It came out of the line.";
+      if (item.try) return item.detail?.change ? "A try: it would open a pull request. Nothing was opened." : "A try: it got through every step. Nothing was opened.";
+      return item.pr_url ? "A pull request was opened for it." : "It is done. No pull request was needed.";
     case "sent_back":
-      return `${at} sent it back.`;
+      return `${at} stopped it.`;
     case "failed":
       return `It stopped at ${at}.`;
     case "cancelled":
@@ -107,7 +107,16 @@ export function tryOf(ctx: Context, item: Pick<Item, "id" | "try">): TryRecord |
 }
 
 /** The top of an item's page: its state in plain words, what that means, and what is left to do or happens by itself. */
-export function storyOf(item: Item, line: KnownLine | undefined, station: string | null, waits: WaitsFor, pull: PullRequestView | null, acts = true): Pick<ItemDetail, "headline" | "means" | "after"> {
+export function storyOf(
+  item: Item,
+  line: KnownLine | undefined,
+  station: string | null,
+  waits: WaitsFor,
+  pull: PullRequestView | null,
+  acts = true,
+  merging: Pick<ItemDetail, "merge" | "revert"> = { merge: null, revert: null },
+): Pick<ItemDetail, "headline" | "means" | "after"> {
+  const { merge, revert: back } = merging;
   const at = station ?? "a step";
   const asks = line?.stations.some((one) => one.kind === "person") === true;
   const opens = line?.stations.some((one) => one.kind === "repo") === true;
@@ -119,6 +128,10 @@ export function storyOf(item: Item, line: KnownLine | undefined, station: string
     case "waiting_to_start":
       return { headline: "It waits to start.", means: item.try ? rehearsal : "Sensei starts on it when the line has room.", after: null };
     case "working":
+      // A person said no a moment ago. Sensei has not said yet that it stopped.
+      if (item.detail?.rejected && item.detail.none_waits) {
+        return { headline: "A person said no. Sensei is stopping it.", means: item.try ? rehearsal : "Nothing was opened. There is nothing to do.", after: null };
+      }
       return {
         headline: `Sensei is working on it, at ${at}.`,
         means: item.try ? rehearsal : "There is nothing to do. This page updates by itself.",
@@ -143,12 +156,35 @@ export function storyOf(item: Item, line: KnownLine | undefined, station: string
       }
       if (pull) {
         const number = pull.number !== null ? ` #${pull.number}` : "";
-        if (pull.fate === "merged") return { headline: `Its pull request${number} was merged.`, means: "The change is in the repository.", after: null };
+        if (pull.fate === "merged") {
+          // A merged change that is being reverted, or was: the story says so first.
+          if (back?.state === "done") return { headline: "Its change was merged, then reverted.", means: back.sentence, after: null };
+          if (back?.state === "proposed") {
+            const allowed = back.merge?.state === "waiting";
+            return {
+              headline: "Its change was merged. A pull request that reverts it is open.",
+              means: back.sentence,
+              after: allowed ? "The revert is allowed. GitHub merges it once its checks pass." : back.merge?.can.allow ? "Nothing is reverted until a person allows that merge. The card below has the button." : "Nothing is reverted until a person allows that merge.",
+            };
+          }
+          return { headline: `Its pull request${number} was merged.`, means: "The change is in the repository.", after: back?.can.ask ? "There is nothing to do. If the change turns out wrong, it can be reverted from the card below." : null };
+        }
         if (pull.fate === "closed") return { headline: `Its pull request${number} was closed without merging.`, means: "The change did not go in.", after: null };
         if (pull.fate === "missing") return { headline: `Its pull request${number} is gone from GitHub.`, means: pull.sentence, after: null };
+        const open = pull.fate === "checks_failing" ? "The pull request is open on GitHub and its checks fail." : "The pull request is open on GitHub.";
+        // On a line that offers the merge, what is left is not on GitHub: a person allows the merge here.
+        if (merge?.state === "waiting") return { headline: `The merge of pull request${number} is allowed.`, means: merge.sentence, after: "There is nothing to do. This page says so when GitHub has merged it." };
+        if (merge && (merge.can.allow || merge.for_other)) {
+          return {
+            headline: merge.can.allow ? `Pull request${number} waits for you to allow its merge.` : `Pull request${number} waits for a person to allow its merge.`,
+            means: merge.state === "none" ? `${open} Nobody has allowed the merge yet.` : merge.sentence,
+            after: merge.can.allow ? "Nothing is merged until a person allows it. The card below shows the commit and has the button." : "Nothing is merged until a person allows it.",
+          };
+        }
+        if (merge?.not_possible) return { headline: `It opened pull request${number}.`, means: open, after: merge.not_possible };
         return {
           headline: `It opened pull request${number}.`,
-          means: pull.fate === "checks_failing" ? "The pull request is open on GitHub and its checks fail." : "The pull request is open on GitHub.",
+          means: open,
           after: "What is left is yours: read it and merge it on GitHub. The issue closes then.",
         };
       }
@@ -157,7 +193,8 @@ export function storyOf(item: Item, line: KnownLine | undefined, station: string
       return {
         headline: item.try ? `This was a try. ${capital(at)} stopped it.` : item.rejected ? "A person said no to the change." : `${capital(at)} stopped it.`,
         means: `${item.rejected ? "" : why ? `${why} ` : ""}${item.try ? "Nothing changed on GitHub." : "No pull request was opened. The issue is as it was."}`,
-        after: item.try ? "Change the line or pick another issue, then try again." : null,
+        // A no cannot be taken back. The way on, for someone who pressed it by mistake, is to give the issue again.
+        after: item.try ? "Change the line or pick another issue, then try again." : item.rejected && on ? "If that was not meant, give the line this issue again. Sensei starts over." : null,
       };
     case "failed":
       return {
@@ -210,13 +247,14 @@ export function itemDetail(ctx: Context, item: Item): ItemDetail {
   // On a server, a person who can only see is offered nothing to do with an item.
   const acts = mayAnswer(ctx);
   const totals = isLive(item) ? totalsOf(item, stations) : { cost_usd: item.cost_usd, worked_s: item.worked_s };
+  const merging = mergeOfItem(ctx, item);
   return {
     ...brief(item),
     cost_usd: totals.cost_usd,
     station: now?.id ?? item.station,
     line_name: line?.name ?? item.line,
     sentence: sentenceOf(item, stationName, whoWord(waits)),
-    ...storyOf(item, line, stationName, waits, pull, mayAnswer(ctx)),
+    ...storyOf(item, line, stationName, waits, pull, mayAnswer(ctx), merging),
     try_id: tryOf(ctx, item)?.id ?? null,
     source: {
       kind: item.number !== null ? "github" : (source?.kind ?? "hand"),
@@ -242,7 +280,7 @@ export function itemDetail(ctx: Context, item: Item): ItemDetail {
       // Only when Sensei does not know what became of the pull request, and nobody has said yet.
       say_outcome: acts && finished && item.state !== "cancelled" && !item.try && item.pr_url !== null && pull?.state === "not_known" && item.outcome === null,
     },
-    ...mergeOfItem(ctx, item),
+    ...merging,
   };
 }
 

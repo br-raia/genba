@@ -69,13 +69,13 @@ const MUST: Record<string, string> = {
   "starts_when.schedule": "must say when in words, such as \"every weekday at 09:00\"",
   "starts_when.timezone": "must be the name of a time zone, such as Europe/Lisbon",
   "starts_when.by_hand": "must be true",
-  stations: `must be a list of 1 to ${MAX_STATIONS} stations`,
-  "stations.*": "must be a station: a group of keys that starts with name",
+  stations: `must be a list of 1 to ${MAX_STATIONS} steps`,
+  "stations.*": "must be a step: a group of keys that starts with name",
   "stations.*.name": "must be text of at most 40 characters",
   "stations.*.id": "must be text",
   "stations.*.person": "must be true or false",
-  "stations.*.instructions": "must be text that says what the station does",
-  "stations.*.passes_when": "must say in words when an item may move on, in at most 300 characters",
+  "stations.*.instructions": "must be text that says what the step does",
+  "stations.*.passes_when": "must say in words when an issue may move on, in at most 300 characters",
   "stations.*.changes_repo": "must be true or false",
   "stations.*.input": "must be a group of names, each with a value or an expression such as $input.issue",
   "stations.*.input.*": "must be text: a value, or an expression such as $input.issue",
@@ -140,12 +140,12 @@ function fromIssue(issue: z.core.$ZodIssue, raw: unknown, at: (path: Path, key?:
   return [{ line: at(path), sentence: missing ? `${label(path)} is missing. It ${must}.` : `${label(path)} ${must}.` }];
 }
 
-/** `stations.1.name` becomes "`name` of station 2". */
+/** `stations.1.name` becomes "`name` of step 2". The key in the file stays `stations`: a person reads "step" everywhere else. */
 function label(path: Path): string {
   if (path.length === 0) return "The file";
   if (path[0] === "stations" && typeof path[1] === "number") {
     const rest = path.slice(2).join(".");
-    return rest ? `\`${rest}\` of station ${path[1] + 1}` : `Station ${path[1] + 1}`;
+    return rest ? `\`${rest}\` of step ${path[1] + 1}` : `Step ${path[1] + 1}`;
   }
   return `\`${path.join(".")}\``;
 }
@@ -242,30 +242,30 @@ function buildStation(raw: RawStation, index: number, starts: StartsWhen, report
   if (!isStationId(id)) {
     report(
       raw.id === undefined ? [...at, "name"] : [...at, "id"],
-      `Station ${index + 1} needs an \`id\`: a small letter, then at most 23 small letters, digits and _. Genba could not make one from its name.`,
+      `Step ${index + 1} needs an \`id\`: a small letter, then at most 23 small letters, digits and _. Genba could not make one from its name.`,
     );
   }
   if (raw.person === true) {
     for (const key of ["instructions", "passes_when", "changes_repo", "input", "output", "check", "draft", "branch"] as const) {
       if (raw[key] !== undefined) {
-        report(at, `Station ${index + 1} is a person, so it cannot have \`${key}\`. Remove it.`, key);
+        report(at, `Step ${index + 1} is a person, so it cannot have \`${key}\`. Remove it.`, key);
       }
     }
     return { kind: "person", id, name: raw.name };
   }
   const repo = raw.changes_repo === true;
   if (raw.instructions === undefined || raw.instructions.trim() === "") {
-    report(at, `\`instructions\` of station ${index + 1} is missing. It ${MUST["stations.*.instructions"]}.`);
+    report(at, `\`instructions\` of step ${index + 1} is missing. It ${MUST["stations.*.instructions"]}.`);
   } else if (raw.instructions.length > MAX_INSTRUCTIONS) {
-    report([...at, "instructions"], `\`instructions\` of station ${index + 1} is too long. Sensei takes at most ${MAX_INSTRUCTIONS} characters.`);
+    report([...at, "instructions"], `\`instructions\` of step ${index + 1} is too long. Sensei takes at most ${MAX_INSTRUCTIONS} characters.`);
   }
   if (repo && raw.output !== undefined) {
-    report([...at, "output"], `Station ${index + 1} changes the repository, so Sensei decides what it hands on. Remove \`output\`.`);
+    report([...at, "output"], `Step ${index + 1} changes the repository, so Sensei decides what it hands on. Remove \`output\`.`);
   }
   if (!repo) {
     for (const key of ["check", "draft", "branch"] as const) {
       if (raw[key] !== undefined) {
-        report(at, `\`${key}\` only goes on a station that changes the repository. Remove it from station ${index + 1}, or add changes_repo: true.`, key);
+        report(at, `\`${key}\` only goes on a step that changes the repository. Remove it from step ${index + 1}, or add changes_repo: true.`, key);
       }
     }
   }
@@ -273,16 +273,16 @@ function buildStation(raw: RawStation, index: number, starts: StartsWhen, report
     if (starts.kind !== "schedule") {
       report([...at, "branch"], "A fixed `branch` only goes on a line that starts on a schedule. Two issues at once would push to the same branch.");
     } else if (!/^[A-Za-z0-9._/-]+$/.test(raw.branch) || raw.branch.includes("..")) {
-      report([...at, "branch"], `\`branch\` of station ${index + 1} ${MUST["stations.*.branch"]}.`);
+      report([...at, "branch"], `\`branch\` of step ${index + 1} ${MUST["stations.*.branch"]}.`);
     }
   }
   for (const [field, kind] of Object.entries(raw.output ?? {})) {
     if (!/^[a-z][a-z0-9_]{0,39}\??$/.test(field) || ["passes", "why", "issue"].includes(field.replace("?", ""))) {
-      report([...at, "output"], `\`${field}\` cannot be the name of an output of station ${index + 1}. Use small letters, digits and _, and not passes, why or issue.`, field);
+      report([...at, "output"], `\`${field}\` cannot be the name of an output of step ${index + 1}. Use small letters, digits and _, and not passes, why or issue.`, field);
     }
     const choices = kind.split("|").map((part) => part.trim());
     if (!FIELD_TYPES.includes(kind) && (choices.length < 2 || choices.some((part) => !/^[A-Za-z0-9_ -]+$/.test(part)))) {
-      report([...at, "output", field], `\`output.${field}\` of station ${index + 1} ${MUST["stations.*.output.*"]}.`);
+      report([...at, "output", field], `\`output.${field}\` of step ${index + 1} ${MUST["stations.*.output.*"]}.`);
     }
   }
   const station: AgentStation = {
@@ -306,7 +306,7 @@ function checkOrder(stations: Station[], report: Report): void {
   const seen = new Set<string>();
   stations.forEach((station, index) => {
     if (seen.has(station.id)) {
-      report(["stations", index, "name"], `Two stations are called \`${station.id}\`. Give station ${index + 1} another name or its own \`id\`.`);
+      report(["stations", index, "name"], `Two steps are called \`${station.id}\`. Give step ${index + 1} another name or its own \`id\`.`);
     }
     seen.add(station.id);
     if (station.kind === "person") {
@@ -314,7 +314,7 @@ function checkOrder(stations: Station[], report: Report): void {
       if (!before || before.kind !== "agent" || !before.changes_repo) {
         report(
           ["stations", index],
-          `Station ${index + 1} is a person, so it must come right after a station that changes the repository. Sensei asks a person only to approve a change.`,
+          `Step ${index + 1} is a person, so it must come right after a step that changes the repository. Sensei asks a person only to approve a change.`,
         );
       }
       return;
@@ -323,7 +323,7 @@ function checkOrder(stations: Station[], report: Report): void {
     if (station.changes_repo && station.branch !== null && station !== firstChange) {
       report(
         ["stations", index, "branch"],
-        `Station ${index + 1} works on the pull request that ${firstChange?.name} opened, so it pushes to that branch. Remove \`branch\`.`,
+        `Step ${index + 1} works on the pull request that ${firstChange?.name} opened, so it pushes to that branch. Remove \`branch\`.`,
       );
     }
     const earlier = new Set(stations.slice(0, index).filter((one) => one.kind === "agent").map((one) => one.id));
@@ -332,13 +332,13 @@ function checkOrder(stations: Station[], report: Report): void {
       if (value.startsWith("$") && (!from || (from !== "input" && !earlier.has(from)))) {
         report(
           ["stations", index, "input", name],
-          `\`input.${name}\` of station ${index + 1} must read from $input or from a station before it.`,
+          `\`input.${name}\` of step ${index + 1} must read from $input or from a step before it.`,
         );
       }
     }
   });
   if (!stations.some((station) => station.kind === "agent")) {
-    report(["stations"], "A line needs at least one station that Sensei works.");
+    report(["stations"], "A line needs at least one step that Sensei works.");
   }
 }
 
@@ -356,7 +356,7 @@ function limits(raw: RawFile, report: Report): Limits {
   };
   const an_item = money("an_item");
   if (an_item !== null && an_item > MAX_AN_ITEM) {
-    report(["limits", "an_item"], `\`limits.an_item\` can be at most $${MAX_AN_ITEM}: that is the most Sensei lets one item cost.`);
+    report(["limits", "an_item"], `\`limits.an_item\` can be at most $${MAX_AN_ITEM}: that is the most Sensei lets one issue cost.`);
   }
   return { at_once: given.at_once ?? 3, a_day: money("a_day"), a_month: money("a_month"), an_item };
 }

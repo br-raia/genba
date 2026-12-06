@@ -11,7 +11,8 @@ import { Link, useApp, useOpen, useRead, useWidth } from "../ctx.js";
 import { C, CrateSvg, FileBars, Glyph, LinePicture } from "../draw.js";
 import { count, cut, duration, money, moment, type Tone } from "../lib/format.js";
 import { laneLayout } from "../lib/layout.js";
-import { to } from "../lib/route.js";
+import { to, trailOf } from "../lib/route.js";
+import { tryPill } from "../lib/work.js";
 import { Loading, PageProblem } from "../ui.js";
 import { Clock, Crumbs, NextAction, useSeconds } from "./path.js";
 
@@ -116,18 +117,19 @@ export function TryPage({ id }: { id: string }) {
   const found = attempt.data;
   const now = useSeconds(found !== undefined && !found.done);
   const layout = useMemo(() => (width > 0 && found ? laneLayout(width, found.stations.length, 34) : null), [width, found]);
-  if (!found) return attempt.problem ? <PageProblem problem={attempt.problem} retry={attempt.reload} /> : <Loading what="Reading the try" />;
+  if (!found) return attempt.problem ? <PageProblem problem={attempt.problem} retry={attempt.reload} back={{ label: "See the tries", to: to.work({ tries: true }) }} /> : <Loading what="Reading the try" />;
   const names = new Map(found.stations.map((station) => [station.id, station.name]));
   const would = found.items.filter((item) => item.result === "would_open").length;
   const tone = !found.done ? "" : would === 0 ? " badc" : would === found.items.length ? " donec" : " ask";
+  const pill = tryPill(found.done, would, found.items.length, found.items.filter((item) => item.result === "cancelled").length);
 
   return (
     <div className="trypage" data-page="try">
-      <Crumbs trail={[{ name: found.line_name, to: to.line(found.line) }]} here={`A try, ${moment(found.started_at, about)}`} />
+      <Crumbs trail={trailOf({ line: found.line, line_name: found.line_name })} here={`A try, ${moment(found.started_at, about)}`} />
       <section className={`card verdict${tone}`} aria-label="How the try went">
         <div className="vw">
-          <span className={`pill ${found.done ? "done" : "work"}`} data-try={found.done ? "done" : "running"}>
-            {found.done ? "A try: finished" : "A try: running"}
+          <span className={`pill ${pill.tone}`} data-try={found.done ? "done" : "running"} data-tone={pill.tone}>
+            {pill.words}
           </span>
           <h1 className="qq" data-headline>
             {found.headline}
@@ -151,7 +153,7 @@ export function TryPage({ id }: { id: string }) {
             <NextAction action={found.next} line={found.line} name={found.line_name} />
             <p className="does">{found.next.does}</p>
             {!found.line_on && (
-              <Link className="lnk" to={to.line(found.line)}>
+              <Link className="lnk" to={to.line(found.line, "rules")}>
                 Change the line first
               </Link>
             )}

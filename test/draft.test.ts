@@ -516,7 +516,7 @@ describe("genba draft", () => {
       "  Asks        you, on this machine",
       "              Note: On this machine the line asks you. A name counts when Genba runs on a server.",
       "  May         asks before it pushes  (from the sentence)",
-      "  Limits      3 at once, $25 a day, $4 an item",
+      "  Limits      3 at once, $25 a day, $4 an issue",
       "The draft cost $0.02.",
       "Nothing was saved. Add --save to save a draft as a line's file.",
     ]);

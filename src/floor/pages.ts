@@ -15,7 +15,11 @@ import type {
 import type { Context, KnownLine } from "../engine/context.js";
 import { questionOf } from "./items.js";
 import { levelView, stopView } from "./levels.js";
-import { count, dotsOf, floorLine, lastDays, limitsOf, pausedOf } from "./lines.js";
+import { lineNow, startsWords } from "./line.js";
+import { count, dotsOf, floorLine, lastDays, limitsOf, pausedOf, wasOn } from "./lines.js";
+import { setupPathOf } from "./path.js";
+import { triesOf } from "./tries.js";
+import { workRow } from "./work.js";
 import { mergeNeeds, mergeWaits, WHO_CAN_MERGE } from "./merges.js";
 import { forOther, mayAnswer, waitsView, whoWord } from "./people.js";
 import { brief, dayOf, type Bucket, type Item } from "./store.js";
@@ -37,7 +41,7 @@ export function needsYou(ctx: Context, limit: number, cursor: number): NeedsYouR
     const question = questionOf(item);
     const line = question && !item.try ? lineOf(item.line) : undefined;
     if (!question || !line) continue;
-    const station = line.stations.find((one) => one.id === item.station)?.name ?? "a station";
+    const station = line.stations.find((one) => one.id === item.station)?.name ?? "a step";
     const waits = waitsView(ctx, item);
     needs.push({
       kind: "item",
@@ -182,6 +186,7 @@ export function numbers(ctx: Context, days: number, lineId: string | null): Numb
   const open = sum(all, "open");
 
   const items = sum(all, "items");
+  const tries = triesOf(ctx, lineId ?? undefined);
   const working = sum(all, "worked_s");
   const person = sum(all, "waited_person_s");
   const other = sum(all, "waited_other_s");
@@ -213,8 +218,8 @@ export function numbers(ctx: Context, days: number, lineId: string | null): Numb
       waiting_to_start_s: other,
       sentence:
         total > 0
-          ? `${share(working)} of an item's time is work, ${share(person)} is waiting for a person.`
-          : "No item has finished in these days yet.",
+          ? `${share(working)} of the time on an issue is work, ${share(person)} is waiting for a person.`
+          : "No issue has finished in these days yet.",
     },
     pull_requests: {
       known: fate,
@@ -235,16 +240,90 @@ export function numbers(ctx: Context, days: number, lineId: string | null): Numb
     },
     built_from: {
       items,
-      sentence: `Built from ${count(items, "item")} that finished in the last ${days} days. Sensei lists the newest 200 items of a line, so older ones are not counted.`,
+      sentence: `Built from ${count(items, "issue")} that finished in the last ${days} days. Sensei lists the newest 200 of a line, so older ones are not counted.`,
     },
+    // A try sends a line's steps to Sensei too, so having been sent is not having been turned on.
+    empty: items > 0 ? null : emptyNumbers(ctx, days, known.filter((line) => wasOn(ctx, line)).length),
+    tries: {
+      count: tries.length,
+      sentence:
+        tries.length === 0
+          ? "A try is a rehearsal, so tries are not counted here. None was run."
+          : `A try is a rehearsal, so tries are not counted here. ${count(tries.length, "try", "tries")} ${tries.length === 1 ? "was" : "were"} run.`,
+      newest: tries.slice(0, NUMBERS_TRIES),
+    },
+  };
+}
+
+/** How many tries Numbers links to. Work lists them all. */
+const NUMBERS_TRIES = 3;
+
+/** Why Numbers has nothing to show, and what fills it. */
+function emptyNumbers(ctx: Context, days: number, turnedOn: number): NonNullable<NumbersResponse["empty"]> {
+  const fills = "Numbers counts the issues a line finished for real: how many, what they cost and what became of their pull requests.";
+  if (ctx.lines().length === 0) {
+    return {
+      headline: "There are no numbers yet, because there is no line yet.",
+      means: fills,
+      action: { label: "Set up a line", does: "You choose a repository and what Sensei does with an issue. Nothing runs until you say so.", do: "go", to: { page: "setup", line: null }, needs: "change" },
+    };
+  }
+  if (turnedOn === 0) {
+    // With one line the next thing is that line's own next step, as Home says it.
+    const only = ctx.lines().length === 1 ? ctx.lines()[0] : null;
+    const step = only ? setupPathOf(ctx, only) : null;
+    if (only && step?.action) {
+      return {
+        headline: `There are no numbers yet, because ${only.name} has not been turned on.`,
+        means: `${fills} They fill in once the line is on and an issue of it ends.`,
+        action: step.action,
+        line: { id: only.id, name: only.name },
+      };
+    }
+    return {
+      headline: "There are no numbers yet, because no line has been turned on.",
+      means: `${fills} They fill in once a line is on and an issue of it ends.`,
+      action: { label: "Open the lines", does: "Opens the list of lines, where one is tried and turned on.", do: "go", to: { page: "lines" }, needs: null },
+    };
+  }
+  return {
+    headline: `No issue finished in the last ${days} days.`,
+    means: `${fills} They fill in when an issue ends: with a pull request, stopped, or failed.`,
+    action: null,
   };
 }
 
 // ---------------------------------------------------------------- a line, a station
 
+/** What will start a line that starts nothing now, as the second half of a sentence. */
+const later = (source: Parameters<typeof startsWords>[0], mayGive: boolean): string => startsWords(source, false, mayGive).replace(/^It starts/, "it starts");
+
+/** How many tries and how many pieces of its own work a line's page lists. Work has the rest. */
+const LINE_TRIES = 3;
+const LINE_RECENT = 6;
+
 export function lineDetail(ctx: Context, line: KnownLine): LineDetail {
+  const view = floorLine(ctx, line);
+  const tries = triesOf(ctx, line.id);
+  const on = line.record.pushed !== null && line.record.on;
+  const give = mayAnswer(ctx);
+  const own = [...ctx.store.live(line.id).flatMap((id) => ctx.store.get(id) ?? []), ...ctx.store.recent(line.id)]
+    .sort((a, b) => (b.finished_at ?? b.started_at).localeCompare(a.finished_at ?? a.started_at))
+    .slice(0, LINE_RECENT);
   return {
-    ...floorLine(ctx, line),
+    ...view,
+    now: lineNow(ctx, line, view),
+    // A line that was never on is not one somebody turned off: the card says "yet" for the first and "off" for the second.
+    // A paused line starts nothing, by a label or by hand, so it does not say an issue can be given from here.
+    // Someone who may only see is not told they can give it one.
+    starts: !on
+      ? `${view.state === "off" ? "It is off, so nothing starts it." : "Nothing starts it yet."} Once it is on: ${later(view.source, give)}`
+      : view.paused
+        ? `It is paused, so nothing starts it. Once it is resumed: ${later(view.source, give)}`
+        : startsWords(view.source, true, give),
+    tries: tries.slice(0, LINE_TRIES),
+    tried: tries.length,
+    recent: own.map((item) => workRow(ctx, item)),
     definition: line.line,
     level: levelView(ctx, line),
     stops: [...(line.record.stops ?? [])].reverse().map((stop) => stopView(stop)),

@@ -55,7 +55,7 @@ export function resolveAsk(ctx: Context, ask: Ask): ResolvedAsk {
   const [person] = found;
   const label = person.name ?? NO_NAME;
   if (!person.can_answer) {
-    return { ...ask, person: null, label, problem: `\`asks\` names ${label}, who cannot answer items on Sensei. Name someone who can.` };
+    return { ...ask, person: null, label, problem: `\`asks\` names ${label}, who cannot answer a line's questions on Sensei. Name someone who can.` };
   }
   // Set to see only here: Genba hands them nothing, as its own page offers them nothing to answer with.
   if (seesOnly(ctx, person.id)) {

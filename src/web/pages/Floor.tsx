@@ -1,8 +1,8 @@
 /**
- * The lines as Home draws them. While they are few each is drawn in full:
- * where its work comes in, the belt, its stations with what is on each, and
- * where the work goes out. With more lines than fit, they are sorted by
- * what needs someone.
+ * The lines as Home and Lines draw them. While they are few each is drawn
+ * in full: where its work comes in, the belt, its steps with what is at
+ * each, and where the work goes out. With more lines than fit, they are
+ * sorted by what needs someone.
  */
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { FloorLine, FloorResponse, FloorStation, ItemBrief, LineState } from "../../shared/api.js";
@@ -78,8 +78,8 @@ function TellButton({ line, button, small = true, quiet = false, onPlan }: { lin
   if (button === "fix") {
     if (!may.writes) return null;
     return (
-      <Link className={size} to={to.line(line.id)}>
-        Fix its text
+      <Link className={size} to={to.line(line.id, "rules")}>
+        Fix its file
       </Link>
     );
   }
@@ -132,16 +132,19 @@ function useTravellers(line: FloorLine, layout: LaneLayout | null): Traveller[] 
   return travellers;
 }
 
-/** One line, drawn in full. */
-/** `quiet`: the page has its one main button already, so the lane's is drawn as a plain one. */
-export function Lane({ line, quiet = false }: { line: FloorLine; quiet?: boolean }) {
+/**
+ * One line, drawn in full. `quiet`: the page has its one main button
+ * already, so the lane's is drawn as a plain one. `bare`: the page says the
+ * line's state itself, so the lane is the picture only.
+ */
+export function Lane({ line, quiet = false, bare = false }: { line: FloorLine; quiet?: boolean; bare?: boolean }) {
   const { now } = useApp();
   const open = useOpen();
   const [ref, width] = useWidth<HTMLDivElement>();
   const [plan, setPlan] = useState(false);
   const layout = useMemo(() => (width > 0 ? laneLayout(width, line.stations.length) : null), [width, line.stations.length]);
   const travellers = useTravellers(line, layout);
-  const state = lineTone(line.state);
+  const state = lineTone(line.state, line.paused?.by ?? null);
   const said = tell(line);
   const off = line.state === "stopped" || line.state === "off" || line.state === "not_pushed";
   const waited = said?.button === "answer" || said?.button === "why" || said?.button === "resume" ? since(line.needs?.since ?? line.paused?.since, now) : null;
@@ -149,7 +152,7 @@ export function Lane({ line, quiet = false }: { line: FloorLine; quiet?: boolean
   const stoppedAt = line.stopped && layout ? layout.stations[line.stations.findIndex((station) => station.id === line.stopped?.station)] : undefined;
 
   const link = (station: FloorStation, drawn: ReactNode) => (
-    <a href={to.station(line.id, station.id)} onClick={open(to.station(line.id, station.id))} aria-label={`Open the station ${station.name} of ${line.name}`}>
+    <a href={to.station(line.id, station.id)} onClick={open(to.station(line.id, station.id))} aria-label={`Open the step ${station.name} of ${line.name}`}>
       {drawn}
     </a>
   );
@@ -162,16 +165,21 @@ export function Lane({ line, quiet = false }: { line: FloorLine; quiet?: boolean
   }
 
   return (
-    <section className={`lane${off ? " off" : ""}`} data-line={line.id} data-state={line.state} aria-label={line.name}>
+    <section className={`lane${off ? " off" : ""}${bare ? " bare" : ""}`} data-line={line.id} data-state={line.state} aria-label={bare ? `What ${line.name} does` : line.name}>
       <div className="who">
-        <Link className="nm" to={to.line(line.id)}>
-          {line.name}
-        </Link>
-        <div className={`pill ${state.tone}`}>{state.word}</div>
+        {bare ? (
+          <span className="nm">What it does</span>
+        ) : (
+          <Link className="nm" to={to.line(line.id)}>
+            {line.name}
+          </Link>
+        )}
+        {/* On the line's own page the headline says how it stands, so the picture does not say it again. */}
+        {!bare && <div className={`pill ${state.tone}`}>{state.word}</div>}
         <div className="sp">
-          <Spark values={line.week} tone={line.state === "stopped" ? "bad" : "done"} label={`Out on each of the last seven days: ${line.week.join(", ")}`} />
+          <Spark values={line.week} tone={line.state === "stopped" ? "bad" : "done"} label={`Done on each of the last seven days: ${line.week.join(", ")}`} />
           <span>
-            <b>{line.out_today}</b> out today
+            <b>{line.out_today}</b> done today
           </span>
         </div>
       </div>
@@ -183,7 +191,7 @@ export function Lane({ line, quiet = false }: { line: FloorLine; quiet?: boolean
             stations={line.stations}
             atOnce={line.limits.at_once.value ?? 3}
             out={line.out_today}
-            outWord="out today"
+            outWord="done today"
             off={off}
             link={link}
             label={`${line.name}: ${line.sentence}`}
@@ -201,8 +209,9 @@ export function Lane({ line, quiet = false }: { line: FloorLine; quiet?: boolean
             ))}
           </LinePicture>
         )}
-        <div className={`tell${stoppedAt ? " pointed" : ""}`} style={stoppedAt ? ({ "--x": `${stoppedAt.cx}px` } as CSSProperties) : undefined} data-stopped={line.stopped ? (line.stopped.station ?? "") : undefined}>
-          {said && (
+        <div className={`tell${stoppedAt && !bare ? " pointed" : ""}`} style={stoppedAt && !bare ? ({ "--x": `${stoppedAt.cx}px` } as CSSProperties) : undefined} data-stopped={line.stopped ? (line.stopped.station ?? "") : undefined}>
+          {bare && <span className="mute">Each box is a step. Open one to see what it does and what is at it.</span>}
+          {said && !bare && (
             <>
               <i className="dot" style={{ background: C[said.tone] }} />
               <span>
@@ -223,7 +232,7 @@ export function Lane({ line, quiet = false }: { line: FloorLine; quiet?: boolean
 function AttentionCard({ line }: { line: FloorLine }) {
   const { now } = useApp();
   const [plan, setPlan] = useState(false);
-  const state = lineTone(line.state);
+  const state = lineTone(line.state, line.paused?.by ?? null);
   const said = tell(line) ?? { sentence: line.sentence, tone: "idle" as const, button: null };
   const waited = since(line.needs?.since ?? line.paused?.since, now);
   return (
@@ -260,7 +269,7 @@ function Tile({ line }: { line: FloorLine }) {
     station.items.slice(0, 3).forEach((item, n) => boxes.push({ id: item.id, x: mid - 7 + n * 16 - (Math.min(3, station.items.length) - 1) * 8, c: toneColor(itemTone(item.state)) }));
   });
   return (
-    <Link className="tile" to={to.line(line.id, "now")} data-line={line.id} data-state={line.state} aria-label={`${line.name}: ${count(line.on_the_line, "item")} on the line, ${line.out_today} out today`}>
+    <Link className="tile" to={to.line(line.id)} data-line={line.id} data-state={line.state} aria-label={`${line.name}: ${count(line.on_the_line, "issue")} being worked on, ${line.out_today} done today`}>
       <MarkSvg kind={line.source.kind} s={24} />
       <div className="tn">
         <b>{line.name}</b>
@@ -268,7 +277,7 @@ function Tile({ line }: { line: FloorLine }) {
       </div>
       <div className="to">
         <b>{line.out_today}</b>
-        <em>out today</em>
+        <em>done today</em>
       </div>
       <svg className="tb" width="150" height="24" viewBox="0 0 150 24" aria-hidden="true">
         <path d="M4 17H146" stroke="#dcdce6" strokeWidth="6" strokeLinecap="round" />
@@ -285,7 +294,7 @@ function Tile({ line }: { line: FloorLine }) {
           {line.merges.to_allow === 1 ? "1 merge to allow" : `${line.merges.to_allow} merges to allow`}
         </span>
       ) : (
-        <span className="ton">{line.on_the_line} on the line</span>
+        <span className="ton">{line.on_the_line} being worked on</span>
       )}
     </Link>
   );
@@ -293,9 +302,9 @@ function Tile({ line }: { line: FloorLine }) {
 
 const SECTIONS: { id: string; title: string; tone: "ask" | "work" | "idle"; states: LineState[] }[] = [
   { id: "attention", title: "Waiting for someone", tone: "ask", states: ["needs_person", "stopped"] },
-  { id: "flowing", title: "Flowing", tone: "work", states: ["flowing"] },
-  { id: "quiet", title: "Quiet", tone: "idle", states: ["quiet"] },
-  { id: "off", title: "Not running", tone: "idle", states: ["off", "not_pushed"] },
+  { id: "flowing", title: "Working", tone: "work", states: ["flowing"] },
+  { id: "quiet", title: "On, nothing to work on", tone: "idle", states: ["quiet"] },
+  { id: "off", title: "Off", tone: "idle", states: ["off", "not_pushed"] },
 ];
 
 export function ManyLines({ floor, route }: { floor: FloorResponse; route: FloorRoute }) {
@@ -313,10 +322,10 @@ export function ManyLines({ floor, route }: { floor: FloorResponse; route: Floor
     { state: null, name: "All", n: floor.counts.all },
     { state: "needs_person", name: "Needs a person", n: floor.counts.needs_person },
     { state: "stopped", name: "Stopped", n: floor.counts.stopped },
-    { state: "flowing", name: "Flowing", n: floor.counts.flowing },
-    { state: "quiet", name: "Quiet", n: floor.counts.quiet },
+    { state: "flowing", name: "Working", n: floor.counts.flowing },
+    { state: "quiet", name: "On", n: floor.counts.quiet },
     { state: "off", name: "Off", n: floor.counts.off },
-    { state: "not_pushed", name: "Not on Sensei yet", n: floor.counts.not_pushed },
+    { state: "not_pushed", name: "Not turned on yet", n: floor.counts.not_pushed },
   ].filter((chip) => chip.state === null || chip.n > 0 || chip.state === route.state);
 
   return (
@@ -352,7 +361,7 @@ export function ManyLines({ floor, route }: { floor: FloorResponse; route: Floor
               {section.title} <em>{route.q ? lines.length : total}</em>
               {section.id === "flowing" && (
                 <span className="key">
-                  <CrateSvg c={C.work} /> one item on the line now
+                  <CrateSvg c={C.work} /> one issue being worked on
                 </span>
               )}
               {section.id === "quiet" && (

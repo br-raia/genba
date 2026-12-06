@@ -106,29 +106,44 @@ describe("the command", () => {
 
     let said = await run("status");
     expect(said).toMatchObject({ code: 0, err: "" });
-    expect(said.out).toBe("issues-to-prs  quiet           Nothing is on the line. It starts when an issue gets the label genba.\n");
+    expect(said.out).toBe("issues-to-prs  on                 Nothing is being worked on. It starts when an issue gets the label genba.\n");
 
     said = await run("pause", "Issues to pull requests");
-    expect(said).toMatchObject({ code: 0, out: "The line is paused on Sensei. It stays paused when Genba is closed. Items already at work finish.\n" });
+    expect(said).toMatchObject({ code: 0, out: "The line is paused on Sensei. It stays paused when Genba is closed. Issues being worked on finish.\n" });
     expect(fake.rules.list()[0].paused).toBe(true);
     expect((await run("status")).out).toContain("stopped");
-    expect(await run("send", "issues-to-prs", "2")).toMatchObject({ code: 1, out: "", err: "This line is paused. Resume it, then send it an item.\n" });
+    expect(await run("send", "issues-to-prs", "2")).toMatchObject({ code: 1, out: "", err: "This line is paused. Resume it, then give it an issue.\n" });
 
     said = await run("resume", "issues-to-prs");
     expect(said.code).toBe(0);
     expect(fake.rules.list()[0].paused).toBe(false);
 
     said = await run("send", "issues-to-prs", "2");
-    expect(said).toMatchObject({ code: 0, out: "#2 is on the line.\n" });
+    expect(said).toMatchObject({ code: 0, out: "#2 is being worked on.\n" });
     expect(fake.world.runs.size).toBe(1);
 
     said = await run("stop-all");
-    expect(said).toMatchObject({ code: 0, out: "1 line was paused. 1 item already at work finishes.\n" });
+    expect(said).toMatchObject({ code: 0, out: "1 line was paused. The 1 issue being worked on finishes.\n" });
     expect(fake.rules.list()[0].paused).toBe(true);
 
     expect(await run("pause", "no-such-line")).toMatchObject({ code: 1, err: "There is no line no-such-line here. genba status lists the lines.\n" });
     expect(await genba(["status", "--dir", `${dir}/missing`], env).done).toMatchObject({ code: 1, out: "" });
     expect(await genba(["--frobnicate"], env).done).toMatchObject({ code: 2, out: "", err: "Genba does not know --frobnicate. Try genba --help.\n" });
+  }, 60_000);
+
+  it("says of a line that was never turned on that it was not turned on yet", async () => {
+    fake = fakeWith();
+    const url = await fake.listen();
+    const home = tempDir("genba-test-home-");
+    saveKey(home, fake.key, url);
+    const dir = tempDir();
+    const engine = engineFor(fake, { dir, home });
+    await engine.connect();
+    engine.ctx.folder.write("issues-to-prs", shapeLine().text);
+    engine.close();
+    const said = await genba(["status", "--dir", dir], { HOME: home, USERPROFILE: home, GENBA_TELEMETRY: "off" }).done;
+    expect(said).toMatchObject({ code: 0, err: "" });
+    expect(said.out).toBe("issues-to-prs  not turned on yet  This line has not been turned on yet. Try it on a few issues, then turn it on.\n");
   }, 60_000);
 
   it("says so in one sentence when there is no key, or Sensei does not take it", async () => {

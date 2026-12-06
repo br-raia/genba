@@ -44,13 +44,13 @@ export const LEVEL_WORDS: Record<Level, LevelWords> = {
     id: "proposes",
     name: "Only proposes",
     sentence: "It makes the change and shows it. Nothing is pushed or opened.",
-    on_sensei: "Each item runs as a try.",
+    on_sensei: "Each issue runs as a try.",
   },
   asks: {
     id: "asks",
     name: "Asks before it pushes",
     sentence: "A person looks at each change before anything is pushed.",
-    on_sensei: "The station that changes the repository waits for a yes before it pushes.",
+    on_sensei: "The step that changes the repository waits for a yes before it pushes.",
   },
   draft: {
     id: "draft",
@@ -87,7 +87,7 @@ export function compareLevels(a: Level, b: Level): number {
 /** The rule of an offer, as a page says it. The last step is earned by what people merged. */
 export function offerRule(after: number, to?: Level | null): string {
   if (to === "merge") return `Offered after ${after} pull requests in a row were merged by a person, with none reverted.`;
-  return `Offered after ${after} items in a row came out without a correction.`;
+  return `Offered after ${after} issues in a row finished without a correction.`;
 }
 
 /** What a revert does to a line, as a page says it. */
@@ -96,4 +96,4 @@ export const REVERT_RULE =
 
 /** The rule of a stop, as a page says it. */
 export const STOP_RULE =
-  "A line stops itself when the same station fails for the same reason three items in a row. Genba applies this only while it is open. Sensei's own limits hold always.";
+  "A line stops itself when the same step fails for the same reason on three issues in a row. Genba applies this only while it is open. Sensei's own limits hold always.";

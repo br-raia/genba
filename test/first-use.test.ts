@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { answerItem, cancelItem, sendItem } from "../src/actions/items.js";
-import { planLine, turnOn } from "../src/actions/lines.js";
+import { pauseLine, planLine, resumeLine, turnOn } from "../src/actions/lines.js";
 import { tryLine, tryState } from "../src/actions/try.js";
 import { hadAnIssue, startDemo, type Demo } from "../src/demo/demo.js";
 import type { Engine } from "../src/engine/engine.js";
@@ -17,9 +17,9 @@ import { waitsView } from "../src/floor/people.js";
 import { proofOf, stepsOf } from "../src/floor/tries.js";
 import type { ItemStation, PathView } from "../src/shared/api.js";
 import { storyWord } from "../src/web/lib/format.js";
-import { addressOf, clock, clockWords, hiddenOf, hide, pathShown, stripShown } from "../src/web/lib/path.js";
+import { addressOf, clock, clockWords, hiddenOf, hide, pathShown, stripOffer, stripShown } from "../src/web/lib/path.js";
 import { parse } from "../src/web/lib/route.js";
-import { githubPages, labelCheck, setupStep, typedIssues } from "../src/web/lib/setup.js";
+import { githubPages, keptSetupOf, labelCheck, SETUP_KEY, setupStep, setupTouched, startWords, typedIssues, type KeptSetup } from "../src/web/lib/setup.js";
 import { engineFor, fakeWith, shapeLine, startGenba } from "./help.js";
 
 const LINE = "issues-to-prs";
@@ -212,6 +212,11 @@ describe("Home on its three questions", () => {
       needs: { idle: "Sensei asks here when a change is ready and it needs your answer." },
       working: { idle: "Nothing is being worked on. Issues to pull requests starts when an issue gets the label genba, or when you give it one." },
     });
+    // A paused line starts nothing, so Home does not say what would start it.
+    await pauseLine(engine, LINE);
+    expect(home(engine.ctx).working.idle).toBe("Nothing is being worked on. Issues to pull requests is paused, so it starts nothing.");
+    await resumeLine(engine, LINE);
+    expect(home(engine.ctx).working.idle).toBe("Nothing is being worked on. Issues to pull requests starts when an issue gets the label genba, or when you give it one.");
   });
 
   it("lists what is being worked on, then what ended, tries among it with their try", async () => {
@@ -507,14 +512,25 @@ describe("what the browser decides about the path", () => {
     expect(addressOf({ page: "try", id: "t1" })).toEqual({ href: "/tries/t1", outside: false });
     expect(addressOf({ page: "item", id: "i1" })).toEqual({ href: "/items/i1", outside: false });
     expect(addressOf({ page: "line", id: LINE })).toEqual({ href: `/lines/${LINE}`, outside: false });
+    // A line's file and what it may do are tabs of its page. The lists are pages of their own.
+    expect(addressOf({ page: "line", id: LINE, tab: "rules" })).toEqual({ href: `/lines/${LINE}?tab=rules`, outside: false });
+    expect(addressOf({ page: "line", id: LINE, tab: "may" })).toEqual({ href: `/lines/${LINE}?tab=may`, outside: false });
+    expect(addressOf({ page: "lines" })).toEqual({ href: "/lines", outside: false });
+    expect(addressOf({ page: "work", line: LINE })).toEqual({ href: `/work?line=${LINE}`, outside: false });
+    expect(addressOf({ page: "work" })).toEqual({ href: "/work", outside: false });
+    expect(addressOf({ page: "needs_you", at: LINE })).toEqual({ href: `/needs-you?at=${LINE}`, outside: false });
     expect(addressOf({ page: "url", url: "https://github.com/acme/app/pull/1" })).toEqual({ href: "https://github.com/acme/app/pull/1", outside: true });
     expect(addressOf({ page: "url", url: "javascript:alert(1)" })).toEqual({ href: "/", outside: false });
   });
 
   it("shows the strip on every page but the ones that say the next step themselves", () => {
     const shown = (address: string, path: PathView | null = view()): boolean => stripShown(path, parse(address), none);
-    for (const address of ["/numbers", "/needs-you", "/sources", "/settings", `/lines/${LINE}`, "/items/i1"]) expect(shown(address), address).toBe(true);
+    for (const address of ["/numbers", "/needs-you", "/work", "/lines", "/sources", "/settings/repositories", "/settings", "/items/i1"]) expect(shown(address), address).toBe(true);
     for (const address of ["/", "/start", `/start?line=${LINE}`, "/tries/t1", "/no-such-page"]) expect(shown(address), address).toBe(false);
+    // The page of the line the path is about says the next step as its own headline. Its other tabs, its
+    // steps and the page of another line do not, so the strip is there.
+    expect(shown(`/lines/${LINE}`)).toBe(false);
+    for (const address of [`/lines/${LINE}?tab=rules`, `/lines/${LINE}?tab=may`, `/lines/${LINE}/steps/build`, "/lines/another-line"]) expect(shown(address), address).toBe(true);
     // The issue of a try has the next step as its own button: a second one above it would be one too many.
     expect(stripShown(view(), parse("/items/i1"), none, true)).toBe(false);
     // Gone once the first pull request is open, and when no line is in setup.
@@ -526,6 +542,16 @@ describe("what the browser decides about the path", () => {
     expect(shown("/items/i4", waits)).toBe(true);
     const works = view({ at: "working", action: null, second: { label: "Watch #3", does: "", do: "go", to: { page: "item", id: "i3" }, needs: null } });
     expect(shown("/items/i3", works)).toBe(false);
+  });
+
+  it("offers on the strip the next thing to do, else the smaller way on, and nothing when there is neither", () => {
+    const next = view();
+    expect(stripOffer(next)?.label).toBe("Try it on a few issues");
+    const watch = { label: "Watch #3", does: "", do: "go" as const, to: { page: "item" as const, id: "i3" }, needs: null };
+    expect(stripOffer(view({ action: null, second: watch }))).toEqual(watch);
+    // With both, the main one. The strip draws it as a plain button: the filled one is the page's own.
+    expect(stripOffer(view({ second: watch }))?.label).toBe("Try it on a few issues");
+    expect(stripOffer(view({ action: null, second: null }))).toBeNull();
   });
 
   it("remembers what a person hid, for that line only, and reads anything else as nothing hidden", () => {
@@ -580,5 +606,38 @@ describe("what the setup decides in the browser", () => {
     expect(typedIssues("nothing here", 5)).toEqual([]);
     expect(typedIssues("1 2 3 4 5 6 7", 3)).toEqual([1, 2, 3]);
     expect(githubPages("acme/app")).toEqual({ issues: "https://github.com/acme/app/issues", labels: "https://github.com/acme/app/labels" });
+  });
+
+  it("words the button that starts work for its state: with no issue ticked it says what to do first", () => {
+    expect(startWords("Try it on", [])).toBe("Tick an issue first");
+    expect(startWords("Start on", [])).toBe("Tick an issue first");
+    expect(startWords("Try it on", [7])).toBe("Try it on 1 issue");
+    expect(startWords("Try it on", [7, 9, 12])).toBe("Try it on 3 issues");
+    // For real, one issue is named by its number: that is the one that starts.
+    expect(startWords("Start on", [471])).toBe("Start on #471");
+    expect(startWords("Start on", [471, 472])).toBe("Start on 2 issues");
+  });
+
+  it("keeps the choices of the first two steps in the browser until the line is saved, and reads anything else as nothing kept", () => {
+    const chosen: KeptSetup = { focus: 2, source: "src-1", repoTyped: "", shape: "bugs-first", label: "bug", name: "Bugs, mine" };
+    expect(keptSetupOf(JSON.stringify(chosen))).toEqual(chosen);
+    // What was not touched stays untouched: the shape's own label and name are used.
+    expect(keptSetupOf('{"shape":"fix-it"}')).toEqual({ focus: 1, source: null, repoTyped: "", shape: "fix-it", label: null, name: null });
+    expect(keptSetupOf('{"shape":"fix-it","focus":7,"source":12,"label":["x"]}')).toEqual({ focus: 1, source: null, repoTyped: "", shape: "fix-it", label: null, name: null });
+    for (const kept of [null, "", "not json", "null", "[]", "7", '{"focus":2}', '{"shape":""}', '{"shape":5}']) expect(keptSetupOf(kept), String(kept)).toBeNull();
+    // Long text is cut, so a browser's store cannot be filled through it.
+    expect(keptSetupOf(JSON.stringify({ ...chosen, name: "n".repeat(500), label: "l".repeat(500) }))).toMatchObject({ name: "n".repeat(80), label: "l".repeat(100) });
+    expect(SETUP_KEY).toBe("genba.setup");
+  });
+
+  it("says a setup is not saved yet only once a person chose something", () => {
+    const untouched: KeptSetup = { focus: 1, source: null, repoTyped: "", shape: "fix-it", label: null, name: null };
+    expect(setupTouched(untouched)).toBe(false);
+    expect(setupTouched({ ...untouched, repoTyped: "   " })).toBe(false);
+    for (const change of [{ focus: 2 as const }, { source: "src-1" }, { repoTyped: "acme/app" }, { shape: "bugs-first" }, { label: "" }, { name: "Mine" }]) {
+      expect(setupTouched({ ...untouched, ...change }), JSON.stringify(change)).toBe(true);
+    }
+    // The first shape is the one the page opens with.
+    expect(setupTouched({ ...untouched, shape: "only-sort" }, "only-sort")).toBe(false);
   });
 });

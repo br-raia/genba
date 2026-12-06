@@ -31,13 +31,14 @@ const USUAL_PORT = 4747;
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const VERSION = (createRequire(import.meta.url)(join(ROOT, "package.json")) as { version: string }).version;
 
+/** A line's state in the words its page uses. */
 const STATE_WORDS: Record<LineState, string> = {
-  flowing: "flowing",
+  flowing: "working",
   needs_person: "needs a person",
   stopped: "stopped",
-  quiet: "quiet",
+  quiet: "on",
   off: "off",
-  not_pushed: "not on Sensei",
+  not_pushed: "not turned on yet",
 };
 
 function folderOf(args: Args): string {
@@ -212,7 +213,7 @@ async function act(args: Args, command: Exclude<Command, { name: "serve" | "serv
         const lines = floor(ctx, { limit: 200, cursor: 0 }).items;
         if (lines.length === 0) console.log("There are no lines in lines/ yet. Start genba to make one.");
         const wide = Math.max(0, ...lines.map((line) => line.id.length));
-        for (const line of lines) console.log(`${line.id.padEnd(wide)}  ${STATE_WORDS[line.state].padEnd(14)}  ${line.sentence}`);
+        for (const line of lines) console.log(`${line.id.padEnd(wide)}  ${STATE_WORDS[line.state].padEnd(17)}  ${line.sentence}`);
         break;
       }
       case "send":

@@ -173,7 +173,7 @@ function DraftedLine({ line }: { line: Drafted }) {
           <div className="amts">
             <Amount value={line.limits.at_once} least={1} most={starts.at_once} word="at once" whole change={(to) => line.change("limits", { limits: { ...line.limits, at_once: to } })} />
             <Amount value={line.limits.a_day} least={0.01} most={starts.a_day} word="$ a day" change={(to) => line.change("limits", { limits: { ...line.limits, a_day: to } })} />
-            <Amount value={line.limits.an_item} least={0.01} most={starts.an_item} word="$ an item" change={(to) => line.change("limits", { limits: { ...line.limits, an_item: to } })} />
+            <Amount value={line.limits.an_item} least={0.01} most={starts.an_item} word="$ an issue" change={(to) => line.change("limits", { limits: { ...line.limits, an_item: to } })} />
           </div>
         </Part>
       </div>

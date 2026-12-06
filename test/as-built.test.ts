@@ -50,7 +50,7 @@ describe("a step's policy, as built", () => {
   it("does not let a later change name a branch, because Sensei refuses it beside a pull request", () => {
     const text = TWO_CHANGES.replace("issue_labeled: genba", "schedule: every weekday at 09:00").replace("Tidy what Build changed.\n    changes_repo: true", "Tidy what Build changed.\n    changes_repo: true\n    branch: tidy");
     const { problems } = parseLine(text, "two", "lines/two.yaml");
-    expect(problems).toEqual([{ line: 14, sentence: "Station 2 works on the pull request that Build opened, so it pushes to that branch. Remove `branch`." }]);
+    expect(problems).toEqual([{ line: 14, sentence: "Step 2 works on the pull request that Build opened, so it pushes to that branch. Remove `branch`." }]);
   });
 
   it("runs both changes on one pull request, and a try stops after the first", async () => {

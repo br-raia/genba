@@ -31,7 +31,7 @@ export function levelHere(onSensei: PersonLevel, lowered: boolean): PersonLevel 
 /** One word for a level, and what it allows, as the pages say them. */
 export const LEVEL_WORDS: Record<PersonLevel, { word: string; allows: string }> = {
   see: { word: "Sees", allows: "Sees every page and changes nothing." },
-  answer: { word: "Answers", allows: "Answers what waits and sends items." },
+  answer: { word: "Answers", allows: "Answers what waits and gives a line an issue." },
   change: { word: "Changes", allows: "Changes lines, limits and what people may do." },
 };
 

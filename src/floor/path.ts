@@ -12,7 +12,7 @@ import type { TryRecord } from "../data/state.js";
 import type { Context, KnownLine } from "../engine/context.js";
 import { stepNow, tryOf } from "./items.js";
 import { count, pausedOf, sourceOf } from "./lines.js";
-import { waitsView, whoWord } from "./people.js";
+import { mayAnswer, waitsView, whoWord } from "./people.js";
 import { cut, pullRequestView } from "./read.js";
 import { brief, type Item } from "./store.js";
 import { lastTry, triedWords, tryTally, type TryTally } from "./tries.js";
@@ -222,7 +222,7 @@ function placeOf(ctx: Context, way: Way): Place {
         at: "held",
         headline: `${name} is paused.`,
         means: paused.sentence,
-        action: go("Open the line", "Opens the line, where it can be started again.", { page: "line", id }),
+        action: go("Open the line", "Opens the line's page, where it is resumed.", { page: "line", id }),
         second: null,
         next: `${name} is paused.`,
         ...NOTHING,
@@ -232,7 +232,12 @@ function placeOf(ctx: Context, way: Way): Place {
     return {
       at: "on",
       headline: way.result ? `${name} is on.` : `${name} is on. It has no issue yet.`,
-      means: label ? `It starts by itself when an issue gets the label ${label} on GitHub. You can also start one from here.` : "It starts when you give it an issue.",
+      // Someone who may only see is not told they can start one.
+      means: label
+        ? `It starts by itself when an issue gets the label ${label} on GitHub.${mayAnswer(ctx) ? " You can also start one from here." : ""}`
+        : mayAnswer(ctx)
+          ? "It starts when you give it an issue."
+          : "It starts when it is given an issue.",
       action: go("Give it an issue", "You pick open issues and Sensei starts on them for real.", setup(id), "answer"),
       second: null,
       next: way.result ? `${name} is on.` : `Next: give ${name} its first issue.`,
@@ -245,7 +250,7 @@ function placeOf(ctx: Context, way: Way): Place {
       at: "problems",
       headline: `${name} has ${count(line.problems.length, "problem")} in its file.`,
       means: "It cannot be tried or turned on until that is fixed.",
-      action: go("Open the line", "Opens the line's file, with each problem beside its place.", { page: "line", id }),
+      action: go("Open its file", "Opens the line's file, with each problem beside its place.", { page: "line", id, tab: "rules" }),
       second: null,
       next: `${name} has a problem in its file.`,
       ...NOTHING,
@@ -362,6 +367,12 @@ function viewOf(ctx: Context, way: Way): PathView {
 /** The path of one line, wherever it is: for the setup page, which shows a line whether or not the path still follows it. */
 export function pathOfLine(ctx: Context, line: KnownLine): PathView {
   return viewOf(ctx, wayOf(ctx, line));
+}
+
+/** The path of a line that has no result yet. Null once it has one: it is past its setup, and its own page says how it stands. */
+export function setupPathOf(ctx: Context, line: KnownLine): PathView | null {
+  const way = wayOf(ctx, line);
+  return way.result ? null : viewOf(ctx, way);
 }
 
 /**

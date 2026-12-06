@@ -51,6 +51,51 @@ export function typedIssues(text: string, most: number): number[] {
   return [...new Set(text.split(/[\s,#]+/).filter((one) => /^\d+$/.test(one)).map(Number))].filter((one) => one > 0).slice(0, most);
 }
 
+/**
+ * What a button that starts work on ticked issues says. With none ticked
+ * it cannot be pressed, so it says what to do first instead of what it
+ * would do.
+ */
+export function startWords(verb: "Try it on" | "Start on", items: readonly number[]): string {
+  if (items.length === 0) return "Tick an issue first";
+  return `${verb} ${items.length === 1 ? (verb === "Start on" ? `#${items[0]}` : "1 issue") : `${items.length} issues`}`;
+}
+
+/** What a browser keeps of the first two steps of a setup, until the line is saved. */
+export interface KeptSetup {
+  focus: 1 | 2;
+  /** The id of the repository picked. Null: none was. */
+  source: string | null;
+  repoTyped: string;
+  shape: string;
+  /** Null: the label of the shape, untouched. */
+  label: string | null;
+  /** Null: the name of the shape, untouched. */
+  name: string | null;
+}
+
+export const SETUP_KEY = "genba.setup";
+
+const short = (value: unknown, most: number): string | null => (typeof value === "string" ? value.slice(0, most) : null);
+
+/** Reads what the browser kept. Anything it cannot read is nothing kept. */
+export function keptSetupOf(kept: string | null): KeptSetup | null {
+  try {
+    // Anything that is not an object has no shape, and so is nothing kept.
+    const read = (JSON.parse(kept ?? "null") ?? {}) as Partial<Record<keyof KeptSetup, unknown>>;
+    const shape = short(read.shape, 40);
+    if (!shape) return null;
+    return { focus: read.focus === 2 ? 2 : 1, source: short(read.source, 200), repoTyped: short(read.repoTyped, 200) ?? "", shape, label: short(read.label, 100), name: short(read.name, 80) };
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a person chose anything yet: a setup nobody touched is not worth keeping, or saying anything about. */
+export function setupTouched(kept: KeptSetup, firstShape = "fix-it"): boolean {
+  return kept.focus === 2 || kept.source !== null || kept.repoTyped.trim() !== "" || kept.shape !== firstShape || kept.label !== null || kept.name !== null;
+}
+
 /** The pages of a repository on GitHub that the setup links to. */
 export function githubPages(repo: string): { issues: string; labels: string } {
   const at = `https://github.com/${repo}`;

@@ -51,8 +51,8 @@ describe("a starting shape", () => {
     const { api } = await genba(fakeWith());
     const before = await api("GET", "/api/shapes/fix-it/estimate?items=3");
     expect(before.status).toBe(200);
-    expect(before.json as TryEstimate).toEqual({ items: 3, at_most_usd: 12, about_usd: null, sentence: "At most $12 for 3 items: Sensei stops each at $4." });
-    expect(((await api("GET", "/api/shapes/only-sort/estimate?items=1")).json as TryEstimate).sentence).toBe("At most $0.50 for 1 item: Sensei stops each at $0.50.");
+    expect(before.json as TryEstimate).toEqual({ items: 3, at_most_usd: 12, about_usd: null, sentence: "At most $12 for 3 issues: Sensei stops each at $4." });
+    expect(((await api("GET", "/api/shapes/only-sort/estimate?items=1")).json as TryEstimate).sentence).toBe("At most $0.50 for 1 issue: Sensei stops each at $0.50.");
 
     const made = await api("POST", "/api/lines", { shape: "fix-it", name: "Issues to pull requests", repo: "acme/app", starts_when: { issue_labeled: "genba" } });
     expect(made.status).toBe(200);
@@ -186,8 +186,8 @@ describe("the demo of the first run", () => {
     const numbers = bugs.items.filter((item) => item.may_start).slice(0, 2).map((item) => item.number);
     const started = (await genba.api("POST", "/api/lines/bugs/try", { items: numbers })).json as TryStarted;
     expect(started.try_id).toBeTruthy();
-    // A try sends the stations and nothing that starts the line: it stays off, and nothing of it is missing.
-    expect(((await genba.api("GET", "/api/floor")).json as FloorResponse).items.map((one) => [one.id, one.state, one.sync.state])).toEqual([["bugs", "off", "in_sync"]]);
+    // A try sends the stations and nothing that starts the line: it is still not turned on, and nothing of it is missing.
+    expect(((await genba.api("GET", "/api/floor")).json as FloorResponse).items.map((one) => [one.id, one.state, one.sync.state])).toEqual([["bugs", "not_pushed", "in_sync"]]);
 
     // The page of the try is told when one of its items moves, not only when the try starts.
     // What starting it said goes out first, so that what is heard below is about the items.

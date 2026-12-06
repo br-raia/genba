@@ -182,6 +182,12 @@ export interface Detail {
    * wait began, or nobody when they had left by then. Genba hands nothing on.
    */
   sensei_asks?: boolean;
+  /**
+   * True: the steps were read and none of them waits for a person. Sensei
+   * shows the whole run as waiting for a moment after its question was
+   * answered. Nothing can be answered then, so the issue is not asked about.
+   */
+  none_waits?: boolean;
 }
 
 /** Who a waiting station run waits for, as Sensei defines it. */
@@ -235,7 +241,7 @@ function question(child: Run, station: string | null, since: string | null): Que
     const ask = child.ask ?? child.result?.ask;
     return {
       kind: "action",
-      text: "A station wants to do something that needs your yes.",
+      text: "A step wants to do something that needs your yes.",
       why: cut(ask?.why, 500),
       action: cut([ask?.tool, ask?.action].filter(Boolean).join("."), 120),
       station,
@@ -430,8 +436,11 @@ export function detail(run: Run, stations: StationRef[], now: Date, events: Map<
     view.summary = cut(child.result?.summary, 600);
     view.evidence = texts(child.result?.evidence);
     view.not_sure = texts(child.result?.not_sure);
-    view.state = STATE[child.status] ?? "ahead";
-    if (child.status === "running") view.doing = doingNow(events.get(child.id));
+    // A run that was cancelled ends at once. Its step is told to stop and says so a moment later, when nothing is read any more: it is not working.
+    const stopped = run.status === "cancelled" && !isFinished(child);
+    view.state = stopped ? "cancelled" : (STATE[child.status] ?? "ahead");
+    if (child.status === "running" && !stopped) view.doing = doingNow(events.get(child.id));
+    if (stopped) return view;
     if (approval && personAfter) view.state = "passed";
     else if (child.status === "waiting") asked = question(child, station.id, waitingSince);
     if (child.status === "cancelled" && personAfter && run.status !== "cancelled") view.state = "passed";
@@ -472,6 +481,7 @@ export function detail(run: Run, stations: StationRef[], now: Date, events: Map<
     waits_for: waitsFor,
     started_by: startedBy,
     ...(senseiAsks ? { sensei_asks: true } : {}),
+    ...(run.steps !== undefined && run.waiting_for !== "ask" && run.waiting_for !== "approval" && !children.some((one) => one.status === "waiting") ? { none_waits: true } : {}),
   };
 }
 

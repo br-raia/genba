@@ -606,6 +606,9 @@ describe("the three levels", () => {
     "POST /api/lines/:line/merge-level": "answer",
     "POST /api/lines/:line/merge-level/decline": "answer",
     "GET /api/tries/:id": "see",
+    // The lists of what ran and of the tries say what Genba keeps, to anyone who may look.
+    "GET /api/tries": "see",
+    "GET /api/work": "see",
     "POST /api/stop-all": "change",
     "GET /api/items": "see",
     "GET /api/items/:id": "see",
@@ -893,7 +896,7 @@ describe("the three levels", () => {
       await now.api("GET", "/api/floor");
       expect(await levelOf(now)).toBe("see");
       const back = await second.seated(ana, admin.cookie);
-      expect((await back.api("POST", `/api/team/people/${sam}/level`, { level: "answer" })).json).toEqual({ ok: true, sentence: "Sam Reed can answer and send items again." });
+      expect((await back.api("POST", `/api/team/people/${sam}/level`, { level: "answer" })).json).toEqual({ ok: true, sentence: "Sam Reed can answer and give a line an issue again." });
       expect(await levelOf(now)).toBe("answer");
       expect(stateOf(second.engine).team.lowered).toEqual({});
     } finally {
@@ -979,7 +982,7 @@ describe("who a line asks", () => {
       notes: undefined,
     });
     expect((await file("Alex Kim")).problems).toEqual([{ line: 4, sentence: "`asks` names Alex Kim, and 2 people of the project are called that. Write the id of one instead." }]);
-    expect((await file("Noor Haddad")).problems).toEqual([{ line: 4, sentence: "`asks` names Noor Haddad, who cannot answer items on Sensei. Name someone who can." }]);
+    expect((await file("Noor Haddad")).problems).toEqual([{ line: 4, sentence: "`asks` names Noor Haddad, who cannot answer a line's questions on Sensei. Name someone who can." }]);
     expect((await file(UNKNOWN)).problems).toHaveLength(1);
     // On a station, the problem is at the station's line.
     const station = await file("Nobody Here", "Review");

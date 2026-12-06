@@ -47,15 +47,15 @@ export function lineNamed(engine: Engine, text: string): string {
   return found.id;
 }
 
-/** The item a person named: its id as `genba needs` prints it, or its issue number when one waiting item has it. */
+/** The issue a person named: the id `genba needs` prints for it, or its number when one waiting issue has it. */
 function itemNamed(engine: Engine, text: string): string {
   const { store } = engine.ctx;
   if (store.get(text)) return text;
   const number = Number(text.replace(/^#/, ""));
   if (!Number.isInteger(number) || number < 1) return text;
   const waiting = store.allLive().filter((item) => item.state === "needs_person" && !item.try && item.number === number);
-  if (waiting.length > 1) throw new Refusal("more_than_one", `${waiting.length} items that wait are #${number}. Use the id that genba needs prints.`, 409);
-  if (waiting.length === 0) throw new Refusal("not_found", `No item #${number} waits for an answer. genba needs lists what waits.`, 404);
+  if (waiting.length > 1) throw new Refusal("more_than_one", `${waiting.length} issues that wait are #${number}. Use the id that genba needs prints.`, 409);
+  if (waiting.length === 0) throw new Refusal("not_found", `No issue #${number} waits for an answer. genba needs lists what waits.`, 404);
   return waiting[0].id;
 }
 
@@ -93,14 +93,14 @@ async function needs(engine: Engine, io: Io): Promise<void> {
   const kinds = new Set<string>();
   for (const need of found.items) {
     kinds.add(need.kind);
-    io.say(`${need.kind.padEnd(5)}  ${(need.kind === "item" ? need.id : need.kind === "merge" ? need.item.id : need.line).padEnd(36)}  ${need.line_name}: ${need.sentence}`);
+    io.say(`${(need.kind === "item" ? "issue" : need.kind).padEnd(5)}  ${(need.kind === "item" ? need.id : need.kind === "merge" ? need.item.id : need.line).padEnd(36)}  ${need.line_name}: ${need.sentence}`);
   }
   if (found.total > found.items.length) io.say(`And ${found.total - found.items.length} more.`);
-  if (kinds.has("item")) io.say("Answer an item with: genba answer <item> approve|correct|reject [words]");
+  if (kinds.has("item")) io.say("Answer an issue with: genba answer <issue> approve|correct|reject [words]");
   if (kinds.has("line")) io.say("Start a line again with: genba resume <line>");
   if (kinds.has("offer")) io.say("Answer an offer with: genba may <line> accept, or genba may <line> decline");
   // A merge is allowed by a person at a page. No command does it.
-  if (kinds.has("merge")) io.say("Allow a merge on the item's page. No command allows a merge.");
+  if (kinds.has("merge")) io.say("Allow a merge on the issue's page. No command allows a merge.");
 }
 
 /** Who can be asked, and who cannot. An id is printed so that one of two people with the same name can be named. */
@@ -166,7 +166,7 @@ async function lineNumbers(engine: Engine, io: Io, id: string): Promise<void> {
   const go = found.where_items_go;
   const spent = Math.round(found.spend_each_day.reduce((sum, day) => sum + day.usd, 0) * 100) / 100;
   io.say(`${line.name}, the last ${found.days} days`);
-  io.say(`Items: ${go.came_in} came in, ${go.came_out} came out.`);
+  io.say(`Issues: ${go.came_in} started, ${go.came_out} finished.`);
   for (const station of go.stations) {
     if (station.stopped_here > 0) io.say(`  ${station.name} stopped ${station.stopped_here} of the ${station.reached} that reached it.`);
   }
@@ -182,7 +182,7 @@ async function lineNumbers(engine: Engine, io: Io, id: string): Promise<void> {
 
 async function may(engine: Engine, io: Io, id: string, command: Extract<Command, { name: "may" }>): Promise<void> {
   const { ctx } = engine;
-  // The line's own items are read now, so the offer is as its numbers stand.
+  // The line's own issues are read now, so the offer is as its numbers stand.
   await engine.watcher.fill(id);
   considerOffer(engine, id);
   const line = ctx.line(id);
@@ -223,7 +223,7 @@ async function may(engine: Engine, io: Io, id: string, command: Extract<Command,
     if (!to) throw new Refusal("lowest", "This line only proposes already. There is nothing lower.", 409);
     if (compareLevels(to, now) >= 0) throw new Refusal("not_lower", `That is not lower. This line ${does(now)}.`, 409);
   } else if (!to) {
-    throw new Refusal("highest", "This line is on the top step already.", 409);
+    throw new Refusal("highest", "This line is on the top level already.", 409);
   }
   const found = await planLevel(engine, id, to);
   io.say(`This line ${does(now)}. After this it ${does(to)}.`);
@@ -250,7 +250,7 @@ function partWords(line: DraftLine, part: DraftPart): string {
       return line.level === null ? "nothing: it changes no repository" : LEVEL_WORDS[line.level].name.toLowerCase();
     case "limits": {
       const { limits } = line;
-      const money$ = [limits.a_day !== null ? `${money(limits.a_day)} a day` : "", limits.a_month !== null ? `${money(limits.a_month)} a month` : "", limits.an_item !== null ? `${money(limits.an_item)} an item` : ""];
+      const money$ = [limits.a_day !== null ? `${money(limits.a_day)} a day` : "", limits.a_month !== null ? `${money(limits.a_month)} a month` : "", limits.an_item !== null ? `${money(limits.an_item)} an issue` : ""];
       return [`${limits.at_once} at once`, ...money$.filter(Boolean)].join(", ");
     }
   }

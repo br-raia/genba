@@ -111,7 +111,7 @@ export function AskDialog({ id, name, onClose }: { id: string; name: string; onC
                 <span className="field-head">
                   <span id="ask-who">Who to ask</span>
                   <Help label="Who is in this list?">
-                    Only people who can answer items on Sensei are listed.
+                    Only people who can answer a line's questions on Sensei are listed.
                     {found.cannot_answer > 0 ? ` ${count(found.cannot_answer, "person", "people")} on this account cannot.` : ""}
                   </Help>
                   {typed.trim() !== "" && <em className="mute">{`${shown.length} of ${found.people.length}`}</em>}

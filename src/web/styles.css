@@ -689,6 +689,7 @@ a.chip.you:hover { background: #ebebf1; }
 .pothers b { white-space: nowrap; }
 .pothers span { color: var(--soft); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pothers .lnk { margin-left: auto; white-space: nowrap; }
+.phidden { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid #f0f0f5; color: var(--soft); display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 
 /* ------------------------------------------------ home: needs you, working now, what it did */
 .home .head { margin-bottom: 2px; }
@@ -771,6 +772,8 @@ a.chip.you:hover { background: #ebebf1; }
 .suside .its span { font-weight: 600; font-size: 12px; background: #fff; border: 1px solid #e3e3ea; border-radius: 8px; padding: 2px 8px; }
 .suskip { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; border-top: 1px solid #ececf1; padding-top: 10px; width: 100%; font-size: 12px; }
 .suway { border-top: 1px solid #ececf1; padding-top: 10px; width: 100%; display: grid; gap: 6px; justify-items: start; }
+/* With nothing above it in the box there is nothing to rule it off from. */
+.suway:first-child { border-top: 0; padding-top: 0; }
 .suway p { color: var(--soft); }
 .suway code { font-family: var(--mono); font-size: 12px; background: #fff; border: 1px solid #e3e3ea; border-radius: 6px; padding: 0 6px; color: var(--ink); }
 .sulast { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; background: #fafafc; border-radius: 10px; padding: 8px 12px; margin-bottom: 12px; font-weight: 550; }
@@ -839,4 +842,75 @@ a.res:hover { border-color: #bfbfd0; } a.res:hover .ropen { text-decoration: und
   .subody { grid-template-columns: minmax(0, 1fr) 260px; gap: 14px; }
   .hrows li { grid-template-columns: 16px minmax(0, 1.2fr) minmax(0, 1.5fr) minmax(0, .6fr) 72px; gap: 10px; }
   .hrows[data-needs-rows] li { grid-template-columns: 16px minmax(0, 2.7fr) minmax(0, .6fr) 50px max-content; }
+}
+
+/* ------------------------------------------------ work: everything that ran, a page at a time */
+.wtools { background: #fff; border: 1px solid var(--edge); border-radius: 14px; margin-bottom: 10px; padding: 8px 14px; }
+.wtools .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.wtools .find { width: 230px; }
+.hrows.wrows { margin-bottom: 0; }
+.hrows.wrows li { grid-template-columns: 16px minmax(0, 1.25fr) minmax(0, 1.75fr) minmax(0, .7fr) 78px; }
+.wrows .hsaid .cutline { flex: 0 1 auto; }
+.wrows .hsaid .cutline b { font-weight: 600; }
+.wline:hover { color: var(--work-ink); }
+.workp .pager { padding: 10px 4px 0; }
+.workp .empty .qq, .linesp .empty .qq { max-width: 60ch; margin-left: auto; margin-right: auto; }
+.empty .does { margin: 10px auto 0; }
+.empty p + .row-btns { margin-top: 14px; }
+
+/* ------------------------------------------------ lines: the list, and the page of one */
+.rows.lrows li { grid-template-columns: 24px minmax(0, 1.5fr) 108px 112px minmax(0, 1.6fr) 96px; min-height: 48px; }
+.lname { display: grid; min-width: 0; }
+.lname b { font-weight: 650; } .lname em { font-style: normal; font-size: 12px; color: var(--mute); }
+.lname:hover b { color: var(--work-ink); }
+.linesp .head .end .lnk { white-space: nowrap; }
+.pnow.first { border-top: 0; padding-top: 0; }
+.lnow { margin-bottom: 10px; }
+.lnow.ask { background: #fff; }
+.psecond { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.linep .floor { margin-bottom: 10px; }
+.linep > .lacks.cannot { margin: 0 0 10px; }
+.lane.bare { min-height: 150px; grid-template-columns: 132px minmax(0, 1fr); }
+.lane.bare .nm { color: #454a5c; font-size: 13px; }
+.lgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: start; }
+.lcard { padding: 14px 16px; }
+.lcard h3 { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.lcard h3 .pill, .lcard h3 .help { margin-left: auto; }
+.lcard h4 { margin: 10px 0 4px; }
+.lcard > p { margin: 0 0 6px; }
+.lcard > .lnk { display: inline-block; margin-top: 6px; }
+.lrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 5px 0; min-height: 34px; font-weight: 550; }
+.lrow > span:first-child { min-width: 0; }
+.lrow .mute { font-weight: 400; font-size: 12.5px; }
+.lrow em { font-style: normal; font-weight: 700; white-space: nowrap; }
+.lrow .of { color: var(--mute); font-weight: 500; font-size: 12px; }
+.lrow .btn { flex: none; }
+.lmini { list-style: none; margin: 0; padding: 0; }
+.lmini li { display: grid; grid-template-columns: 16px minmax(0, 1fr) max-content; gap: 10px; align-items: center; min-height: 32px; border-top: 1px solid #f0f0f5; }
+.lmini li:first-child { border-top: 0; }
+.lmini a.cutline:hover { color: var(--work-ink); }
+.lchange { display: flex; align-items: baseline; gap: 6px 14px; flex-wrap: wrap; margin: 12px 2px 0; }
+.lchange .mute { font-size: 12.5px; }
+.stepnote { font-size: 12px; color: var(--mute); margin: 12px 0 0; }
+.stepnote .lnk { font-size: 12px; }
+
+/* ------------------------------------------------ numbers: the sentence of a chart, and the tries it does not count */
+.csays { color: var(--soft); font-size: 12.5px; margin: 10px 0 0; }
+.ntries { display: flex; align-items: baseline; gap: 4px 14px; flex-wrap: wrap; color: var(--soft); margin: 0 2px 12px; }
+.empty .ntries { justify-content: center; margin: 18px 0 0; padding-top: 14px; border-top: 1px solid #f0f0f5; }
+.grid.nums-grid .card { min-height: 0; }
+
+/* ------------------------------------------------ settings: what the repositories are, and the choices a browser kept */
+.reposay { display: flex; align-items: center; gap: 14px; margin: 0 2px 12px; }
+.reposay p { margin: 0; color: var(--soft); max-width: 96ch; } .reposay b { color: var(--ink); }
+.reposay .btn { margin-left: auto; flex: none; }
+.sukept { display: flex; align-items: flex-start; gap: 8px; background: var(--ask-soft); border: 1px solid var(--ask-edge); color: var(--ask-ink); border-radius: 10px; padding: 7px 12px; margin: 0 0 8px; font-weight: 550; }
+.sukept .glyph, .sukept svg { margin-top: 2px; flex: none; }
+.sukept span { min-width: 0; }
+.sukept .lnk { margin-left: auto; white-space: nowrap; flex: none; }
+
+@media (max-width: 1140px) {
+  .hrows.wrows li { grid-template-columns: 16px minmax(0, 1.1fr) minmax(0, 1.7fr) minmax(0, .6fr) 70px; gap: 10px; }
+  .rows.lrows li { grid-template-columns: 24px minmax(0, 1.4fr) 104px 96px minmax(0, 1.3fr) 88px; gap: 10px; }
+  .wtools .find { width: 190px; }
 }

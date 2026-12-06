@@ -307,8 +307,8 @@ describe("A person a line names who cannot be asked", () => {
     engine.ctx.folder.write(LINE, shapeLine({ limits: { at_once: 5 } }).text);
     const cases: [string, RegExp][] = [
       ["Nobody Here", /^`asks` names Nobody Here, and nobody of the project on Sensei is called that\./],
-      ["Noor Haddad", /^`asks` names Noor Haddad, who cannot answer items on Sensei\. Name someone who can\.$/],
-      [noor, /who cannot answer items on Sensei\. Name someone who can\.$/],
+      ["Noor Haddad", /^`asks` names Noor Haddad, who cannot answer a line's questions on Sensei\. Name someone who can\.$/],
+      [noor, /who cannot answer a line's questions on Sensei\. Name someone who can\.$/],
       // A file copied from another account keeps that account's ids. Lee is a person there, and nobody here.
       [lee, /and nobody of the project on Sensei is called that\./],
       [UNKNOWN, /and nobody of the project on Sensei is called that\./],
