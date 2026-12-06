@@ -2,17 +2,28 @@
 
 Genba (現場) is the place where the work is really done, and where a manager goes to see it.
 
-This is an open-source control room for standing lines of work on Sensei. A line takes work in (a labelled issue, a failed check, a Monday morning), passes it through checked stations, asks a person only where it must, and puts out pull requests. Sensei runs the lines. Genba writes them, shows the floor, collects what needs a person, and keeps the numbers.
+This is an open-source control room for standing lines of work on Sensei. A line takes an issue from a repository (one that got a label, one you give it by hand, or work that starts on a schedule), takes it through its steps, asks a person only where it must, and opens a pull request. Sensei runs the lines. Genba writes them, shows what they are doing, collects what needs a person, and keeps the numbers.
 
-Genba starts, reads the lines, talks to Sensei and shows them in the browser: the floor, each station, each item's journey, what needs you, the numbers, the sources and the settings. The pictures are of the demo, with made-up data.
+Genba starts, reads the lines, talks to Sensei and shows them in the browser. The top bar has six pages:
 
-![The floor: its lines, their stations, what needs a person, and a line that stopped itself](docs/pictures/floor-few.png)
+- **Home** answers three questions in this order: does anything need you, what is being worked on now, and what did the lines do.
+- **Needs you** holds every question, every line that stopped, every offer and every merge that waits for a person.
+- **Work** lists everything the lines worked on, newest first. A try is marked as a try.
+- **Lines** lists the lines. A line's page says how it stands and the one thing to do, shows what it does as a picture, and is where you change how it works.
+- **Numbers** counts what the lines finished for real, what it cost and what became of the pull requests.
+- **Settings** has this Genba, the repositories, the limits, the files of the lines and the usage events.
 
-![An item's journey: where it is, what was checked, the change, and the question](docs/pictures/item-waiting.png)
+The pictures are of the demo, with made-up data.
 
-With many lines the floor sorts itself by what needs attention.
+![Home: what needs you, what is being worked on, the lines and their steps, and what the lines did](docs/pictures/floor-few.png)
 
-![The floor with seventeen lines](docs/pictures/floor-many.png)
+![An issue's story: where it is, what was checked, the change, and the question](docs/pictures/item-waiting.png)
+
+With many lines Home sorts them by what needs attention.
+
+![Home with seventeen lines](docs/pictures/floor-many.png)
+
+A first line goes from nothing to its first pull request in six steps, and Home shows which one is next: sign in, choose a repository, say what Sensei does with an issue, try it on a few issues (a try opens nothing), turn it on, and look at the first pull request. [docs/first-use.md](docs/first-use.md) has the whole account of what each page says.
 
 ## Try it
 
@@ -24,7 +35,7 @@ npm run build
 node dist/cli/main.js --demo
 ```
 
-`--demo` shows a made-up floor of four lines. It needs no Sensei key and nothing leaves your machine. `--demo=many` shows seventeen lines. `--demo=first` shows the first run: signing in, starting a line, trying it on a few issues and turning it on. `--demo=team` shows Genba on a server, with made-up people to sign in as.
+`--demo` shows four made-up lines. It needs no Sensei key and nothing leaves your machine. `--demo=many` shows seventeen lines. `--demo=first` shows the first run: signing in, starting a line, trying it on a few issues and turning it on. `--demo=team` shows Genba on a server, with made-up people to sign in as.
 
 To run it on your own work, start it in a folder that holds your lines, without `--demo`:
 
@@ -39,12 +50,12 @@ genba                      start Genba here and open it in the browser
 genba serve                start Genba as a server for a team: docs/server.md
 genba status               say how each line is doing
 genba needs                list what waits for you
-genba answer <item> approve|correct|reject [words]
-                           answer an item that waits
-genba people               list who can be asked about an item that waits
-genba ask <item> <person> [note words]
-                           hand an item's question to someone else
-genba send <line> <issue>  send one issue to a line
+genba answer <issue> approve|correct|reject [words]
+                           answer an issue that waits
+genba people               list who can be asked about an issue that waits
+genba ask <issue> <person> [note words]
+                           hand an issue's question to someone else
+genba send <line> <issue>  give a line one issue
 genba pause <line>         pause a line
 genba resume <line>        start a line again, also one that stopped itself
 genba stop-all             pause every line
@@ -58,7 +69,7 @@ genba may <line> accept    say yes to the offer
 genba may <line> decline   say no to the offer
 genba may <line> lower [level]
                            let the line do less
-genba may <line> raise     step up from only proposing
+genba may <line> raise     let a line that only proposes do more
 genba draft <sentence>     draft a line from one sentence and print it
 genba draft <sentence> --save
                            the same, and save the draft as a line's file
@@ -66,10 +77,10 @@ genba draft <sentence> --save
   --yes            do not ask before a change, or before a draft is paid for
   --dir <folder>   the folder with lines/ in it (default: this folder)
   --port <number>  the port to listen on (default: 4747, or the next free one)
-  --demo           show a made-up floor, with no Sensei key
+  --demo           show four made-up lines, with no Sensei key
   --demo=many      the same, with seventeen lines
   --demo=first     the first run: no sign-in yet, and no lines
-  --demo=team      the floor on a server: people sign in, each with a level
+  --demo=team      the same lines on a server: people sign in, each with a level
   --host <address> with genba serve: where to listen (default: 0.0.0.0)
   --no-open        do not open the browser
   --version        say which Genba this is
@@ -77,7 +88,7 @@ genba draft <sentence> --save
 
 ## A line is a file
 
-Each line is one file in `lines/`. This one starts when an issue gets the label `genba`, has two stations that Sensei works and one where a person decides.
+Each line is one file in `lines/`. This one starts when an issue gets the label `genba`, has two steps that Sensei works and one where a person decides. In the file the steps are the list `stations`, and the most one issue may cost is `an_item`: those are the keys of the file, and they keep their names.
 
 ```yaml
 name: Issues to pull requests
@@ -109,7 +120,7 @@ Genba keeps its own notes in `.genba/` beside `lines/`, as plain files. The fold
 
 ## A line from a sentence
 
-Start has a box for one sentence, such as "Fix issues labelled bug in acme/app and ask a person before a pull request is opened". Sensei reads it in one small run that stops at $0.25, and Genba draws the line it comes to: where the work comes from, the stations, who is asked, what the line may do, and its limits. Each part the sentence filled in is marked and can be changed. What Genba could not work out is said in one sentence beside the part.
+The setup of a new line has a box for one sentence, such as "Fix issues labelled bug in acme/app and ask a person before a pull request is opened". Sensei reads it in one small run that stops at $0.25, and Genba draws the line it comes to: where the work comes from, the steps, who is asked, what the line may do, and its limits. Each part the sentence filled in is marked and can be changed. What Genba could not work out is said in one sentence beside the part.
 
 Genba checks the draft against what it has: a repository that is connected, a person of the project, the limits a new line starts with. A draft never arrives above "asks before it pushes", and nothing is saved or turned on until you try the line or turn it on. `genba draft "<sentence>"` prints the same draft in a terminal, and saves it as a line's file only with `--save`.
 
@@ -117,37 +128,37 @@ Genba checks the draft against what it has: a repository that is connected, a pe
 
 ## A line that stops itself
 
-When the same station of a line fails for the same reason three items in a row, Genba pauses the line on Sensei, so it does not spend on a fourth. The floor says why at the station that stopped, Needs you holds the line, and one action starts it again. After that it takes three new failures to stop it again.
+When the same step of a line fails for the same reason on three issues in a row, Genba pauses the line on Sensei, so it does not spend on a fourth. Home and the line's page say why at the step that stopped, Needs you holds the line, and one action resumes it. After that it takes three new failures to stop it again.
 
-"The same reason" is decided from what Sensei gives: the step that failed, the kind of failure, and the reason's code. Where the reason has no code, its text must be the same letter for letter.
+"The same reason" is decided from what Sensei gives: the step that failed, the kind of failure, and the reason's code. Where the reason has no code, its words must be the same letter for letter.
 
 Genba applies this only while it is open. If the failures happen while it is closed, it stops the line when it next opens, and says so. Sensei's own limits hold always.
 
 ## What a line may do
 
-A line is on one of five steps: it only proposes, it asks before it pushes, it opens a draft pull request, it opens a pull request, or it opens one and offers its merge. Nothing merges by itself.
+A line is on one of five levels: it only proposes, it asks before it pushes, it opens a draft pull request, it opens a pull request, or it opens one and offers its merge. Nothing merges by itself.
 
-![What a line may do: the steps, the one the line is on, and the offer](docs/pictures/line-may.png)
+![What a line may do: the levels, the one the line is on, and the offer](docs/pictures/line-may.png)
 
-When 20 items in a row came out without a correction, Genba offers the next step, with the line's own numbers beside the offer. A person accepts or declines. Nothing is raised by itself, and a person can lower a line at any time. Accepting shows the same plan as any other change to a line, changes the line's file, and sends it to Sensei. The number 20 can be changed in Settings, under Limits.
+When 20 issues in a row finished without a correction, Genba offers the next level, with the line's own numbers beside the offer. A person accepts or declines. Nothing is raised by itself, and a person can lower a line at any time. Accepting shows the same plan as any other change to a line, changes the line's file, and sends it to Sensei. The number 20 can be changed in Settings, under Limits.
 
-When Sensei says what became of a pull request, the item's page shows it (open, merged, closed without merging, checks failing) and Numbers counts it for each line.
+When Sensei says what became of a pull request, the issue's page shows it (open, merged, closed without merging, checks failing) and Numbers counts it for each line.
 
 All of this can be done in a terminal too, with the commands above. A command that changes something on Sensei shows the plan and asks first, unless it is given `--yes`.
 
 ## A merge a person allows
 
-The top step is `may: merge`. A line on it opens pull requests as before, and the merge of each one is offered in Needs you: what it is, the commit, its checks in words, and what will happen. Genba reads the pull request from Sensei when the card is opened, so the card says the real commit and whether it can be allowed right now. A person presses "Allow the merge". GitHub then merges it once the branch's own checks pass, at once when they pass already. The allowance is for that commit and ends in 24 hours, and the person's name is written in the merge commit. A line never merges by itself, and neither does Genba.
+The top level is `may: merge`. A line on it opens pull requests as before, and the merge of each one is offered in Needs you: what it is, the commit, its checks in words, and what will happen. Genba reads the pull request from Sensei when the card is opened, so the card says the real commit and whether it can be allowed right now. A person presses "Allow the merge". GitHub then merges it once the branch's own checks pass, at once when they pass already. The allowance is for that commit and ends in 24 hours, and the person's name is written in the merge commit. A line never merges by itself, and neither does Genba.
 
 ![Needs you with a merge to allow: the pull request, its checks, what will happen, and one button](docs/pictures/merge-needs-you.png)
 
 It works only into repositories an admin switched on in Sensei, and only where the branch has rules on GitHub. On a server, an admin or a developer may allow a merge. Someone who can only see is shown the state and who can.
 
-An allowance that still waits can be taken back. A merged change can be reverted from its item's page ("Revert this change"): Sensei opens the pull request that reverts it, and that one waits in Needs you to be allowed too. When a change a line made was reverted, whoever did it, Genba counts it, shows it on the item, and lowers the line to opening pull requests. The line's page says when, why, and who can raise it again.
+An allowance that still waits can be taken back. A merged change can be reverted from its issue's page ("Revert this change"): Sensei opens the pull request that reverts it, and that one waits in Needs you to be allowed too. When a change a line made was reverted, whoever did it, Genba counts it, shows it on the issue's page, and lowers the line to opening pull requests. The line's page says when, why, and who can raise it again.
 
 ![A line a revert lowered: when, why, who can raise it again, and its numbers then](docs/pictures/merge-line-lowered.png)
 
-Genba offers the top step after 20 pull requests in a row were merged by a person, with none reverted.
+Genba offers the top level after 20 pull requests in a row were merged by a person, with none reverted.
 
 There is no command for any of this: a merge is allowed, and a change reverted, by a person on the page. [docs/merging.md](docs/merging.md) has every state and every refusal.
 
@@ -155,17 +166,17 @@ There is no command for any of this: a merge is allowed, and a change reverted, 
 
 ## Asking someone else
 
-An item that waits for a person can be handed to someone else on the account who can answer it: "Ask someone" beside the answers, a name from the list, and a note if you want one. The item then says who was asked and when. It stays in Needs you, after the things that wait for you, and you can still answer it yourself.
+An issue that waits for a person can be handed to someone else on the account who can answer it: "Ask someone" beside the answers, a name from the list, and a note if you want one. The issue's page then says who was asked and when. It stays in Needs you, after the things that wait for you, and you can still answer it yourself.
 
-![Asking someone else about an item that waits](docs/pictures/ask-dialog.png)
+![Asking someone else about an issue that waits](docs/pictures/ask-dialog.png)
 
-In a terminal, `genba people` lists who can be asked and `genba ask <item> <person>` asks them. Sensei tells the person the way it tells anyone that an item waits. On a Sensei that cannot do this yet, the action is not shown.
+In a terminal, `genba people` lists who can be asked and `genba ask <issue> <person>` asks them. Sensei tells the person the way it tells anyone that something waits for them. On a Sensei that cannot do this yet, the action is not shown.
 
 [docs/ask.md](docs/ask.md) has the rules in full.
 
 ## For a team, on a server
 
-`genba serve` runs Genba on a server: one container, one volume, one secret. Each person signs in with Sensei, and nobody has a password in Genba. What a person may do follows their role on Sensei, in three levels: see, answer and send items, change lines and limits. An answer goes to Sensei as the person who gave it.
+`genba serve` runs Genba on a server: one container, one volume, one secret. Each person signs in with Sensei, and nobody has a password in Genba. What a person may do follows their role on Sensei, in three levels: see, answer and give a line an issue, change lines and limits. An answer goes to Sensei as the person who gave it.
 
 ![The team and the server: who is signed in, what each may do, who the lines ask, and the server's own state](docs/pictures/team-server-admin.png)
 
@@ -177,7 +188,7 @@ Signing in needs Sensei's sign-in for programs, which Sensei has not released as
 
 ## Usage events
 
-Genba records what is done in it (a line turned on, an item answered, a page viewed) and sends that to Sensei, never the text of an issue or a pull request, code, file names, what you typed, or the key. They are on unless you turn them off with `GENBA_TELEMETRY=off` or `DO_NOT_TRACK=1`, and a demo never sends any.
+Genba records what is done in it (a line turned on, a question answered, a page viewed) and sends that to Sensei, never the text of an issue or a pull request, code, file names, what you typed, or the key. They are on unless you turn them off with `GENBA_TELEMETRY=off` or `DO_NOT_TRACK=1`, and a demo never sends any.
 
 [docs/telemetry.md](docs/telemetry.md) lists every event and every field.
 
@@ -199,7 +210,8 @@ npm run shots      saves a picture of every page at 1280x800 and at 1024x640
 
 - [The plan](docs/plan.md)
 - [A line that stops itself, what a line may do, a pull request's fate, the commands](docs/stage-3.md)
-- [Asking someone else about an item that waits](docs/ask.md)
+- [The first use, page by page: what each says and its one next action](docs/first-use.md)
+- [Asking someone else about an issue that waits](docs/ask.md)
 - [A line drafted from a sentence](docs/sentence.md)
 - [Genba on a server: the design](docs/stage-2.md), and [how to run one](docs/server.md)
 - [The API between the pages and the engine](docs/internal-api.md)

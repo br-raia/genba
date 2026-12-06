@@ -26,6 +26,10 @@ todos:
 
 Genba (現場) is the place where the work is really done, and where a manager goes to see it. That is what this is: the floor of standing lines that run on Sensei, and the one place to see them.
 
+**The words here.** This plan was written before the pages changed their words. What it calls an item is an issue a line works on, a station is a step of a line, and the floor is Home. The API and a line's file keep the older names. `docs/first-use.md` has the old words beside the new.
+
+**The words here.** This plan was written before the pages changed their words. What it calls an item is an issue a line works on, a station is a step of a line, and the floor is Home. The API and a line's file keep the older names. `docs/first-use.md` has the old words beside the new.
+
 ## What it is
 
 - **Open source, Apache 2.0, and free.** A person runs `npx genba` on their own machine. A team runs one container on a server. Sensei is the only service it connects to.

@@ -3,6 +3,13 @@
 Four things, built on Stage 1. Everything here is tested against the fake
 Sensei in `src/fake/`. None of it has run against a real Sensei.
 
+**The words here.** This page was written before the pages changed their
+words. What it calls an item is an issue a line works on, a station is a
+step of a line, and the floor is Home. What it calls a step of what a line
+may do is a level on the pages. The API and a line's file keep the older
+names. A sentence this page quotes may read a little differently on the
+pages now: `docs/first-use.md` has the old words beside the new.
+
 Not in this piece: Jira and Linear, a line drafted from a sentence, a team
 server.
 

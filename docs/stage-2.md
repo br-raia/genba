@@ -2,6 +2,8 @@
 
 Genba on one machine stays as it is. This adds a second way to start it: `genba serve`, one container with one volume and one secret, that a team opens in the browser after signing in with Sensei.
 
+**The words here.** This page was written before the pages changed their words. What it calls an item is an issue a line works on, a station is a step of a line, and the floor is Home. The API and a line's file keep the older names. A sentence this page quotes may read a little differently on the pages now: `docs/first-use.md` has the old words beside the new.
+
 ## What each part does
 
 **Server mode.** `genba serve` listens on the host and port it is given. It needs three things and refuses to start without them, each in one sentence:

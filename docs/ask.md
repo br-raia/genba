@@ -9,6 +9,12 @@ Everything here is tested against the fake Sensei in `src/fake/`. None of it
 has run against a real Sensei: the two routes it needs are not on a server
 yet.
 
+**The words here.** This page was written before the pages changed their
+words. What it calls an item is an issue a line works on, a station is a
+step of a line, and the floor is Home. The API and a line's file keep the
+older names. A sentence this page quotes may read a little differently on
+the pages now: `docs/first-use.md` has the old words beside the new.
+
 A line's file can also name who is asked, so that nobody has to hand each
 item on. "A line that names who is asked" below has that.
 

@@ -2,7 +2,7 @@
 
 A person types one sentence, such as "Fix issues labelled bug in acme/shop,
 run the tests, and ask Ana before a pull request is opened". Genba drafts the
-line: where the work comes from, the stations, who is asked, what the line
+line: where the work comes from, the steps, who is asked, what the line
 may do, and its limits. The draft is drawn as a line at the top of Start, with
 each part the sentence filled in marked, each part open to change, and what
 Genba could not work out said in one sentence beside the part. Nothing is
@@ -112,7 +112,7 @@ asked for is not read at all. From a form that is, Genba keeps:
 | --- | --- | --- |
 | Repository | One that is connected to Sensei here, that a line can start from, and that the sentence names, whole or by its name when one repository has that name. | None, and a sentence that says why. With one repository connected and none named, that one, not marked as from the sentence. |
 | Starts | A label that is words of the sentence, at most 50 characters, with no comma. Or by hand when the sentence says so. | By hand, and a sentence that says why. A schedule is not drafted. |
-| Does | One of the three starting shapes. The stations and their instructions are the shape's own. | Only sort, the shape that changes nothing, and a sentence that says so. |
+| Does | One of the three starting shapes. The steps and their instructions are the shape's own. | Only sort, the shape that changes nothing, and a sentence that says so. |
 | Asks | On a server: one of the project's people who can answer, that the sentence names by whole name or by one word of it when one person has it. "Ask me" is the person who typed. | Nobody by name, and a sentence that says why. On one machine a name does nothing, and the draft says so. |
 | May | "Only proposes" unless the sentence asks for pull requests, and then "Asks before it pushes". | Never more. A sentence that asks to merge, or for pull requests with nobody asked, gets "Asks before it pushes" and a sentence that says why. |
 | Limits | A limit of the sentence that is not above what a new line of that shape starts with. A month, when given, allows no more than its days. | What a new line starts with, and a sentence that says so. |
@@ -160,7 +160,7 @@ made from it, a new one is asked for, or the person drops it. It holds the
 sentence so the page can show it again after it is loaded again. Nothing of a
 draft is written to disk: not the sentence, not the form, not the draft.
 
-The run is no item of any line. It is not on the floor, not under Needs you
+The run is no issue of any line. It is not on Home, not under Needs you
 and not in a line's numbers. It is in Sensei's own list of runs and in what
 Sensei charged.
 
@@ -239,13 +239,13 @@ Beside a part:
 - A line from a sentence starts from a label or by hand, so this one starts by hand. A schedule is written in the line's file.
 - A line starts from a label on an issue or by hand, so this one starts by hand.
 - The sentence does not say what the line does, so it only sorts. Pick another shape if it should do more.
-- Part of the sentence is more than these stations do. Add it to the line's file once it is saved.
+- Part of the sentence is more than these steps do. Add it to the line's file once it is saved.
 - On this machine the line asks you. A name counts when Genba runs on a server.
 - This Sensei does not list its people, so the line names nobody.
 - Nobody here is called (name). Pick who is asked.
 - (Count) people here are called (name). Pick who is asked.
-- (Name) cannot answer items on Sensei. Pick someone who can.
-- Your role on Sensei cannot answer items, so the line names nobody. Pick someone who can.
+- (Name) cannot answer a line's questions on Sensei. Pick someone who can.
+- Your role on Sensei cannot answer a line's questions, so the line names nobody. Pick someone who can.
 - The sentence does not ask for pull requests, so the line only proposes.
 - A new line asks a person before it pushes. It is offered more once its work holds up.
 - Merging is not in this version of Genba. The line asks a person, and a person merges.
@@ -258,7 +258,7 @@ When the line is made:
 - A new line only proposes, or asks a person before it pushes. It is offered more once its work holds up.
 - A line names who is asked only when Genba runs on a server. On this machine it asks you.
 - Genba does not have that person among the project's people. Pick who is asked again.
-- (Name) cannot answer items on Sensei. Pick someone who can.
+- (Name) cannot answer a line's questions on Sensei. Pick someone who can.
 
 A draft that came to nothing and cost something says so after its sentence,
 on the page and in the command: "The draft cost (amount)." One that never got
@@ -267,7 +267,7 @@ a computer cost nothing and says nothing about cost.
 On the page: "Say it in a sentence", "Draft the line", "from your sentence",
 "The draft cost (amount).", "Drop the draft", the six words Repository,
 Starts, Does, Asks, May and Limits, "Pick a repository", "Nobody by name",
-"You, on this machine", "Changes nothing", "at once", "$ a day", "$ an item",
+"You, on this machine", "Changes nothing", "at once", "$ a day", "$ an issue",
 and "Pick a repository first."
 
 In the terminal: "Draft it?", "Nothing was drafted.", "Nothing was saved. Add
