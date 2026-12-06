@@ -102,7 +102,7 @@ function NowCard({ item, pressed, onCancel }: { item: ItemDetail; pressed: Press
     <section className={`card story${asked ? " ask" : item.state === "failed" || item.state === "sent_back" ? " badc" : ""}`} data-now={item.state} aria-label="Where this issue stands">
       <div className="sw">
         <h4>
-          <span className={`pill ${tone}`}>{storyWord(item.state, item.try, item.pull_request !== null)}</span>
+          <span className={`pill ${tone}`}>{storyWord(item.state, item.try, item.pull_request !== null, item.pull_request?.draft === true)}</span>
           {item.state === "needs_person" && waited && waited !== "now" && <em>for {waited}</em>}
         </h4>
         <h1 className="qq" data-headline>

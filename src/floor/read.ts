@@ -161,6 +161,13 @@ export interface Detail {
   /** The station run that holds the change's text. */
   patch_run: string | null;
   pr_url: string | null;
+  /**
+   * Whether the pull request was opened as a draft: what the station run
+   * that opened it carries in its own policy. Null: no station run opened
+   * one, or Sensei gave it no policy. Sensei does not say whether a person
+   * marked it ready for review on GitHub since.
+   */
+  draft: boolean | null;
   /** True when a person said no to the change: the item was sent back, it did not break. */
   rejected: boolean;
   /** Why it failed or was sent back, from the station's own run. */
@@ -366,6 +373,7 @@ export function detail(run: Run, stations: StationRef[], now: Date, events: Map<
   let change: Change | null = null;
   let patchRun: string | null = null;
   let prUrl: string | null = null;
+  let draft: boolean | null = null;
   let rejected = false;
   let why: string | null = null;
   // The reason is the error of the step that failed, whether or not the line has a station for that step.
@@ -453,6 +461,8 @@ export function detail(run: Run, stations: StationRef[], now: Date, events: Map<
       patchRun = child.id;
     }
     prUrl = cut(child.result?.pr_url, 300) ?? prUrl;
+    // The station that opened the pull request says how. One that worked on a pull request already open opened none.
+    if (cut(child.result?.pr_url, 300) && child.policy && child.policy.pr === undefined) draft = child.policy.draft === true;
     return view;
   });
 
@@ -463,6 +473,7 @@ export function detail(run: Run, stations: StationRef[], now: Date, events: Map<
     change,
     patch_run: patchRun,
     pr_url: prUrl ?? pullOf(run)?.url ?? null,
+    draft,
     rejected,
     why,
     failed_with: failedWith,
@@ -496,10 +507,15 @@ const FATE_WORDS: Record<Fate, string> = {
   not_known: "Not known",
 };
 
+/** What is left for a person when the pull request opened as a draft: GitHub merges none until it is marked ready. */
+export const DRAFT_LEFT = "What is left is yours: read it, press Ready for review on GitHub, then merge it. The issue closes then.";
+
 export function pullRequestView(
   url: string | null,
   known: Run["pull_request"] | undefined,
   outcome: Run["outcome"] | undefined,
+  /** Whether it opened as a draft a person has to mark ready. Null: Genba has not read that. */
+  opened: boolean | null = null,
 ): PullRequestView | null {
   const address = url ?? known?.url ?? null;
   if (!address) return null;
@@ -515,12 +531,15 @@ export function pullRequestView(
       missing: "The pull request is gone from GitHub.",
       not_known: "Sensei says something about this pull request that this Genba does not know.",
     }[state];
-    return { url: address, number, state, checks, fate, word: FATE_WORDS[fate], merged_at: known.merged_at, closed_at: known.closed_at, read_at: known.read_at ?? null, sentence };
+    // Merged, closed or gone, it is no draft to mark ready any more.
+    const draft = opened === true ? state === "open" || state === "not_known" : opened;
+    return { url: address, number, state, checks, fate, word: FATE_WORDS[fate], merged_at: known.merged_at, closed_at: known.closed_at, read_at: known.read_at ?? null, sentence, draft };
   }
   const said = outcome === "success" ? "A person said it was merged." : outcome === "failure" ? "A person said it was closed." : null;
   return {
     url: address,
     number,
+    draft: opened === true ? said === null : opened,
     state: "not_known",
     checks: "not_known",
     fate: "not_known",

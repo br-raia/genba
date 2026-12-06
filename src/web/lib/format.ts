@@ -159,7 +159,7 @@ export function itemWord(state: ItemState): string {
  * The word at the top of an issue's story. An issue of a try says so, and
  * one that ended says what came of it in words a newcomer knows.
  */
-export function storyWord(state: ItemState, isTry: boolean, pull: boolean): string {
+export function storyWord(state: ItemState, isTry: boolean, pull: boolean, draft = false): string {
   const word = ((): string => {
     switch (state) {
       case "working":
@@ -169,7 +169,7 @@ export function storyWord(state: ItemState, isTry: boolean, pull: boolean): stri
       case "waiting_to_start":
         return "Waits to start";
       case "out":
-        return isTry ? "Worked" : pull ? "Pull request opened" : "Done";
+        return isTry ? "Worked" : pull ? (draft ? "Draft pull request opened" : "Pull request opened") : "Done";
       case "sent_back":
         return "Stopped";
       case "failed":

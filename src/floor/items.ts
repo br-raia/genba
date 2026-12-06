@@ -8,7 +8,7 @@ import type { Context, KnownLine } from "../engine/context.js";
 import { sourceOf } from "./lines.js";
 import { capital, mayAnswer, waitsView, whoWord } from "./people.js";
 import { mergeOfItem } from "./merges.js";
-import { cut, pullRequestView } from "./read.js";
+import { cut, DRAFT_LEFT, pullRequestView } from "./read.js";
 import { brief, isLive, type Item } from "./store.js";
 
 const FROM_STATUS: Record<string, StationRunState> = {
@@ -106,6 +106,15 @@ export function tryOf(ctx: Context, item: Pick<Item, "id" | "try">): TryRecord |
   return ctx.data.tries().find((one) => Object.values(one.runs).includes(item.id));
 }
 
+/**
+ * Whether an issue's pull request opened as a draft that a person has to
+ * mark ready for review on GitHub. Null: its stations were not read, or
+ * its merge is offered here or was allowed, and Sensei marks it ready then.
+ */
+export function draftLeft(ctx: Context, item: Item): boolean | null {
+  return mergeOfItem(ctx, item).merge === null ? item.draft : null;
+}
+
 /** The top of an item's page: its state in plain words, what that means, and what is left to do or happens by itself. */
 export function storyOf(item: Item, line: KnownLine | undefined, station: string | null, waits: WaitsFor, pull: PullRequestView | null, acts = true): Pick<ItemDetail, "headline" | "means" | "after"> {
   const at = station ?? "a step";
@@ -147,9 +156,10 @@ export function storyOf(item: Item, line: KnownLine | undefined, station: string
         if (pull.fate === "closed") return { headline: `Its pull request${number} was closed without merging.`, means: "The change did not go in.", after: null };
         if (pull.fate === "missing") return { headline: `Its pull request${number} is gone from GitHub.`, means: pull.sentence, after: null };
         return {
-          headline: `It opened pull request${number}.`,
+          headline: `It opened ${pull.draft ? "draft " : ""}pull request${number}.`,
           means: pull.fate === "checks_failing" ? "The pull request is open on GitHub and its checks fail." : "The pull request is open on GitHub.",
-          after: "What is left is yours: read it and merge it on GitHub. The issue closes then.",
+          // GitHub merges no draft, so a person is not told to merge one.
+          after: pull.draft ? DRAFT_LEFT : "What is left is yours: read it and merge it on GitHub. The issue closes then.",
         };
       }
       return { headline: "It got through every step.", means: "This line opens no pull request.", after: null };
@@ -200,7 +210,7 @@ export function itemDetail(ctx: Context, item: Item): ItemDetail {
   const now = stepNow(item, stations);
   const stationName = now?.name ?? null;
   const source = line ? sourceOf(ctx, line) : null;
-  const pull = pullRequestView(item.pr_url, ctx.have.pull_request_fate === true ? (item.pull ?? undefined) : undefined, item.outcome);
+  const pull = pullRequestView(item.pr_url, ctx.have.pull_request_fate === true ? (item.pull ?? undefined) : undefined, item.outcome, draftLeft(ctx, item));
   const finished = !isLive(item);
   const waits = waitsView(ctx, item);
   const lasted = finished && item.finished_at ? (Date.parse(item.finished_at) - Date.parse(item.started_at)) / 1000 : null;

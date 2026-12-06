@@ -7,14 +7,20 @@
 import { describe, expect, it } from "vitest";
 import { changeLevel, planLevel } from "../src/actions/levels.js";
 import { pauseLine, planLine, saveFile, turnOff, turnOn } from "../src/actions/lines.js";
+import { itemDetail } from "../src/floor/items.js";
+import { pathOfLine } from "../src/floor/path.js";
+import { detail, pullRequestView } from "../src/floor/read.js";
+import type { Item } from "../src/floor/store.js";
 import { compile, digestsBefore, READS } from "../src/lines/compile.js";
 import { levelOf, levelText } from "../src/lines/levels.js";
 import { parseLine } from "../src/lines/schema.js";
+import type { ItemDetail, PathView } from "../src/shared/api.js";
 import type { AgentStation } from "../src/shared/lines.js";
 import { LEVEL_WORDS, LEVELS, type Level } from "../src/shared/rules.js";
-import type { StepPolicy } from "../src/sensei/types.js";
-import { shapeLine } from "./help.js";
-import { comeOut, fileText, LINE, paused, policyOnSensei, ready, record, send, shown, type Stage } from "./stage3.js";
+import type { Run, StepPolicy } from "../src/sensei/types.js";
+import { storyWord } from "../src/web/lib/format.js";
+import { engineFor, shapeLine } from "./help.js";
+import { answer, comeOut, fileText, LINE, pass, paused, policyOnSensei, ready, record, send, shown, type Stage } from "./stage3.js";
 
 /** The starting shape: Triage, Build (changes the repository), Review (a person). It says nothing about `draft`. */
 const FILE = shapeLine({ limits: { at_once: 5 } }).text;
@@ -289,5 +295,142 @@ describe("a line that was turned on before Genba read a file so", () => {
     expect(shown(engine).sync.state).toBe("file_changed");
     await turnOn(engine, LINE, (await planLine(engine, LINE)).digest);
     expect(policyOnSensei(fake)).toMatchObject({ draft: false });
+  });
+});
+
+describe("what the pages say once a pull request opened", () => {
+  const READY_LEFT = "What is left is yours: read it and merge it on GitHub. The issue closes then.";
+  const DRAFT_LEFT = "What is left is yours: read it, press Ready for review on GitHub, then merge it. The issue closes then.";
+
+  const held = (stage: Stage, issue: number): Item => stage.engine.ctx.store.all().find((one) => one.number === issue && !one.try) as Item;
+  const page = (stage: Stage, issue: number): ItemDetail => itemDetail(stage.engine.ctx, held(stage, issue));
+  const home = (stage: Stage): PathView => pathOfLine(stage.engine.ctx, stage.engine.ctx.line(LINE)!);
+  const pill = (item: ItemDetail): string => storyWord(item.state, item.try, item.pull_request !== null, item.pull_request?.draft === true);
+
+  /** A line that opens a draft pull request and asks nobody, with one issue that came out. */
+  async function drafted(options: Parameters<typeof ready>[0] = {}): Promise<Stage> {
+    const stage = await ready({ ...options, text: levelText(FILE, "draft") });
+    await send(stage, 1);
+    return stage;
+  }
+
+  it("says an open draft is a draft, and that it is marked ready for review on GitHub before it is merged", async () => {
+    const stage = await drafted();
+    const item = page(stage, 1);
+    const number = item.pull_request?.number;
+    expect(item.pull_request).toMatchObject({ state: "open", fate: "open", word: "Open", draft: true });
+    expect(item).toMatchObject({ state: "out", headline: `It opened draft pull request #${number}.`, means: "The pull request is open on GitHub.", after: DRAFT_LEFT });
+    expect(pill(item)).toBe("Draft pull request opened");
+    // Home, the same.
+    expect(home(stage)).toMatchObject({ at: "done", headline: `Issues to pull requests opened its first pull request as a draft: #${number}.`, means: DRAFT_LEFT });
+    expect(home(stage).action).toMatchObject({ label: "Open it on GitHub" });
+    // Nowhere is a person told to merge it as it is, and nothing is written with a long dash.
+    for (const said of [item.headline, item.means, item.after ?? "", home(stage).headline, home(stage).means]) {
+      expect(said).not.toContain("read it and merge it");
+      expect(said).not.toMatch(/\u2014|!/);
+    }
+  });
+
+  it("says what it said before of a pull request that opened ready for review", async () => {
+    const stage = await ready();
+    await comeOut(stage, 1);
+    const item = page(stage, 1);
+    const number = item.pull_request?.number;
+    expect(item.pull_request).toMatchObject({ state: "open", draft: false });
+    expect(item).toMatchObject({ headline: `It opened pull request #${number}.`, means: "The pull request is open on GitHub.", after: READY_LEFT });
+    expect(pill(item)).toBe("Pull request opened");
+    expect(home(stage)).toMatchObject({ at: "done", headline: `Issues to pull requests opened its first pull request: #${number}.`, means: READY_LEFT });
+  });
+
+  it("says what it said before while how the pull request opened is not read, and says draft once it is", async () => {
+    const first = await drafted();
+    // A Genba opened later: it has the issue from Sensei's list, and has not read its stations.
+    const engine = engineFor(first.fake, { dir: first.engine.ctx.dir, home: first.engine.ctx.home, watch: { details: 0 } });
+    await engine.connect();
+    await engine.watcher.round();
+    const later: Stage = { fake: first.fake, engine };
+    expect(held(later, 1).detail).toBeNull();
+    const item = page(later, 1);
+    const number = item.pull_request?.number;
+    expect(item.pull_request).toMatchObject({ state: "open", draft: null });
+    expect(item).toMatchObject({ headline: `It opened pull request #${number}.`, after: READY_LEFT });
+    expect(pill(item)).toBe("Pull request opened");
+    expect(home(later)).toMatchObject({ headline: `Issues to pull requests opened its first pull request: #${number}.`, means: READY_LEFT });
+
+    // Its page reads the stations, as the route does.
+    await engine.watcher.read(held(later, 1).id);
+    expect(page(later, 1)).toMatchObject({ headline: `It opened draft pull request #${number}.`, after: DRAFT_LEFT, pull_request: { draft: true } });
+    expect(home(later).means).toBe(DRAFT_LEFT);
+    engine.close();
+  });
+
+  it("stops saying draft once the pull request is merged or closed", async () => {
+    const stage = await drafted();
+    const number = page(stage, 1).pull_request?.number as number;
+    stage.fake.pull("acme/app", number, "merged");
+    await pass(stage);
+    expect(page(stage, 1)).toMatchObject({ headline: `Its pull request #${number} was merged.`, after: null, pull_request: { state: "merged", draft: false } });
+    expect(pill(page(stage, 1))).toBe("Pull request opened");
+    expect(home(stage)).toMatchObject({ headline: `Issues to pull requests opened its first pull request: #${number}.`, means: "It is merged. Nothing is left to do." });
+  });
+
+  it("says draft on a Sensei that does not say what became of a pull request, until a person says how it turned out", async () => {
+    const stage = await drafted({ fake: { parts: { pull_request: false } } });
+    const item = page(stage, 1);
+    expect(item.pull_request).toMatchObject({ state: "not_known", draft: true });
+    expect(item).toMatchObject({ headline: `It opened draft pull request #${item.pull_request?.number}.`, after: DRAFT_LEFT });
+    expect(pullRequestView("https://github.com/acme/app/pull/7", undefined, "success", true)).toMatchObject({ sentence: "A person said it was merged.", draft: false });
+  });
+
+  it("leaves the words as they were where the merge is offered in Genba: Sensei marks a draft ready when it is allowed", async () => {
+    const stage = await ready({ text: levelText(levelText(FILE, "draft"), "merge") });
+    await send(stage, 1);
+    expect(held(stage, 1).draft).toBe(true);
+    const item = page(stage, 1);
+    expect(item.merge).not.toBeNull();
+    expect(item.pull_request).toMatchObject({ state: "open", draft: null });
+    expect(item).toMatchObject({ headline: `It opened pull request #${item.pull_request?.number}.`, after: READY_LEFT });
+  });
+
+  it("reads a draft from the station that opened the pull request, also when a later station added to it", async () => {
+    const stage = await ready({ text: TWO });
+    const item = await send(stage, 1);
+    await pass(stage, 300);
+    // Build opened the pull request before anyone looked. Polish waits for a person with its change.
+    expect([...stage.fake.world.pulls.values()].map((pull) => pull.draft)).toEqual([true]);
+    expect(held(stage, 1)).toMatchObject({ state: "needs_person", station: "review" });
+    await answer(stage, item, "approve");
+    expect(held(stage, 1)).toMatchObject({ state: "out", draft: true });
+    expect(page(stage, 1)).toMatchObject({ after: DRAFT_LEFT, pull_request: { draft: true } });
+  });
+
+  it("reads how a pull request opened from the policy of the station run that opened it", () => {
+    const stations = [
+      { id: "build", name: "Build", kind: "repo" as const, step: "build" },
+      { id: "polish", name: "Polish", kind: "repo" as const, step: "polish" },
+    ];
+    const child = (step: string, policy: Record<string, unknown> | undefined, url: string | null): Run =>
+      ({ id: `run-${step}`, step, status: "verified", ...(policy ? { policy } : {}), result: url ? { pr_url: url } : {}, usage: {} }) as unknown as Run;
+    const read = (...steps: Run[]): boolean | null => detail({ id: "parent", status: "done", steps } as unknown as Run, stations, new Date(0), new Map()).draft;
+    const url = "https://github.com/acme/app/pull/7";
+    expect(read(child("build", { draft: true, closes: 3 }, url))).toBe(true);
+    expect(read(child("build", { draft: false, closes: 3 }, url))).toBe(false);
+    // A policy that says nothing of a draft opens it ready.
+    expect(read(child("build", {}, url))).toBe(false);
+    // No policy at all, or no pull request: Genba has not read how it opened.
+    expect(read(child("build", undefined, url))).toBeNull();
+    expect(read(child("build", { draft: true }, null))).toBeNull();
+    // A station that worked on the pull request another one opened says nothing of how it opened.
+    expect(read(child("build", { draft: true }, url), child("polish", { pr: 7, approve_before_push: true }, url))).toBe(true);
+    expect(read(child("build", { draft: false }, url), child("polish", { pr: 7, draft: true }, url))).toBe(false);
+  });
+
+  it("has a word for the pill of each", () => {
+    expect(storyWord("out", false, true, true)).toBe("Draft pull request opened");
+    expect(storyWord("out", false, true, false)).toBe("Pull request opened");
+    expect(storyWord("out", false, true)).toBe("Pull request opened");
+    // A try and an issue with no pull request never say draft.
+    expect(storyWord("out", true, true, true)).toBe("A try: worked");
+    expect(storyWord("out", false, false, true)).toBe("Done");
   });
 });
