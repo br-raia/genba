@@ -151,6 +151,8 @@ The status is 422.
 | `POST /api/session/look` | Looks for the sign-in again, after `sensei login`. |
 | `GET /api/abilities` | What this Sensei can do, and what Genba does without. |
 | `GET /api/floor` | Every line with its state, its stations and its numbers. |
+| `GET /api/home` | Home: what needs you, what is being worked on, what was done lately, and the path. |
+| `GET /api/path` | Where a line is on the way from being made to its first pull request, and the one next step. |
 | `GET /api/shapes` | The three starting shapes for a new line. |
 | `GET /api/shapes/:shape/estimate` | What a try would cost at most on a line of that shape, before the line is made. |
 | `POST /api/lines` | Makes a line's file from a starting shape. |
@@ -693,6 +695,248 @@ A line that stopped itself has `paused.by` of `itself` and `stopped`: when, at w
       "closed": 0,
       "open": 6
     }
+  }
+}
+```
+
+### GET /api/path
+
+The path of a line from being made to its first pull request: made, tried, turned on, given an issue, decided by a person, pull request open. Genba reads it from what it already keeps (the line, its tries, its issues), so every tab and every person sees the same place. It asks Sensei nothing.
+
+`path` is the whole path of the line in setup that moved last, or of the line named with `line`. It is `null` when no line is in setup. With no line at all it is the path at its first step. `others` lists up to three more lines in setup, one row each, and `more` counts the rest. A line leaves the path a day after its first pull request, or when nothing moved on it for fourteen days. With `line` the path of that line is given wherever it is, and an id that is not a line is answered with 404.
+
+`at` is where the line is: `no_line`, `problems`, `made`, `trying`, `tried`, `tried_none`, `on`, `held`, `working`, `waiting`, `waiting_other`, `stopped` or `done`. `headline` says it in one sentence and `means` says what it means, and what happens by itself when there is nothing to do. `action` is the one thing to do, with what pressing it does in `does`. It is `null` when there is nothing to do. `do` is `go` (follow `to`) or `turn_on` (show the plan of turning the line on). `needs` is the level a person needs for it. `second` is a smaller way on. `to` names a page: `setup` with a line or `null`, `try`, `item`, `line`, `needs_you`, or `url` with an address outside Genba.
+
+A step is `done`, `now`, `ahead` or `skipped`. A step that is done says what came of it in `said`, and `to` leads to its result. `next` is one short line for the strip under the top bar. `item` is the issue the path is about now, `pull` the first pull request once it is open, and `after` says how to use the line once the path is complete. `key` names the place, so a browser can remember that a person hid it.
+
+After a try that worked:
+
+```
+GET /api/path
+```
+
+```json
+{
+  "path": {
+    "line": "issues-to-pull-requests",
+    "line_name": "Issues to pull requests",
+    "at": "tried",
+    "headline": "The try worked on 1 of 2 issues.",
+    "means": "Nothing changed on GitHub: a try is a rehearsal. Turn the line on to have Sensei work for real.",
+    "action": {
+      "label": "Turn the line on",
+      "does": "From then on Sensei works for real on each issue you give it, and asks you before it opens a pull request.",
+      "do": "turn_on",
+      "to": {"page": "setup", "line": "issues-to-pull-requests"},
+      "needs": "change"
+    },
+    "second": {
+      "label": "See the try",
+      "does": "Opens the try, with what Sensei did on each issue.",
+      "do": "go",
+      "to": {"page": "try", "id": "b4d04f2e-1094-4fbf-b649-798ac4e730b8"},
+      "needs": null
+    },
+    "next": "Next: turn on Issues to pull requests.",
+    "item": null,
+    "pull": null,
+    "after": [],
+    "steps": [
+      {"id": "make", "name": "Make a line", "state": "done", "said": "Issues to pull requests is saved.", "to": {"page": "setup", "line": "issues-to-pull-requests"}},
+      {"id": "try", "name": "Try it", "state": "done", "said": "Tried on 2 issues: 1 of 2 worked.", "to": {"page": "try", "id": "b4d04f2e-1094-4fbf-b649-798ac4e730b8"}},
+      {"id": "turn_on", "name": "Turn it on", "state": "now", "said": null, "to": null},
+      {"id": "give", "name": "Give it an issue", "state": "ahead", "said": null, "to": null},
+      {"id": "decide", "name": "You decide", "state": "ahead", "said": null, "to": null},
+      {"id": "result", "name": "Pull request", "state": "ahead", "said": null, "to": null}
+    ],
+    "key": "issues-to-pull-requests:tried"
+  },
+  "others": [],
+  "more": 0
+}
+```
+
+With no line yet:
+
+```
+GET /api/path
+```
+
+```json
+{
+  "path": {
+    "line": null,
+    "line_name": null,
+    "at": "no_line",
+    "headline": "There is no line yet.",
+    "means": "A line takes an issue from your repository, has Sensei make the change and run the tests, and asks you before it opens a pull request.",
+    "action": {
+      "label": "Set up a line",
+      "does": "You choose a repository and what Sensei does with an issue. Nothing runs until you say so.",
+      "do": "go",
+      "to": {"page": "setup", "line": null},
+      "needs": "change"
+    },
+    "second": null,
+    "steps": [
+      {"id": "make", "name": "Make a line", "state": "now", "said": null, "to": null},
+      {"id": "try", "name": "Try it", "state": "ahead", "said": null, "to": null},
+      {"id": "turn_on", "name": "Turn it on", "state": "ahead", "said": null, "to": null},
+      {"id": "give", "name": "Give it an issue", "state": "ahead", "said": null, "to": null},
+      {"id": "decide", "name": "You decide", "state": "ahead", "said": null, "to": null},
+      {"id": "result", "name": "Pull request", "state": "ahead", "said": null, "to": null}
+    ],
+    "next": "Next: set up a line.",
+    "item": null,
+    "pull": null,
+    "after": [],
+    "key": "none:no_line"
+  },
+  "others": [],
+  "more": 0
+}
+```
+
+### GET /api/home
+
+Home in one answer, in the order the page asks its three questions: what needs you, what is being worked on, and what was done lately. It carries the path as `GET /api/path` gives it (`path`, `others`, `more`), and `lines`, the count of lines. Like the path it is built from what Genba keeps and asks Sensei nothing.
+
+`needs` counts what waits for you and for others, and lists the first three that wait for you, as `GET /api/needs-you` gives them. `working` lists up to six issues being worked on, the ones at work first, with the step each is at, what that step says it is doing, and when it began. An issue of a try has `try_id`. `did` lists the last eight that ended, tries among them, newest first: `result` is `pull_request`, `done`, `stopped`, `failed` or `cancelled`, `words` says it, and `why` is the reason of one that was stopped or failed. Each part has `idle`, the sentence shown when it is empty: why nothing is there, and what will put something there.
+
+While the first issue of a line waits for you (the three rows of `did` are cut to one here):
+
+```
+GET /api/home
+```
+
+```json
+{
+  "path": {
+    "line": "issues-to-pull-requests",
+    "line_name": "Issues to pull requests",
+    "at": "waiting",
+    "headline": "#474 is waiting for you.",
+    "means": "Sensei made a change and stopped before opening anything. Nothing happens until you answer.",
+    "action": {
+      "label": "Look at #474",
+      "does": "Opens the issue with what was done, the proof and the three answers.",
+      "do": "go",
+      "to": {"page": "item", "id": "00000000-0000-4000-8000-000000000009"},
+      "needs": "answer"
+    },
+    "second": null,
+    "next": "#474 is waiting for you.",
+    "item": {
+      "item": {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "line": "issues-to-pull-requests",
+        "ref": "#474",
+        "title": "Search ignores accents",
+        "state": "needs_person",
+        "station": "review",
+        "since": "2026-12-06T02:00:15.074Z",
+        "cost_usd": 1.05,
+        "try": false,
+        "started_at": "2026-12-06T01:59:54.774Z",
+        "finished_at": null
+      },
+      "line_name": "Issues to pull requests",
+      "step": "Review",
+      "doing": null,
+      "since": "2026-12-06T02:00:15.074Z",
+      "try_id": null,
+      "sentence": "It waits for you."
+    },
+    "pull": null,
+    "after": [],
+    "steps": [
+      {"id": "make", "name": "Make a line", "state": "done", "said": "Issues to pull requests is saved.", "to": {"page": "setup", "line": "issues-to-pull-requests"}},
+      {"id": "try", "name": "Try it", "state": "done", "said": "Tried on 2 issues: 1 of 2 worked.", "to": {"page": "try", "id": "b4d04f2e-1094-4fbf-b649-798ac4e730b8"}},
+      {"id": "turn_on", "name": "Turn it on", "state": "done", "said": "It is on.", "to": {"page": "line", "id": "issues-to-pull-requests"}},
+      {"id": "give", "name": "Give it an issue", "state": "done", "said": "It started on #474.", "to": {"page": "item", "id": "00000000-0000-4000-8000-000000000009"}},
+      {"id": "decide", "name": "You decide", "state": "now", "said": null, "to": null},
+      {"id": "result", "name": "Pull request", "state": "ahead", "said": null, "to": null}
+    ],
+    "key": "issues-to-pull-requests:waiting"
+  },
+  "others": [],
+  "more": 0,
+  "lines": 1,
+  "needs": {
+    "for_you": 1,
+    "for_others": 0,
+    "items": [
+      {
+        "kind": "item",
+        "id": "00000000-0000-4000-8000-000000000009",
+        "line": "issues-to-pull-requests",
+        "line_name": "Issues to pull requests",
+        "since": "2026-12-06T02:00:15.074Z",
+        "sentence": "#474 waits for you at Review.",
+        "dots": ["done", "done", "asks"],
+        "item": {
+          "id": "00000000-0000-4000-8000-000000000009",
+          "line": "issues-to-pull-requests",
+          "ref": "#474",
+          "title": "Search ignores accents",
+          "state": "needs_person",
+          "station": "review",
+          "since": "2026-12-06T02:00:15.074Z",
+          "cost_usd": 1.05,
+          "try": false,
+          "started_at": "2026-12-06T01:59:54.774Z",
+          "finished_at": null
+        },
+        "question": {
+          "kind": "approval",
+          "text": "Open the pull request?",
+          "why": null,
+          "action": null,
+          "station": "review",
+          "since": "2026-12-06T02:00:15.074Z",
+          "choices": [
+            {"decision": "approve", "label": "Open it", "key": "A", "needs_text": false, "does": "Sensei opens a pull request on GitHub with this change."},
+            {"decision": "correct", "label": "Say what to change", "key": "C", "needs_text": true, "does": "Sensei works on it again with your words, then asks you again."},
+            {"decision": "reject", "label": "Do not open it", "key": "R", "needs_text": false, "does": "The change is dropped and nothing is opened. The issue stays as it is."}
+          ]
+        },
+        "waits_for": {"you": true, "name": null, "asked_at": null, "sentence": null},
+        "can_ask": true
+      }
+    ],
+    "idle": "Sensei asks here when a change is ready and it needs your answer."
+  },
+  "working": {
+    "items": [],
+    "more": 0,
+    "idle": "Nothing is being worked on. Issues to pull requests starts when an issue gets the label genba, or when you give it one."
+  },
+  "did": {
+    "items": [
+      {
+        "item": {
+          "id": "00000000-0000-4000-8000-000000000004",
+          "line": "issues-to-pull-requests",
+          "ref": "#472",
+          "title": "Export misses the last row",
+          "state": "sent_back",
+          "station": "triage",
+          "since": "2026-12-06T01:56:55.074Z",
+          "cost_usd": 0.04,
+          "try": true,
+          "started_at": "2026-12-06T01:56:32.774Z",
+          "finished_at": "2026-12-06T01:56:55.074Z"
+        },
+        "line_name": "Issues to pull requests",
+        "try_id": "b4d04f2e-1094-4fbf-b649-798ac4e730b8",
+        "at": "2026-12-06T01:56:55.074Z",
+        "why": "The issue does not say what the right total is.",
+        "pull": null,
+        "result": "stopped",
+        "words": "A try: stopped at Triage"
+      }
+    ],
+    "idle": "Nothing has ended yet. Pull requests, stopped issues and tries are listed here."
   }
 }
 ```
@@ -1984,18 +2228,22 @@ POST /api/lines/issues-to-prs/merge-level/decline
 
 ### GET /api/tries/:id
 
+A try as its page says it. `headline` is the verdict in one sentence and `means` what it means. `did_not` says what a try did not do, once it is done: nothing changed on GitHub. `usual` says how long a try takes, while it runs. `next` is the one next step, with what pressing it does, in the shape `GET /api/path` gives an action. It is `null` while the try runs. `line_on` says whether the line is on by now.
+
+Each station has `said`, what became of the tried issues at it, and `got_through`, how many passed it. The step where a person decides is never reached in a try. Each issue has `steps`, one for each step of the line with its state in `words`. While it is worked on, `doing` is what its step says it is doing and `step_since` when that step began. Once it ended, `did` is what the step that made the change says it did, `why` the reason it was stopped or failed, and `checked` the proof from the step that made the change, else from the step it ended at.
+
 While the try works:
 
 ```
-GET /api/tries/c9a54f81-fcb4-487c-84d4-8c03a7f454fa
+GET /api/tries/b4d04f2e-1094-4fbf-b649-798ac4e730b8
 ```
 
 ```json
 {
-  "id": "c9a54f81-fcb4-487c-84d4-8c03a7f454fa",
+  "id": "b4d04f2e-1094-4fbf-b649-798ac4e730b8",
   "line": "issues-to-pull-requests",
   "line_name": "Issues to pull requests",
-  "started_at": "2026-12-04T10:00:00.000Z",
+  "started_at": "2026-12-06T01:56:32.769Z",
   "done": false,
   "estimate": {"items": 1, "at_most_usd": 4, "about_usd": null, "sentence": "At most $4 for 1 item: Sensei stops each at $4."},
   "cost_usd": 0,
@@ -2010,88 +2258,146 @@ GET /api/tries/c9a54f81-fcb4-487c-84d4-8c03a7f454fa
       "on": 1,
       "items": [
         {
-          "id": "00000000-0000-4000-8000-000000000002",
+          "id": "00000000-0000-4000-8000-000000000003",
           "line": "issues-to-pull-requests",
-          "ref": "#484",
-          "title": "Search is slow on long names",
-          "state": "waiting_to_start",
+          "ref": "#471",
+          "title": "Discount rounds wrong on invoice totals",
+          "state": "working",
           "station": "triage",
-          "since": "2026-12-04T10:00:00.000Z",
+          "since": "2026-12-06T01:56:33.772Z",
           "cost_usd": 0,
           "try": true,
-          "started_at": "2026-12-04T10:00:00.000Z",
+          "started_at": "2026-12-06T01:56:32.772Z",
           "finished_at": null
         }
       ],
-      "waits_for": null
+      "waits_for": null,
+      "said": "1 here",
+      "got_through": 0
     },
-    {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": [], "waits_for": null},
-    {"id": "review", "name": "Review", "kind": "person", "lamp": "idle", "on": 0, "items": [], "waits_for": null}
+    {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": [], "waits_for": null, "said": "none yet", "got_through": 0},
+    {"id": "review", "name": "Review", "kind": "person", "lamp": "idle", "on": 0, "items": [], "waits_for": null, "said": "not asked in a try", "got_through": 0}
   ],
   "items": [
     {
-      "number": 484,
-      "item_id": "00000000-0000-4000-8000-000000000002",
-      "ref": "#484",
-      "title": "Search is slow on long names",
+      "number": 471,
+      "item_id": "00000000-0000-4000-8000-000000000003",
+      "ref": "#471",
+      "title": "Discount rounds wrong on invoice totals",
       "station": "triage",
-      "result": "working",
-      "sentence": "It is still on the line.",
       "change": null,
-      "checked": null
+      "checked": null,
+      "doing": "Reading the issue",
+      "step_since": "2026-12-06T01:56:34.772Z",
+      "did": null,
+      "why": null,
+      "result": "working",
+      "sentence": "Triage is working on it.",
+      "steps": [
+        {"id": "triage", "name": "Triage", "kind": "agent", "state": "working", "seconds": null, "words": "working"},
+        {"id": "build", "name": "Build", "kind": "repo", "state": "ahead", "seconds": null, "words": "ahead"},
+        {"id": "review", "name": "Review", "kind": "person", "state": "ahead", "seconds": null, "words": "not asked in a try"}
+      ]
     }
   ],
-  "summary": "1 still on the line. Nothing was opened or changed.",
-  "from_here": "What an item costs is known once one has finished."
+  "summary": "1 still being worked on. Nothing was opened or changed.",
+  "from_here": "What an issue costs is known once one has finished.",
+  "headline": "Sensei is trying Issues to pull requests on 1 issue.",
+  "means": "Nothing changes on GitHub during a try. This page updates by itself.",
+  "did_not": null,
+  "usual": "A try usually takes a few minutes for each issue.",
+  "next": null,
+  "line_on": false
 }
 ```
 
-When it is done. `result` of an item is `working`, `would_open`, `stopped` or `failed`:
+When it is done. `result` of an item is `working`, `would_open`, `stopped`, `failed` or `cancelled`:
 
 ```
-GET /api/tries/c9a54f81-fcb4-487c-84d4-8c03a7f454fa
+GET /api/tries/b4d04f2e-1094-4fbf-b649-798ac4e730b8
 ```
 
 ```json
 {
-  "id": "c9a54f81-fcb4-487c-84d4-8c03a7f454fa",
+  "id": "b4d04f2e-1094-4fbf-b649-798ac4e730b8",
   "line": "issues-to-pull-requests",
   "line_name": "Issues to pull requests",
-  "started_at": "2026-12-04T10:00:00.000Z",
+  "started_at": "2026-12-06T01:56:32.769Z",
   "done": true,
-  "estimate": {"items": 1, "at_most_usd": 4, "about_usd": null, "sentence": "At most $4 for 1 item: Sensei stops each at $4."},
-  "cost_usd": 0.64,
-  "seconds": 110,
+  "estimate": {"items": 2, "at_most_usd": 8, "about_usd": null, "sentence": "At most $8 for 2 items: Sensei stops each at $4."},
+  "cost_usd": 0.79,
+  "seconds": 39,
   "source": {"kind": "github", "text": "GitHub Issues", "label": "genba", "waiting": null},
   "stations": [
-    {"id": "triage", "name": "Triage", "kind": "agent", "lamp": "idle", "on": 0, "items": [], "waits_for": null},
-    {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": [], "waits_for": null},
-    {"id": "review", "name": "Review", "kind": "person", "lamp": "idle", "on": 0, "items": [], "waits_for": null}
+    {"id": "triage", "name": "Triage", "kind": "agent", "lamp": "idle", "on": 0, "items": [], "waits_for": null, "said": "1 of 2 done, 1 stopped", "got_through": 1},
+    {"id": "build", "name": "Build", "kind": "repo", "lamp": "idle", "on": 0, "items": [], "waits_for": null, "said": "1 of 2 done", "got_through": 1},
+    {"id": "review", "name": "Review", "kind": "person", "lamp": "idle", "on": 0, "items": [], "waits_for": null, "said": "not asked in a try", "got_through": 0}
   ],
   "items": [
     {
-      "number": 484,
-      "item_id": "00000000-0000-4000-8000-000000000002",
-      "ref": "#484",
-      "title": "Search is slow on long names",
+      "number": 471,
+      "item_id": "00000000-0000-4000-8000-000000000003",
+      "ref": "#471",
+      "title": "Discount rounds wrong on invoice totals",
       "station": "review",
-      "result": "would_open",
-      "sentence": "It would open a pull request with 2 files changed.",
       "change": {
         "files": [
-          {"path": "src/orders/total.ts", "added": 4, "removed": 1},
-          {"path": "src/orders/total.test.ts", "added": 12, "removed": 0}
+          {"path": "src/lib/dates.ts", "added": 33, "removed": 3},
+          {"path": "src/lib/dates.test.ts", "added": 8, "removed": 6}
         ],
         "total_files": 2,
-        "added": 16,
-        "removed": 1,
+        "added": 41,
+        "removed": 9,
         "branch": null
       },
-      "checked": null
+      "checked": "222 tests pass",
+      "doing": null,
+      "step_since": null,
+      "did": "Changed the one place the issue names, and added a test for it.",
+      "why": null,
+      "steps": [
+        {"id": "triage", "name": "Triage", "kind": "agent", "state": "passed", "seconds": 4, "words": "done"},
+        {"id": "build", "name": "Build", "kind": "repo", "state": "passed", "seconds": 15, "words": "done"},
+        {"id": "review", "name": "Review", "kind": "person", "state": "ahead", "seconds": null, "words": "not asked in a try"}
+      ],
+      "result": "would_open",
+      "sentence": "Sensei made the change in 2 files. For real, it would open a pull request."
+    },
+    {
+      "number": 472,
+      "item_id": "00000000-0000-4000-8000-000000000004",
+      "ref": "#472",
+      "title": "Export misses the last row",
+      "station": "triage",
+      "change": null,
+      "checked": null,
+      "doing": null,
+      "step_since": null,
+      "did": null,
+      "why": "The issue does not say what the right total is.",
+      "steps": [
+        {"id": "triage", "name": "Triage", "kind": "agent", "state": "sent_back", "seconds": null, "words": "stopped here"},
+        {"id": "build", "name": "Build", "kind": "repo", "state": "skipped", "seconds": null, "words": "skipped"},
+        {"id": "review", "name": "Review", "kind": "person", "state": "skipped", "seconds": null, "words": "not asked in a try"}
+      ],
+      "result": "stopped",
+      "sentence": "Triage stopped it."
     }
   ],
-  "summary": "1 of 1 would open a pull request. Nothing was opened or changed.",
-  "from_here": "An item of this line costs about $0.64."
+  "summary": "1 of 2 would open a pull request. 1 stopped by a step. Nothing was opened or changed.",
+  "from_here": "An issue of this line costs about $0.40.",
+  "headline": "It worked on 1 of 2 issues.",
+  "means": "For 1, Sensei made a change that passed the line's checks. 1 was stopped by a step of the line. Its card says why.",
+  "did_not": "Nothing changed on GitHub. No pull request was opened and the issues are as they were. A try is a rehearsal.",
+  "usual": null,
+  "next": {
+    "label": "Turn the line on",
+    "does": "From then on Sensei works for real on each issue you give it, and asks you before it opens a pull request.",
+    "do": "turn_on",
+    "to": {"page": "setup", "line": "issues-to-pull-requests"},
+    "needs": "change"
+  },
+  "line_on": false
 }
 ```
 
@@ -2147,7 +2453,9 @@ GET /api/items?state=needs_person&limit=1
 
 ### GET /api/items/:id
 
-One item. `stations` has one entry for each station of the line, in order. `question` is set while the item waits for a person. `can` says which actions the item takes now.
+One item. `stations` has one entry for each station of the line, in order. `question` is set while the item waits for a person, and each of its `choices` says what it does in `does`. `can` says which actions the item takes now.
+
+`headline` says where the item stands in one sentence, `means` what that means, and `after` what happens next or what is left to do (`null` when nothing is). They are written for whoever asks: someone who may only see is not told they can answer. `try_id` is the try an item of a try belongs to, and `null` for the line's own work. `station` is the step the item is at. For an item that is worked on between two steps it is the next one, so the sentence and the list of stations agree. The examples below that are about merging leave these four out.
 
 `merge` is the merge of the item's pull request, on a line that may merge and on any item an allowance was made for. `null` otherwise. `revert` says whether a merged change was reverted, and is `null` for an item whose pull request is not merged. Both are shown below, after the item that came out.
 
@@ -2174,6 +2482,10 @@ GET /api/items/00000000-0000-4000-8000-000000000006
   "finished_at": null,
   "line_name": "Issues to pull requests",
   "sentence": "It waits for you at Review.",
+  "headline": "It is waiting for you.",
+  "means": "Sensei made a change and stopped before opening anything. It asks first.",
+  "after": "Nothing happens until you answer.",
+  "try_id": null,
   "source": {"kind": "github", "text": "Issue #481", "url": "https://github.com/acme/app/issues/481"},
   "stations": [
     {
@@ -2242,9 +2554,9 @@ GET /api/items/00000000-0000-4000-8000-000000000006
     "station": "review",
     "since": "2026-12-04T10:05:53.300Z",
     "choices": [
-      {"decision": "approve", "label": "Open it", "key": "A", "needs_text": false},
-      {"decision": "correct", "label": "Say what to change", "key": "C", "needs_text": true},
-      {"decision": "reject", "label": "Do not open it", "key": "R", "needs_text": false}
+      {"decision": "approve", "label": "Open it", "key": "A", "needs_text": false, "does": "Sensei opens a pull request on GitHub with this change."},
+      {"decision": "correct", "label": "Say what to change", "key": "C", "needs_text": true, "does": "Sensei works on it again with your words, then asks you again."},
+      {"decision": "reject", "label": "Do not open it", "key": "R", "needs_text": false, "does": "The change is dropped and nothing is opened. The issue stays as it is."}
     ]
   },
   "change": {
@@ -2291,6 +2603,10 @@ GET /api/items/00000000-0000-4000-8000-000000000006
   "finished_at": "2026-12-04T10:08:06.800Z",
   "line_name": "Issues to pull requests",
   "sentence": "It came out as a pull request.",
+  "headline": "It opened pull request #485.",
+  "means": "The pull request is open on GitHub.",
+  "after": "What is left is yours: read it and merge it on GitHub. The issue closes then.",
+  "try_id": null,
   "source": {"kind": "github", "text": "Issue #481", "url": "https://github.com/acme/app/issues/481"},
   "stations": [
     {
@@ -2407,6 +2723,10 @@ GET /api/items/00000000-0000-4000-8000-000000000006
   "finished_at": null,
   "line_name": "Issues to pull requests",
   "sentence": "Triage is working on it.",
+  "headline": "Sensei is working on it, at Triage.",
+  "means": "There is nothing to do. This page updates by itself.",
+  "after": "When the change is ready it waits for a person here, before any pull request is opened.",
+  "try_id": null,
   "source": {"kind": "github", "text": "Issue #481", "url": "https://github.com/acme/app/issues/481"},
   "stations": [
     {

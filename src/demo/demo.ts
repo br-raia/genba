@@ -58,6 +58,8 @@ export interface Demo {
   fake: FakeSensei;
   /** The folder the demo's lines and data are in. It is removed on `stop`. */
   dir: string;
+  /** What the demo does every few seconds while it runs: gives each line that has room a made-up issue. */
+  feed(): void;
   stop(): void;
   /** In the demo of a server: answers the made-up Sensei's own page, which a person picks who they are on. */
   senseiPage?: (method: string, path: string, query: URLSearchParams) => { status: number; html?: string; location?: string } | null;
@@ -544,6 +546,7 @@ async function demoIn(dir: string, options: DemoOptions): Promise<Demo> {
     engine,
     fake,
     dir,
+    feed: () => feed(scene, engine, fake, driver),
     ...(server
       ? {
           senseiPage: (method: string, path: string, query: URLSearchParams) => {
@@ -642,6 +645,12 @@ function madeLine(known: KnownLine | undefined, repo: string, label: string): Sc
   };
 }
 
+/** Whether a line ever had an issue of its own. A try is not one. */
+export function hadAnIssue(engine: Engine, line: string): boolean {
+  const store = engine.ctx.store;
+  return store.live(line).length > 0 || store.recent(line).length > 0 || store.totals(line).items > 0;
+}
+
 /** How many issues the demo gave each line a person made in it. */
 const fed = new WeakMap<Engine, Map<string, number>>();
 
@@ -658,6 +667,8 @@ function feedMade(scene: Scene, engine: Engine, fake: FakeSensei, driver: Driver
     const line = madeLine(engine.ctx.line(id), rule.source.where, rule.when.label);
     const given = counts.get(id) ?? 0;
     if (!line || rule.today.live + rule.today.waiting >= Math.min(2, rule.at_once)) continue;
+    // The first issue of a line is the person's to give: the demo adds its own only once the line has had one.
+    if (given === 0 && !hadAnIssue(engine, id)) continue;
     counts.set(id, given + 1);
     // Every third waits for the person in front of the demo. The others are answered for them.
     driver.start({ at: Date.now(), line, end: given % 3 === 0 ? "waits" : "out" }, true, given < 2);

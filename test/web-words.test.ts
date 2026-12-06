@@ -184,7 +184,9 @@ describe("the addresses of the pages", () => {
     { page: "station", line: "issues-to-prs", station: "read_it", tab: "rules" },
     { page: "item", id: "00000000-0000-4000-8000-0000000000f3", tab: "journey" },
     { page: "item", id: "run 1/2", tab: "change" },
-    { page: "start" },
+    { page: "start", line: null, fresh: false },
+    { page: "start", line: "issues-to-prs", fresh: false },
+    { page: "start", line: null, fresh: true },
     { page: "try", id: "8372d0c7" },
     { page: "needs_you", at: null },
     { page: "needs_you", at: "issues-to-prs" },
@@ -214,6 +216,8 @@ describe("the addresses of the pages", () => {
       "/items/00000000-0000-4000-8000-0000000000f3",
       "/items/run%201%2F2?tab=change",
       "/start",
+      "/start?line=issues-to-prs",
+      "/start?new=1",
       "/tries/8372d0c7",
       "/needs-you",
       "/needs-you?at=issues-to-prs",
@@ -252,8 +256,11 @@ describe("the addresses of the pages", () => {
       "floor",
       "floor",
       "floor",
-      "sources",
-      "sources",
+      // Setting a line up and trying it are steps of the path Home shows, so Home is lit.
+      "floor",
+      "floor",
+      "floor",
+      "floor",
       "needs_you",
       "needs_you",
       "numbers",
@@ -267,6 +274,20 @@ describe("the addresses of the pages", () => {
     expect(pageName({ page: "not_found" })).toBeNull();
     expect(pageName({ page: "needs_you", at: null })).toBe("needs_you");
     expect(title({ page: "numbers", days: 30, line: null })).toBe("Numbers · Genba");
+  });
+
+  it("names the setup by its line, and a new line apart from where the setup was left", () => {
+    expect([to.start(), to.start("bugs"), to.newLine()]).toEqual(["/start", "/start?line=bugs", "/start?new=1"]);
+    // A line named in the address wins over `new`: the setup of a line is never a blank form.
+    expect(parse("/start", "?line=bugs&new=1")).toEqual({ page: "start", line: "bugs", fresh: false });
+    expect(parse("/start", "?new=0")).toEqual({ page: "start", line: null, fresh: false });
+  });
+
+  it("puts how many things wait for the person at the start of the tab's title", () => {
+    expect(title({ page: "floor", state: null, q: "" })).toBe("Home · Genba");
+    expect(title({ page: "floor", state: null, q: "" }, 2)).toBe("(2) Home · Genba");
+    expect(title({ page: "item", id: "r1", tab: "journey" }, 1)).toBe("(1) An issue · Genba");
+    expect(title({ page: "start", line: null, fresh: false }, 0)).toBe("Set up a line · Genba");
   });
 });
 

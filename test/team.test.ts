@@ -574,6 +574,9 @@ describe("the three levels", () => {
     "POST /api/session/look": "local",
     "GET /api/abilities": "see",
     "GET /api/floor": "see",
+    // Home and the path say what Genba keeps, to anyone who may look.
+    "GET /api/home": "see",
+    "GET /api/path": "see",
     "GET /api/shapes": "see",
     "GET /api/shapes/:shape/estimate": "see",
     "POST /api/lines": "change",

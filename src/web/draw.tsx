@@ -421,6 +421,8 @@ export interface LinePictureProps {
   focus?: string | null;
   /** Show stations with nothing on them as done, as a try that ended does. */
   doneWhenEmpty?: boolean;
+  /** With `doneWhenEmpty`: which of them are done. A station nothing got through is not. Left out: all. */
+  isDone?: (station: FloorStation) => boolean;
   /** Wraps a station so it can be opened. */
   link?: (station: FloorStation, drawn: ReactNode) => ReactNode;
   children?: ReactNode;
@@ -428,7 +430,7 @@ export interface LinePictureProps {
 }
 
 /** A line drawn in full: where work comes in, the belt, each station, where work goes out. */
-export function LinePicture({ layout, source, stations, atOnce, out, outWord, off = false, focus = null, doneWhenEmpty = false, link, children, label }: LinePictureProps) {
+export function LinePicture({ layout, source, stations, atOnce, out, outWord, off = false, focus = null, doneWhenEmpty = false, isDone, link, children, label }: LinePictureProps) {
   const { top } = layout;
   return (
     <svg className="pic" width={layout.width} height={layout.height} viewBox={`0 0 ${layout.width} ${layout.height}`} role="group" aria-label={label}>
@@ -450,7 +452,7 @@ export function LinePicture({ layout, source, stations, atOnce, out, outWord, of
             of={atOnce}
             focus={focus === station.id}
             compact={layout.compact}
-            done={doneWhenEmpty && station.on === 0 && station.lamp === "idle"}
+            done={doneWhenEmpty && station.on === 0 && station.lamp === "idle" && (isDone?.(station) ?? true)}
             who={station.waits_for}
             whoRoom={(layout.stations[at + 1]?.cx ?? layout.dockOut.cx) - place.cx - 30}
           />

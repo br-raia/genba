@@ -373,7 +373,7 @@ export function ChangeCard({ item }: { item: ItemDetail }) {
           </Link>
         </>
       ) : (
-        <p className="nothing">This item has no change yet.</p>
+        <p className="nothing">No change was made yet.</p>
       )}
     </>
   );
@@ -396,6 +396,7 @@ export function AnswerButtons({
   pressed = null,
   big = false,
   wide = false,
+  says = false,
   extra = null,
 }: {
   id: string;
@@ -403,6 +404,8 @@ export function AnswerButtons({
   pressed?: Pressed | null;
   big?: boolean;
   wide?: boolean;
+  /** True: each answer has what it does written beside it. */
+  says?: boolean;
   /** A second action shown after the answers, such as asking someone else. */
   extra?: ReactNode;
 }) {
@@ -479,13 +482,31 @@ export function AnswerButtons({
       </form>
     );
   }
+  const buttons = question.choices.map((choice) => (
+    <button key={choice.decision} type="button" className={`${size}${choice.decision === "approve" ? " primary" : ""}`} disabled={act.busy} data-answer={choice.decision} onClick={() => choose(choice.decision)}>
+      {choice.label} <kbd>{choice.key}</kbd>
+    </button>
+  ));
+  if (says) {
+    // Each answer with what it does beside it, so nobody presses one to find out.
+    return (
+      <>
+        <ul className="answers" aria-label="The answers, and what each does">
+          {question.choices.map((choice, at) => (
+            <li key={choice.decision}>
+              {buttons[at]}
+              {choice.does && <span data-does={choice.decision}>{choice.does}</span>}
+            </li>
+          ))}
+        </ul>
+        {extra}
+        <ProblemLine problem={act.problem} seen />
+      </>
+    );
+  }
   return (
     <>
-      {question.choices.map((choice) => (
-        <button key={choice.decision} type="button" className={`${size}${choice.decision === "approve" ? " primary" : ""}`} disabled={act.busy} data-answer={choice.decision} onClick={() => choose(choice.decision)}>
-          {choice.label} <kbd>{choice.key}</kbd>
-        </button>
-      ))}
+      {buttons}
       {extra}
       <ProblemLine problem={act.problem} seen />
     </>

@@ -1,20 +1,21 @@
 /**
- * One item's journey: its route with how each station went, what was
- * checked and what was not sure, the change, the cost, and what a person
- * can do now.
+ * One issue, as a story someone who was not there can read from the top:
+ * where it stands and what is needed now, what was asked, the proof and the
+ * change, then what was done step by step.
  */
 import { useEffect, useState } from "react";
-import type { ChangeText, Done, ItemDetail, ItemDone, ItemStation } from "../../shared/api.js";
+import type { ChangeText, Done, ItemDetail, ItemDone, ItemStation, PathResponse } from "../../shared/api.js";
 import { typingIn } from "../frame.js";
 import { Link, useAct, useApp, useLacks, useMay, useRead } from "../ctx.js";
 import { C, Glyph } from "../draw.js";
-import { asksWord, count, duration, itemTone, itemWord, moment, money, since, stopTone, waitsTitle } from "../lib/format.js";
+import { asksWord, count, cut, duration, itemTone, moment, money, since, stopTone, storyWord } from "../lib/format.js";
 import { needsYouKey } from "../lib/keys.js";
 import { to, type Route } from "../lib/route.js";
 import { Cannot, Dialog, Loading, PageProblem, ProblemLine, Seg } from "../ui.js";
 import { AskButton, AskedLine } from "./Ask.js";
 import { ItemMerge } from "./Merge.js";
 import { AnswerButtons, ChangeCard, Checked, FateLine, Journey, QuestionWords, type Pressed } from "./parts.js";
+import { Clock, Crumbs, NextAction, useSaysNext, useSeconds } from "./path.js";
 
 type ItemRoute = Extract<Route, { page: "item" }>;
 
@@ -76,58 +77,120 @@ function OutcomeBox({ item }: { item: ItemDetail }) {
   );
 }
 
-/** The third card: the question when it waits for a person, else what the item says and what can be done. */
+/**
+ * The top of the page: where the issue stands in one sentence, what that
+ * means, and what is needed now. When it waits for this person the answers
+ * are here, each with what it does, so the decision is the first thing read.
+ */
 function NowCard({ item, pressed, onCancel }: { item: ItemDetail; pressed: Pressed | null; onCancel(): void }) {
   const { now } = useApp();
   const may = useMay();
   const tone = itemTone(item.state);
   const asked = item.question !== null && item.can.answer;
-  // An item that is still on its way could be answered, told something or cancelled by someone who may.
+  // An issue that is still on its way could be answered, told something or cancelled by someone who may.
   const live = item.state === "needs_person" || item.state === "working" || item.state === "waiting_to_start";
   const waited = since(item.question?.since ?? item.since, now);
+  const at = item.stations.find((station) => station.id === item.station);
+  const seconds = useSeconds(item.state === "working");
+  // For an issue of a try, the next step of the line's path: the way on from a rehearsal.
+  const path = useRead<PathResponse>(item.try ? `/api/path?line=${enc(item.line)}` : null, ["floor", `line:${item.line}`]);
+  const next = path.data?.path;
+  const onward = next && next.action && (next.at === "tried" || next.at === "made" || next.at === "on" || next.at === "tried_none") ? next.action : null;
+  // The next step is this page's own button then, so the strip under the top bar stays away.
+  useSaysNext(item.try_id !== null && onward !== null && !live);
   return (
-    <div className={`card${asked ? " ask" : item.state === "failed" || item.state === "sent_back" ? " badc" : ""}`} data-now={item.state}>
-      {asked && item.question ? (
-        <>
-          <h4>
-            {waitsTitle(item.waits_for)}
-            {waited && waited !== "now" && <em>{waited}</em>}
-          </h4>
-          <QuestionWords question={item.question} />
-          <AskedLine waits={item.waits_for} />
-          <div className="act-row">
-            <AnswerButtons id={item.id} question={item.question} pressed={pressed} wide />
+    <section className={`card story${asked ? " ask" : item.state === "failed" || item.state === "sent_back" ? " badc" : ""}`} data-now={item.state} aria-label="Where this issue stands">
+      <div className="sw">
+        <h4>
+          <span className={`pill ${tone}`}>{storyWord(item.state, item.try, item.pull_request !== null)}</span>
+          {item.state === "needs_person" && waited && waited !== "now" && <em>for {waited}</em>}
+        </h4>
+        <h1 className="qq" data-headline>
+          {item.headline}
+        </h1>
+        <p className="why">{item.means}</p>
+        {item.state === "working" && (
+          <p className="pdoing" data-doing>
+            <span className="pill work">{at?.name ?? "A step"}</span>
+            <span className="cutline">{at?.doing ? cut(at.doing, 140) : at?.state === "working" ? "working" : "starting"}</span>
+            <Clock since={at?.started_at ?? item.since} now={seconds} />
+          </p>
+        )}
+        {item.question && (
+          <div className="sq" data-question>
+            <QuestionWords question={item.question} />
+            <AskedLine waits={item.waits_for} />
           </div>
-        </>
-      ) : (
-        <>
-          <h4>
-            <span className={`pill ${tone}`}>{itemWord(item.state)}</span>
-          </h4>
-          <p className="qq">{item.sentence}</p>
-          {item.pull_request && <p className="why">{item.pull_request.sentence}</p>}
-          {item.outcome && (
-            <p className="why">
-              A person said it turned out {item.outcome.said}
-              {item.outcome.at ? `, ${moment(item.outcome.at, now)}` : ""}.
-            </p>
-          )}
-          {item.can.say && <SayBox item={item} />}
-          {item.can.say_outcome && <OutcomeBox item={item} />}
-          {!may.answer && live && <Cannot words={may.cannot("answer")} needs="answer" />}
-        </>
+        )}
+        {item.pull_request && <FateLine pull={item.pull_request} />}
+        {item.after && (
+          <p className="safter" data-after>
+            {item.after}
+          </p>
+        )}
+        {item.outcome && (
+          <p className="why">
+            A person said it turned out {item.outcome.said}
+            {item.outcome.at ? `, ${moment(item.outcome.at, now)}` : ""}.
+          </p>
+        )}
+      </div>
+      <div className="sdo">
+        {asked && item.question && <AnswerButtons id={item.id} question={item.question} pressed={pressed} wide says />}
+        {item.try_id && (
+          <div className="stry" data-try-of={item.try_id}>
+            {onward && !live && (
+              <>
+                <NextAction action={onward} line={item.line} name={item.line_name} />
+                <p className="does">{onward.does}</p>
+              </>
+            )}
+            <Link className={onward && !live ? "lnk" : "btn"} to={to.try(item.try_id)} data-do="back-to-try">
+              Back to its try
+            </Link>
+          </div>
+        )}
+        {item.pull_request && !item.try && (
+          <a className="btn primary" href={item.pull_request.url} target="_blank" rel="noreferrer" data-do="open-pr">
+            Open the pull request on GitHub
+          </a>
+        )}
+        {item.can.say && <SayBox item={item} />}
+        {item.can.say_outcome && <OutcomeBox item={item} />}
+        {!may.answer && live && <Cannot words={may.cannot("answer")} needs="answer" />}
+        {(item.can.cancel || (asked && item.can.ask)) && (
+          <div className="row-btns under">
+            {asked && item.can.ask && <AskButton id={item.id} name={item.ref} />}
+            {item.can.cancel && (
+              <button type="button" className="lnk danger" onClick={onCancel}>
+                Cancel this issue
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** What was asked: the issue as it came in, and the way to it on GitHub. */
+function Asked({ item }: { item: ItemDetail }) {
+  const { now } = useApp();
+  return (
+    <>
+      <h4>What was asked</h4>
+      <p className="wasked">
+        <b>{item.ref}</b> {item.title ?? item.source.text}
+      </p>
+      <p className="mute small">
+        {item.try ? "Tried" : "Started"} {moment(item.started_at, now)} on {item.line_name}.
+      </p>
+      {item.source.url && (
+        <a className="lnk" href={item.source.url} target="_blank" rel="noreferrer">
+          Read the issue on GitHub
+        </a>
       )}
-      {(item.can.cancel || (asked && item.can.ask)) && (
-        <div className="row-btns under" style={{ marginTop: 10 }}>
-          {asked && item.can.ask && <AskButton id={item.id} name={item.ref} />}
-          {item.can.cancel && (
-            <button type="button" className="lnk danger" onClick={onCancel}>
-              Cancel this item
-            </button>
-          )}
-        </div>
-      )}
-    </div>
+    </>
   );
 }
 
@@ -137,7 +200,7 @@ function Stops({ item }: { item: ItemDetail }) {
   if (shown.length === 0) return null;
   return (
     <div className="card stops">
-      <h4>Station by station</h4>
+      <h4>What was done, step by step</h4>
       <ol>
         {shown.map((station: ItemStation) => {
           const look = stopTone(station.state);
@@ -231,11 +294,11 @@ function SenseiTab({ item }: { item: ItemDetail }) {
   return (
     <div className="card">
       <h4>On Sensei</h4>
-      {!item.on_sensei && runs.length === 0 && <p className="nothing">Sensei has nothing to open for this item yet.</p>}
+      {!item.on_sensei && runs.length === 0 && <p className="nothing">Sensei has nothing to open for this issue yet.</p>}
       <ul className="rows plain">
         {item.on_sensei && (
           <li>
-            <span>The whole item</span>
+            <span>The whole issue</span>
             <a className="lnk" href={item.on_sensei} target="_blank" rel="noreferrer">
               Open it on Sensei
             </a>
@@ -281,35 +344,40 @@ export function ItemPage({ route }: { route: ItemRoute }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [keyed, route.tab]);
 
-  if (!found) return item.problem ? <PageProblem problem={item.problem} retry={item.reload} /> : <Loading what="Reading the item" />;
-  const pull = found.pull_request;
+  if (!found) return item.problem ? <PageProblem problem={item.problem} retry={item.reload} /> : <Loading what="Reading the issue" />;
+  
+  const trail = [{ name: found.line_name, to: to.line(found.line, "history") }, ...(found.try_id ? [{ name: "A try", to: to.try(found.try_id) }] : [])];
 
   return (
     <>
-      <div className="crumbs">
-        <Link to={to.floor()}>Floor</Link>
-        <b>›</b>
-        <Link to={to.line(found.line, "history")}>{found.line_name}</Link>
-        <b>›</b>
-        <span className="here">
-          {found.ref} {found.title}
-        </span>
-        {found.try && <span className="pill idle">a try</span>}
+      <Crumbs trail={trail} here={`${found.ref} ${found.title ?? ""}`}>
         <Seg
-          label="What to show of this item"
+          label="What to show of this issue"
           on={route.tab}
           tabs={[
-            { id: "journey", name: "Journey", to: to.item(found.id) },
+            { id: "journey", name: "The story", to: to.item(found.id) },
             { id: "change", name: "The change", to: to.item(found.id, "change") },
             { id: "sensei", name: "On Sensei", to: to.item(found.id, "sensei") },
           ]}
         />
-      </div>
+      </Crumbs>
       {route.tab === "journey" && (
         <>
+          <NowCard item={found} pressed={pressed} onCancel={() => setCancelling(true)} />
+          <div className="three">
+            <div className="card">
+              <Asked item={found} />
+            </div>
+            <div className="card">
+              <Checked item={found} most={4} />
+            </div>
+            <div className="card">
+              <ChangeCard item={found} />
+            </div>
+          </div>
           <div className="card route">
+            <h4>What was done</h4>
             <Journey item={found} />
-            {pull && <FateLine pull={pull} />}
             <div className="route-foot">
               <span>
                 <Glyph name="coin" s={14} c={C.mute} /> {money(found.cost_usd)}
@@ -318,11 +386,6 @@ export function ItemPage({ route }: { route: ItemRoute }) {
                 <Glyph name="clock" s={14} c={C.mute} /> worked {duration(found.worked_s)}
                 {found.waited_s !== null && found.waited_s > 0 ? `, waited ${duration(found.waited_s)} for a person` : ""}
               </span>
-              {found.source.url && (
-                <a className="lnk" href={found.source.url} target="_blank" rel="noreferrer">
-                  The issue
-                </a>
-              )}
               {found.on_sensei && (
                 <a className="lnk" href={found.on_sensei} target="_blank" rel="noreferrer">
                   On Sensei
@@ -333,15 +396,6 @@ export function ItemPage({ route }: { route: ItemRoute }) {
             </div>
           </div>
           <ItemMerge item={found} />
-          <div className="three">
-            <div className="card">
-              <Checked item={found} most={4} />
-            </div>
-            <div className="card">
-              <ChangeCard item={found} />
-            </div>
-            <NowCard item={found} pressed={pressed} onCancel={() => setCancelling(true)} />
-          </div>
           <Stops item={found} />
         </>
       )}

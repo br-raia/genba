@@ -1,34 +1,35 @@
 /**
- * The floor. While the lines are few each is drawn in full: where its work
- * comes in, the belt, its stations with what is on each, and where the work
- * goes out. With more lines than fit, they are sorted by what needs someone.
+ * The lines as Home draws them. While they are few each is drawn in full:
+ * where its work comes in, the belt, its stations with what is on each, and
+ * where the work goes out. With more lines than fit, they are sorted by
+ * what needs someone.
  */
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { FloorLine, FloorResponse, FloorStation, ItemBrief, LineState } from "../../shared/api.js";
-import { withQuery } from "../api.js";
-import { Link, useApp, useMay, useOpen, useRead, useWidth } from "../ctx.js";
-import { C, Crate, CrateSvg, Glyph, LinePicture, MarkSvg, Spark, toneColor } from "../draw.js";
+import { Link, useApp, useMay, useOpen, useWidth } from "../ctx.js";
+import { C, Crate, CrateSvg, LinePicture, MarkSvg, Spark, toneColor } from "../draw.js";
 import { count, itemTone, lineTone, since } from "../lib/format.js";
-import { drawnInFull, laneLayout, moves, moveX, queueSpots, type LaneLayout, type Places } from "../lib/layout.js";
+import { laneLayout, moves, moveX, queueSpots, type LaneLayout, type Places } from "../lib/layout.js";
 import { href, to, type Route } from "../lib/route.js";
 import { tell, type TellDo } from "../lib/tell.js";
-import { Lacks, Loading, PageProblem, Pager, Unable } from "../ui.js";
+import { Pager } from "../ui.js";
 import { ResumeButton } from "./May.js";
-import { Head, PlanDialog, Strip } from "./parts.js";
+import { PlanDialog, Strip } from "./parts.js";
 
 type FloorRoute = Extract<Route, { page: "floor" }>;
 
-const PAGE = 60;
+export const PAGE = 60;
 
-function TellButton({ line, button, small = true, onPlan }: { line: FloorLine; button: TellDo; small?: boolean; onPlan(): void }) {
+function TellButton({ line, button, small = true, quiet = false, onPlan }: { line: FloorLine; button: TellDo; small?: boolean; quiet?: boolean; onPlan(): void }) {
   const size = small ? "btn small" : "btn";
   const may = useMay();
   if (button === "answer") {
     // What waits for someone else is not yours to do: the way to it is there, and it is not the main thing.
-    const yours = line.needs?.for_you !== false;
+    // Nor is it the main thing when the page already has one: `quiet`.
+    const yours = line.needs?.for_you !== false && !quiet;
     return (
       <Link className={yours ? `${size} primary` : size} to={to.needsYou(line.needs?.item?.id ?? null)}>
-        {yours ? "Answer" : "Open it"}
+        {line.needs?.for_you !== false ? "Answer" : "Open it"}
       </Link>
     );
   }
@@ -41,7 +42,7 @@ function TellButton({ line, button, small = true, onPlan }: { line: FloorLine; b
             Look at {last.ref}
           </Link>
         )}
-        {may.change && <ResumeButton line={line.id} size={small ? "small" : ""} />}
+        {may.change && <ResumeButton line={line.id} size={small ? "small" : ""} quiet={quiet} />}
       </>
     );
   }
@@ -53,10 +54,10 @@ function TellButton({ line, button, small = true, onPlan }: { line: FloorLine; b
     );
   }
   if (button === "merge") {
-    const yours = line.merges?.for_other === undefined;
+    const yours = line.merges?.for_other === undefined && !quiet;
     return (
       <Link className={yours ? `${size} primary` : size} to={to.needsYou(line.merges?.first ?? null)}>
-        {yours ? (line.merges?.to_allow === 1 ? "See the merge" : "See the merges") : "Open it"}
+        {line.merges?.for_other === undefined ? (line.merges?.to_allow === 1 ? "See the merge" : "See the merges") : "Open it"}
       </Link>
     );
   }
@@ -132,7 +133,8 @@ function useTravellers(line: FloorLine, layout: LaneLayout | null): Traveller[] 
 }
 
 /** One line, drawn in full. */
-function Lane({ line }: { line: FloorLine }) {
+/** `quiet`: the page has its one main button already, so the lane's is drawn as a plain one. */
+export function Lane({ line, quiet = false }: { line: FloorLine; quiet?: boolean }) {
   const { now } = useApp();
   const open = useOpen();
   const [ref, width] = useWidth<HTMLDivElement>();
@@ -207,7 +209,7 @@ function Lane({ line }: { line: FloorLine }) {
                 {said.sentence}
                 {waited && waited !== "now" && <em className="mute"> {waited}</em>}
               </span>
-              <TellButton line={line} button={said.button} onPlan={() => setPlan(true)} />
+              <TellButton line={line} button={said.button} quiet={quiet} onPlan={() => setPlan(true)} />
             </>
           )}
         </div>
@@ -296,9 +298,8 @@ const SECTIONS: { id: string; title: string; tone: "ask" | "work" | "idle"; stat
   { id: "off", title: "Not running", tone: "idle", states: ["off", "not_pushed"] },
 ];
 
-function ManyLines({ floor, route }: { floor: FloorResponse; route: FloorRoute }) {
+export function ManyLines({ floor, route }: { floor: FloorResponse; route: FloorRoute }) {
   const { go } = useApp();
-  const may = useMay();
   const [typed, setTyped] = useState(route.q);
   useEffect(() => setTyped(route.q), [route.q]);
   // What is typed becomes the search a moment after the last key.
@@ -320,7 +321,7 @@ function ManyLines({ floor, route }: { floor: FloorResponse; route: FloorRoute }
 
   return (
     <>
-      <Head title="The floor">
+      <div className="head">
         <div className="pick" role="group" aria-label="Which lines to show">
           {chips.map((chip) => (
             <Link key={chip.name} className={`chipp${route.state === chip.state ? " on" : ""}`} aria-current={route.state === chip.state ? "true" : undefined} to={href({ ...route, state: chip.state })}>
@@ -329,14 +330,7 @@ function ManyLines({ floor, route }: { floor: FloorResponse; route: FloorRoute }
           ))}
         </div>
         <input className="find" type="search" placeholder="Find a line" aria-label="Find a line" value={typed} onChange={(event) => setTyped(event.target.value)} />
-        {may.writes && (
-          <div className="end">
-            <Link className="btn primary" to={to.start()}>
-              <Glyph name="plus" s={14} c="#fff" w={2.2} /> New line
-            </Link>
-          </div>
-        )}
-      </Head>
+      </div>
       {floor.items.length === 0 && (
         <div className="card empty">
           <p className="qq">No line fits that.</p>
@@ -394,103 +388,8 @@ function ManyLines({ floor, route }: { floor: FloorResponse; route: FloorRoute }
   );
 }
 
-export function FloorPage({ route }: { route: FloorRoute }) {
-  const { go, abilities } = useApp();
-  const may = useMay();
-  // The cursor of the page shown: kept here, and dropped when the search changes.
-  const [cursor, setCursor] = useState<string[]>([]);
-  useEffect(() => setCursor([]), [route.state, route.q]);
-  const floor = useRead<FloorResponse>(withQuery("/api/floor", { limit: PAGE, state: route.state, q: route.q, cursor: cursor[cursor.length - 1] }), ["floor"]);
-  const data = floor.data;
-  const none = data !== undefined && data.counts.all === 0;
-  useEffect(() => {
-    // No lines yet: the first thing to do is start one.
-    if (none && may.writes) go(to.start(), { replace: true });
-  }, [none, go, may.writes]);
-
-  if (!data) return floor.problem ? <PageProblem problem={floor.problem} retry={floor.reload} /> : <Loading what="Reading the floor" />;
-  if (none && may.writes) return null;
-  if (none) {
-    // Someone who does not make lines here is told there is none, and who can make one.
-    return (
-      <>
-        <Head title="The floor" />
-        <div className="card empty" data-empty>
-          <p className="qq">There is no line yet.</p>
-          <Unable needs="change" text />
-        </div>
-      </>
-    );
-  }
-
-  const rules = abilities.find((one) => one.id === "rules");
-  const few = drawnInFull(data.counts.all) && !route.state && !route.q;
-  if (!few) {
-    return (
-      <>
-        <ManyLines floor={data} route={route} />
-        <CursorKeeper next={data.next} cursor={cursor} setCursor={setCursor} total={data.total} shown={data.items.length} />
-      </>
-    );
-  }
-  return (
-    <>
-      <Head title="The floor">
-        <div className="legend" aria-label="What the colours mean">
-          <span>
-            <b style={{ background: C.work }} />
-            working
-          </span>
-          <span>
-            <b style={{ background: C.ask }} />
-            needs you
-          </span>
-          <span>
-            <b style={{ background: C.bad }} />
-            stopped
-          </span>
-          <span>
-            <b style={{ background: C.done }} />
-            done
-          </span>
-          <span>
-            <b style={{ background: C.idle }} />
-            waiting
-          </span>
-        </div>
-        {may.writes && (
-          <Link className="btn primary" to={to.start()}>
-            <Glyph name="plus" s={14} c="#fff" w={2.2} /> New line
-          </Link>
-        )}
-      </Head>
-      {rules?.have === false && <Lacks sentence={rules.sentence} />}
-      <div className="floor">
-        {data.items.map((line) => (
-          <Lane key={line.id} line={line} />
-        ))}
-        {may.writes && <section className="lane ghost" aria-label="Start another line">
-          <div className="who" />
-          <div>
-            <Link className="new" to={to.start()}>
-              <Glyph name="plus" s={22} c={C.work} />
-              <span>Start a line from</span>
-              <MarkSvg kind="github" s={28} />
-              <span className="later" title="Linear and Jira come later.">
-                <MarkSvg kind="linear" s={22} />
-                <MarkSvg kind="jira" s={22} />
-                later
-              </span>
-            </Link>
-          </div>
-        </section>}
-      </div>
-    </>
-  );
-}
-
 /** The pager of the many-lines view. It is its own part so the list above stays a plain function of the page read. */
-function CursorKeeper({ next, cursor, setCursor, total, shown }: { next: string | null; cursor: string[]; setCursor(next: string[]): void; total: number; shown: number }) {
+export function CursorKeeper({ next, cursor, setCursor, total, shown }: { next: string | null; cursor: string[]; setCursor(next: string[]): void; total: number; shown: number }) {
   if (cursor.length === 0 && !next) return null;
   return (
     <Pager

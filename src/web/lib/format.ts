@@ -155,6 +155,32 @@ export function itemWord(state: ItemState): string {
   }
 }
 
+/**
+ * The word at the top of an issue's story. An issue of a try says so, and
+ * one that ended says what came of it in words a newcomer knows.
+ */
+export function storyWord(state: ItemState, isTry: boolean, pull: boolean): string {
+  const word = ((): string => {
+    switch (state) {
+      case "working":
+        return "Working";
+      case "needs_person":
+        return "Waits for a person";
+      case "waiting_to_start":
+        return "Waits to start";
+      case "out":
+        return isTry ? "Worked" : pull ? "Pull request opened" : "Done";
+      case "sent_back":
+        return "Stopped";
+      case "failed":
+        return "Failed";
+      case "cancelled":
+        return "Cancelled";
+    }
+  })();
+  return isTry ? `A try: ${word.charAt(0).toLowerCase()}${word.slice(1)}` : word;
+}
+
 /** How a station of an item's journey is drawn, and the word under it. */
 export function stopTone(state: StationRunState): { tone: Tone; word: string | null; reached: boolean } {
   switch (state) {

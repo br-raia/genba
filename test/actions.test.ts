@@ -79,9 +79,17 @@ describe("trying a line", () => {
     const view = tryState(engine, started.try_id!);
     expect(view.done).toBe(true);
     expect(view.items).toMatchObject([
-      { number: 1, result: "would_open", sentence: "It would open a pull request with 1 file changed." },
-      { number: 2, result: "stopped", sentence: "Triage would send it back." },
+      { number: 1, result: "would_open", sentence: "Sensei made the change in 1 file. For real, it would open a pull request." },
+      { number: 2, result: "stopped", sentence: "Triage stopped it.", why: "Not clear." },
     ]);
+    // The page of the try says how it went, what a try does not do, and the one thing to do next.
+    expect(view).toMatchObject({
+      headline: "It worked on 1 of 2 issues.",
+      means: "For 1, Sensei made a change that passed the line's checks. 1 was stopped by a step of the line. Its card says why.",
+      did_not: "Nothing changed on GitHub. No pull request was opened and the issues are as they were. A try is a rehearsal.",
+      next: { label: "Turn the line on", do: "turn_on", needs: "change" },
+      line_on: false,
+    });
     expect(fake.world.pulls.size).toBe(0);
     // The line is not on: a try saves its stations and nothing that starts it.
     expect(fake.rules.list()).toEqual([]);

@@ -104,14 +104,15 @@ export function NumberChips({ numbers, about }: { numbers: LevelNumbers; about?:
 }
 
 /** Starts a stopped line again: the one action. */
-export function ResumeButton({ line, size = "small", words = "Resume" }: { line: string; size?: "small" | "big" | ""; words?: string }) {
+/** `quiet`: the page has its one main button already, so this one is drawn as a plain one. */
+export function ResumeButton({ line, size = "small", words = "Resume", quiet = false }: { line: string; size?: "small" | "big" | ""; words?: string; quiet?: boolean }) {
   const { say } = useApp();
   const act = useAct();
   return (
     <>
       <button
         type="button"
-        className={`btn primary${size ? ` ${size}` : ""}`}
+        className={`btn${quiet ? "" : " primary"}${size ? ` ${size}` : ""}`}
         disabled={act.busy}
         data-do="resume"
         onClick={async () => {
@@ -119,7 +120,7 @@ export function ResumeButton({ line, size = "small", words = "Resume" }: { line:
           if (done) say(done.sentence);
         }}
       >
-        <Glyph name="play" s={size === "small" ? 12 : 14} c="#fff" w={2.2} /> {words}
+        <Glyph name="play" s={size === "small" ? 12 : 14} c={quiet ? "currentColor" : "#fff"} w={2.2} /> {words}
       </button>
       {act.problem && <ProblemLine problem={act.problem} />}
     </>

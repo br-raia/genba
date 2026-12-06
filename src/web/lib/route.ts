@@ -13,7 +13,8 @@ export type Route =
   | { page: "floor"; state: string | null; q: string }
   | { page: "station"; line: string; station: string | null; tab: StationTab }
   | { page: "item"; id: string; tab: ItemTab }
-  | { page: "start" }
+  /** `line`: the line whose setup is open. `fresh`: a new line, whatever lines there are. Neither: the setup goes on where it was left. */
+  | { page: "start"; line: string | null; fresh: boolean }
   | { page: "try"; id: string }
   | { page: "needs_you"; at: string | null }
   | { page: "numbers"; days: Days; line: string | null }
@@ -51,7 +52,10 @@ export function parse(pathname: string, search = ""): Route {
     return { page: "station", line: second, station: fourth, tab: oneOf(STATION_TABS, query.get("tab"), "now") };
   }
   if (first === "items" && second && more === 2) return { page: "item", id: second, tab: oneOf(ITEM_TABS, query.get("tab"), "journey") };
-  if (first === "start" && more === 1) return { page: "start" };
+  if (first === "start" && more === 1) {
+    const line = query.get("line") || null;
+    return { page: "start", line, fresh: line === null && query.get("new") === "1" };
+  }
   if (first === "tries" && second && more === 2) return { page: "try", id: second };
   if (first === "needs-you" && more === 1) return { page: "needs_you", at: query.get("at") };
   if (first === "numbers" && more === 1) {
@@ -85,7 +89,7 @@ export function href(route: Route): string {
     case "item":
       return withQuery(`/items/${encodeURIComponent(route.id)}`, { tab: route.tab === "journey" ? null : route.tab });
     case "start":
-      return "/start";
+      return withQuery("/start", { line: route.line, new: route.fresh && route.line === null ? "1" : null });
     case "try":
       return `/tries/${encodeURIComponent(route.id)}`;
     case "needs_you":
@@ -107,7 +111,10 @@ export const to = {
   line: (line: string, tab: StationTab = "rules"): string => href({ page: "station", line, station: null, tab }),
   station: (line: string, station: string, tab: StationTab = "now"): string => href({ page: "station", line, station, tab }),
   item: (id: string, tab: ItemTab = "journey"): string => href({ page: "item", id, tab }),
-  start: (): string => "/start",
+  /** The setup, where it was left. With a line, the setup of that line. */
+  start: (line: string | null = null): string => href({ page: "start", line, fresh: false }),
+  /** The setup of a new line, whatever lines there are. */
+  newLine: (): string => href({ page: "start", line: null, fresh: true }),
   try: (id: string): string => href({ page: "try", id }),
   needsYou: (at: string | null = null): string => href({ page: "needs_you", at }),
   numbers: (days: Days = 30, line: string | null = null): string => href({ page: "numbers", days, line }),
@@ -119,13 +126,14 @@ export const to = {
 export type TopTab = "floor" | "needs_you" | "numbers" | "sources" | "settings";
 
 export function topTab(route: Route): TopTab | null {
+  // Setting a line up and trying it are steps of the path that Home shows, so they are under Home.
   switch (route.page) {
     case "floor":
     case "station":
     case "item":
-      return "floor";
     case "start":
     case "try":
+      return "floor";
     case "sources":
       return "sources";
     case "needs_you":
@@ -144,19 +152,22 @@ export function pageName(route: Route): PageName | null {
   return route.page === "not_found" ? null : route.page;
 }
 
-/** The title of the browser's tab. */
-export function title(route: Route): string {
+/**
+ * The title of the browser's tab. With something waiting for the person it
+ * starts with how many, so a tab in the background says it too.
+ */
+export function title(route: Route, needsYou = 0): string {
   const names: Record<Route["page"], string> = {
-    floor: "The floor",
-    station: "A station",
-    item: "An item",
-    start: "Start a line",
-    try: "The try",
+    floor: "Home",
+    station: "A line",
+    item: "An issue",
+    start: "Set up a line",
+    try: "A try",
     needs_you: "Needs you",
     numbers: "Numbers",
     sources: "Sources",
     settings: "Settings",
     not_found: "Not here",
   };
-  return `${names[route.page]} · Genba`;
+  return `${needsYou > 0 ? `(${needsYou}) ` : ""}${names[route.page]} · Genba`;
 }

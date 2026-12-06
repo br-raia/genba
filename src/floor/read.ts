@@ -213,14 +213,20 @@ export function askedOf(events: RunEvent[], startedBy: string | null): Omit<Wait
 const OVER = ["budget_usd", "budget_minutes", "out_of_credits"];
 
 const APPROVAL: Choice[] = [
-  { decision: "approve", label: "Open it", key: "A", needs_text: false },
-  { decision: "correct", label: "Say what to change", key: "C", needs_text: true },
-  { decision: "reject", label: "Do not open it", key: "R", needs_text: false },
+  { decision: "approve", label: "Open it", key: "A", needs_text: false, does: "Sensei opens a pull request on GitHub with this change." },
+  { decision: "correct", label: "Say what to change", key: "C", needs_text: true, does: "Sensei works on it again with your words, then asks you again." },
+  { decision: "reject", label: "Do not open it", key: "R", needs_text: false, does: "The change is dropped and nothing is opened. The issue stays as it is." },
+];
+/** The same question about a change that goes onto a pull request that is already open. */
+const ONTO: Choice[] = [
+  { ...APPROVAL[0], label: "Add it", does: "Sensei adds this change to the pull request on GitHub." },
+  APPROVAL[1],
+  { ...APPROVAL[2], label: "Do not add it", does: "The change is dropped. The pull request stays as it is." },
 ];
 const ACTION: Choice[] = [
-  { decision: "approve", label: "Let it", key: "A", needs_text: false },
-  { decision: "correct", label: "Say what to do instead", key: "C", needs_text: true },
-  { decision: "reject", label: "Do not let it", key: "R", needs_text: false },
+  { decision: "approve", label: "Let it", key: "A", needs_text: false, does: "The step does it and goes on." },
+  { decision: "correct", label: "Say what to do instead", key: "C", needs_text: true, does: "The step does what you say instead." },
+  { decision: "reject", label: "Do not let it", key: "R", needs_text: false, does: "The step does not do it." },
 ];
 
 function question(child: Run, station: string | null, since: string | null): Question | null {
@@ -247,7 +253,7 @@ function question(child: Run, station: string | null, since: string | null): Que
     action: null,
     station,
     since,
-    choices: onPull ? APPROVAL.map((choice) => ({ ...choice, label: choice.label.replace("Open it", "Add it").replace("Do not open it", "Do not add it") })) : APPROVAL,
+    choices: onPull ? ONTO : APPROVAL,
   };
 }
 

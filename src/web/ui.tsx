@@ -182,7 +182,7 @@ export function PageProblem({ problem, retry }: { problem: ApiProblem; retry(): 
           Try again
         </button>
         <Link className="btn" to="/">
-          Go to the floor
+          Go home
         </Link>
       </div>
     </div>

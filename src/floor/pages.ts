@@ -11,17 +11,14 @@ import type {
   NumbersResponse,
   StationChart,
   StationDetail,
-  TryItem,
-  TryView,
 } from "../shared/api.js";
-import type { TryRecord } from "../data/state.js";
 import type { Context, KnownLine } from "../engine/context.js";
 import { questionOf } from "./items.js";
 import { levelView, stopView } from "./levels.js";
-import { count, dotsOf, floorLine, lastDays, limitsOf, money, pausedOf, sourceOf } from "./lines.js";
+import { count, dotsOf, floorLine, lastDays, limitsOf, pausedOf } from "./lines.js";
 import { mergeNeeds, mergeWaits, WHO_CAN_MERGE } from "./merges.js";
 import { forOther, mayAnswer, waitsView, whoWord } from "./people.js";
-import { brief, dayOf, isLive, type Bucket, type Item } from "./store.js";
+import { brief, dayOf, type Bucket, type Item } from "./store.js";
 
 // ---------------------------------------------------------------- needs you
 
@@ -339,55 +336,4 @@ export function stationDetail(ctx: Context, line: KnownLine, stationId: string):
 
 // ---------------------------------------------------------------- a try
 
-function tryItem(ctx: Context, number: number, runId: string, opens: boolean): TryItem {
-  const item = ctx.store.get(runId);
-  const base = { number, item_id: item?.id ?? null, ref: `#${number}`, title: item?.title ?? null, station: item?.station ?? null };
-  if (!item || isLive(item)) return { ...base, result: "working", sentence: "It is still on the line.", change: null, checked: null };
-  const change = item.detail?.change ?? null;
-  const checked = item.detail?.stations.flatMap((station) => station.evidence)[0] ?? null;
-  const station = ctx.line(item.line)?.stations.find((one) => one.id === item.station)?.name ?? "A station";
-  if (item.state === "out") {
-    const size = change ? ` with ${count(change.total_files, "file")} changed` : "";
-    return { ...base, result: "would_open", sentence: opens ? `It would open a pull request${size}.` : "It got through every station.", change, checked };
-  }
-  if (item.state === "sent_back") return { ...base, result: "stopped", sentence: `${station} would send it back.`, change, checked };
-  return { ...base, result: "failed", sentence: item.state === "cancelled" ? "It was cancelled." : `It stopped at ${station}.`, change, checked };
-}
-
-export function tryView(ctx: Context, record: TryRecord): TryView | null {
-  const line = ctx.line(record.line);
-  if (!line) return null;
-  const opens = line.stations.some((station) => station.kind === "repo");
-  const items = Object.entries(record.runs).map(([number, runId]) => tryItem(ctx, Number(number), runId, opens));
-  const kept = Object.values(record.runs).flatMap((id) => ctx.store.get(id) ?? []);
-  const done = items.every((item) => item.result !== "working");
-  const cost = round(kept.reduce((sum, item) => sum + item.cost_usd, 0));
-  const tally = (result: TryItem["result"]): number => items.filter((item) => item.result === result).length;
-  const parts = [
-    tally("would_open") > 0 ? `${tally("would_open")} of ${items.length} ${opens ? "would open a pull request" : "got through every station"}` : "",
-    tally("stopped") > 0 ? `${tally("stopped")} would be sent back` : "",
-    tally("failed") > 0 ? `${tally("failed")} stopped` : "",
-    tally("working") > 0 ? `${tally("working")} still on the line` : "",
-  ].filter(Boolean);
-  const finished = kept.filter((item) => !isLive(item));
-  const view = floorLine(ctx, line);
-  return {
-    id: record.id,
-    line: line.id,
-    line_name: line.name,
-    started_at: record.at,
-    done,
-    estimate: record.estimate,
-    cost_usd: cost,
-    seconds: kept.reduce((sum, item) => sum + item.worked_s, 0),
-    source: sourceOf(ctx, line),
-    stations: view.stations.map((station) => {
-      // On a try's page the stations show the tried items, not the line's own.
-      const on = kept.filter((item) => isLive(item) && item.station === station.id);
-      return { ...station, lamp: on.length > 0 ? "working" : "idle", on: on.length, items: on.map(brief) };
-    }),
-    items,
-    summary: `${parts.join(". ")}. Nothing was opened or changed.`,
-    from_here: finished.length > 0 ? `An item of this line costs about ${money(round(finished.reduce((sum, item) => sum + item.cost_usd, 0) / finished.length))}.` : "What an item costs is known once one has finished.",
-  };
-}
+export { tryView } from "./tries.js";

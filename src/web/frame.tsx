@@ -12,6 +12,7 @@ import { hostOf, moneyShort, count } from "./lib/format.js";
 import { isTyping, listKey, opensPalette, paletteKeyName } from "./lib/keys.js";
 import { commands, search, type Command } from "./lib/palette.js";
 import { to, topTab, type TopTab } from "./lib/route.js";
+import { NextStrip } from "./pages/path.js";
 import { Dialog, ProblemLine } from "./ui.js";
 
 export interface Toast {
@@ -47,7 +48,7 @@ function Bar({ signedOut, unreached, onStop }: { signedOut: boolean; unreached: 
   const host = hostOf(session.where.address);
   return (
     <header className="bar">
-      <Link className="brand" to="/" aria-label="Genba, the floor">
+      <Link className="brand" to="/" aria-label="Genba, home">
         <span className="logo" aria-hidden="true">
           現
         </span>
@@ -55,7 +56,7 @@ function Bar({ signedOut, unreached, onStop }: { signedOut: boolean; unreached: 
       </Link>
       {!signedOut && (
         <nav className="tabs" aria-label="Pages">
-          {tab("floor", "Floor", to.floor())}
+          {tab("floor", "Home", to.floor())}
           {tab(
             "needs_you",
             "Needs you",
@@ -201,7 +202,7 @@ function Palette({ onClose, onStop }: { onClose(): void; onStop(): void }) {
   const pick = async (command: Command | undefined): Promise<void> => {
     if (!command) return;
     if (command.to) go(command.to);
-    else if (command.act === "new_line") go(to.start());
+    else if (command.act === "new_line") go(to.newLine());
     else if (command.act === "stop_all") return onStop();
     else if (command.act === "usage_on" || command.act === "usage_off") {
       const state = await act.run<TelemetryState>("PUT", "/api/telemetry", { on: command.act === "usage_on" });
@@ -308,6 +309,7 @@ export function Frame({
     <div className="app">
       <Bar signedOut={signedOut} unreached={stale !== null} onStop={() => setOpen("stop")} />
       <Banner lost={lost} stale={stale} />
+      {!signedOut && <NextStrip />}
       <main>{children}</main>
       <footer className="foot">
         {session.demo && (

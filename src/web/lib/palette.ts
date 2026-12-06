@@ -34,7 +34,7 @@ export interface PaletteFacts {
 /** Every command, in the order shown when nothing is typed. */
 export function commands(facts: PaletteFacts): Command[] {
   const list: Command[] = [
-    { id: "go-floor", label: "The floor", kind: "Go to", to: to.floor(), also: "lines home" },
+    { id: "go-floor", label: "Home", kind: "Go to", to: to.floor(), also: "lines floor start working" },
     { id: "go-needs", label: facts.needsYou > 0 ? `Needs you (${facts.needsYou})` : "Needs you", kind: "Go to", to: to.needsYou(), also: "answer questions waiting approve" },
     { id: "go-numbers", label: "Numbers", kind: "Go to", to: to.numbers(), also: "charts spend cost output" },
     { id: "go-sources", label: "Sources", kind: "Go to", to: to.sources(), also: "repositories issues github" },

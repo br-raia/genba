@@ -63,12 +63,25 @@ async function countShown(page, address, read = (path) => api(address, path)) {
   return shown;
 }
 
-/** No sign-in, then Start, a try on three issues, and the line turned on. */
+/** The page's one main button: there is never more than one. */
+async function oneMainButton(page, where) {
+  const main = await page.locator("main .btn.primary:visible, .nextstrip .btn.primary:visible").count();
+  assert.equal(main <= 1, true, `${where} has ${main} main buttons`);
+}
+
+/**
+ * The first use, start to end: no sign-in, Home with no line, the setup one
+ * step at a time, a try, the line turned on, its first issue given, the
+ * answer, and the first pull request. At each place the page says what the
+ * state is and what to do next.
+ */
 async function firstRun(browser) {
-  const stage = await startDemo("first", 4821);
+  // Nothing arrives by itself here: only what the walk starts runs.
+  const stage = await startDemo("first", 4821, { feed: false });
   const { address } = stage;
   try {
     const page = await open(browser);
+    const headline = (scope = "") => page.locator(`${scope} [data-headline]`.trim()).first().innerText();
 
     await step("first run: with no key, one page says how to sign in", async () => {
       await page.goto(address + "/");
@@ -81,52 +94,234 @@ async function firstRun(browser) {
     await step("first run: a pasted key signs in and is not shown again", async () => {
       await page.fill("input[type=password]", KEY);
       await page.click("[data-do=save-key]");
-      await page.waitForSelector(".steps");
+      await page.waitForSelector("[data-page=home]");
       assert.equal((await page.content()).includes(KEY), false, "the key is nowhere on the page");
       const session = await api(address, "/api/session");
       assert.equal(JSON.stringify(session).includes(KEY), false, "the key is not in what the page is told");
       assert.equal(session.sign_in.state, "demo", "signed in to the demo's Sensei");
     });
 
-    await step("Start: what was found, a shape, three real issues, the estimate", async () => {
-      await page.waitForSelector(".issues li");
+    await step("Home with no line: it says so, what a line is, and has one button that sets one up", async () => {
+      await page.waitForSelector("[data-path=no_line]");
+      assert.equal(await headline(".pathc"), "There is no line yet.");
+      assert.equal(await page.locator(".pathc [data-do=next]").innerText(), "Set up a line");
+      assert.match(await page.locator(".pathc .does").innerText(), /^You choose a repository and what Sensei does with an issue\. Nothing runs until you say so\.$/);
+      assert.deepEqual(await page.locator(".psteps li").evaluateAll((all) => all.map((one) => one.getAttribute("data-state"))), ["now", "ahead", "ahead", "ahead", "ahead", "ahead"]);
+      // The three questions of Home are there from the first moment, each saying why it is empty.
+      assert.deepEqual(await page.locator("h2.hq").allInnerTexts(), ["Needs you", "Working now", "What it did"]);
+      assert.equal(await page.locator("[data-idle=working]").innerText(), "Nothing is being worked on. There is no line yet.");
+      assert.equal(await page.locator("[data-idle=did]").innerText(), "Nothing has ended yet. Pull requests, stopped issues and tries are listed here.");
+      assert.equal(await page.locator(".nextstrip").count(), 0, "Home says the next step itself, so it has no strip");
+      await oneMainButton(page, "Home with no line");
+      await fits(page, "Home with no line");
+    });
+
+    await step("setup, step 1 and 2: one step in focus, the repository, what the line does, and whether its label exists", async () => {
+      await page.click(".pathc [data-do=next]");
+      await page.waitForSelector("[data-setup=new] button.src[data-source]");
       assert.equal(await page.locator("button.src[data-source]:not([disabled])").count() >= 1, true, "a repository can be picked");
       assert.equal(await page.locator(".src.later").count(), 2, "Linear and Jira are shown as later");
-      assert.equal(await page.locator("[data-do=try]").isDisabled(), true, "nothing can be tried before an issue is picked");
+      assert.deepEqual(await page.locator(".sustep").evaluateAll((all) => all.map((one) => one.getAttribute("data-state"))), ["now", "ahead", "ahead", "ahead", "ahead"]);
+      assert.equal(await page.locator(".issues").count(), 0, "no issue is asked for before there is a line");
+      await oneMainButton(page, "Setup, step 1");
+      await page.click("[data-do=next]");
+      await page.waitForSelector("[data-shape]");
+      assert.deepEqual(await page.locator(".sustep").evaluateAll((all) => all.map((one) => one.getAttribute("data-state"))), ["done", "now", "ahead", "ahead", "ahead"]);
+      // The made-up repository has no label `genba`, and the page says so before the line is saved.
+      await page.click("[data-shape=fix-it]");
+      await page.waitForSelector("[data-label=missing]");
+      assert.match(await page.locator("[data-label]").innerText(), /^acme\/app has no label genba yet\. Make it on GitHub, or pick a label it has\. Genba cannot make one\./);
+      assert.equal(await page.locator("[data-label] a").getAttribute("href"), "https://github.com/acme/app/labels");
+      // It has the label `bug`, and the page says that too.
       await page.click("[data-shape=reproduce-first]");
-      for (const number of [471, 472, 473]) await page.check(`[data-issue="${number}"]`);
-      await page.waitForFunction(() => document.querySelector(".trybar .tl span")?.textContent?.includes("$"));
-      await fits(page, "The Start page");
+      await page.waitForSelector("[data-label=there]");
+      assert.equal(await page.locator("[data-label]").innerText(), "acme/app has the label bug.");
+      assert.equal((await api(address, "/api/floor")).items.length, 0, "nothing is saved before the button is pressed");
+      await oneMainButton(page, "Setup, step 2");
+      await fits(page, "Setup, step 2");
     });
 
     let line = "";
-    await step("Start with a try: each item's journey fills in live, and nothing is opened", async () => {
+    await step("setup, step 3: the line is saved off, real issues are ticked, and the cost is said before anything runs", async () => {
+      await page.click("[data-do=save-line]");
+      await page.waitForSelector("[data-setup=made] .issues li");
+      line = await page.locator("[data-page=setup]").getAttribute("data-line");
+      const floor = await api(address, "/api/floor");
+      assert.deepEqual(floor.items.map((one) => [one.id, one.state]), [[line, "not_pushed"]], "the line is saved, and not on Sensei");
+      assert.equal(await page.locator("[data-do=try]").isDisabled(), true, "nothing can be tried before an issue is picked");
+      for (const number of [471, 472, 473]) await page.check(`[data-issue="${number}"]`);
+      await page.waitForFunction(() => document.querySelector("[data-cost]")?.textContent?.includes("$"));
+      assert.equal(await page.locator("[data-do=try]").innerText(), "Try it on 3 issues");
+      await oneMainButton(page, "Setup, step 3");
+      await fits(page, "Setup, step 3");
+    });
+
+    await step("leaving and coming back: Home and every page say the next step, and the setup opens where it was left", async () => {
+      await page.goto(address + "/");
+      await page.waitForSelector("[data-path=made]");
+      assert.match(await headline(".pathc"), / is saved\. It is off\.$/);
+      assert.equal(await page.locator(".pathc [data-do=next]").innerText(), "Try it on a few issues");
+      await oneMainButton(page, "Home with a saved line");
+      await page.getByRole("link", { name: "Numbers", exact: true }).click();
+      await page.waitForSelector("[data-next=made]");
+      assert.match(await page.locator(".nextstrip").innerText(), /^Next: try .+ on a few issues\./);
+      // A person can hide the strip. It stays hidden on the next page too.
+      await page.locator(".nextstrip").getByRole("button", { name: "Hide" }).click();
+      await page.waitForSelector(".nextstrip", { state: "detached" });
+      await page.getByRole("link", { name: "Sources", exact: true }).click();
+      await page.waitForSelector("[data-page=sources], main h1");
+      assert.equal(await page.locator(".nextstrip").count(), 0, "a hidden strip stays hidden");
+      await page.evaluate(() => document.defaultView?.localStorage.removeItem("genba.path"));
+      // The address a person remembers leads to the line they were setting up, never to a blank form.
+      await page.goto(address + "/start");
+      await page.waitForSelector(`[data-setup=made][data-line="${line}"] .issues li`);
+      assert.deepEqual(await page.locator(".sustep").evaluateAll((all) => all.map((one) => one.getAttribute("data-state"))), ["done", "done", "now", "ahead", "ahead"]);
+      // A new line is its own action, and it is the blank form.
+      await page.goto(address + "/");
+      await page.click("[data-do=new-line]");
+      await page.waitForSelector("[data-setup=new]");
+    });
+
+    let tryAddress = "";
+    await step("a try: it is visibly alive, each issue says its step, and when it ends it says what it did and did not do", async () => {
+      await page.goto(`${address}/start?line=${line}`);
+      await page.waitForSelector("[data-setup=made] .issues li");
+      for (const number of [471, 472, 473]) await page.check(`[data-issue="${number}"]`);
+      await page.waitForFunction(() => !document.querySelector("[data-do=try]")?.hasAttribute("disabled"));
       await page.click("[data-do=try]");
       await page.waitForSelector("[data-try=running]");
       await page.waitForSelector(".tryp svg");
       assert.equal(await page.locator("[data-result]").count(), 3);
+      assert.match(await headline(), /^Sensei is trying .+ on 3 issues\./);
+      // A clock that ticks, and the step's own words under an issue.
+      const clock = page.locator("[data-alive] [data-clock]");
+      const before = await clock.innerText();
+      await page.waitForFunction((was) => document.querySelector("[data-alive] [data-clock]")?.textContent !== was, before);
+      await page.waitForSelector("[data-result=working] [data-doing]", { timeout: 60_000 });
+      assert.equal(await page.locator("[data-did-not]").count(), 0, "what it did not do is said once it is done");
       // The page is told by the stream alone: nothing here reloads it.
       await page.waitForSelector("[data-try=done]", { timeout: 120_000 });
-      assert.equal(await page.locator("[data-result=would_open]").count(), 3, "each of the three would open a pull request");
+      assert.equal(await page.locator("[data-result=would_open]").count(), 3, "each of the three worked");
+      assert.equal(await headline(), "It worked on 3 of 3 issues.");
+      assert.equal(await page.locator("[data-did-not]").innerText(), "Nothing changed on GitHub. No pull request was opened and the issues are as they were. A try is a rehearsal.");
+      assert.equal(await page.locator(".verdict [data-do=turn-on]").innerText(), "Turn the line on");
+      // Under each issue that worked: what the step that made the change proved.
+      assert.match(await page.locator("[data-result=would_open] [data-proof]").first().innerText(), /tests pass/);
       const floor = await api(address, "/api/floor");
       assert.equal(floor.items.length, 1);
       assert.equal(floor.items[0].state, "off", "a try leaves the line off");
-      line = floor.items[0].id;
+      tryAddress = page.url();
+      await oneMainButton(page, "The try page");
       await fits(page, "The try page");
     });
 
-    await step("turn on: the plan says what will be made on Sensei, then it is made", async () => {
-      await page.click("[data-do=turn-on]");
+    await step("an issue of the try: it says it was a rehearsal, leads back to its try, and Home lists it with its try", async () => {
+      await page.locator("a[data-result=would_open]").first().click();
+      await page.waitForSelector("[data-now=out] [data-try-of]");
+      assert.equal(await headline(), "This was a try, and it worked.");
+      assert.match(await page.locator("[data-now] .pill").first().innerText(), /^A try: worked$/i);
+      assert.equal(await page.locator("[data-now] [data-do=turn-on]").count(), 1, "the next step of the path is on the issue of a try");
+      assert.equal(await page.locator(".nextstrip").count(), 0, "so the strip does not say it a second time");
+      await oneMainButton(page, "The page of an issue of a try");
+      await page.click("[data-do=back-to-try]");
+      await page.waitForSelector("[data-try=done]");
+      assert.equal(page.url(), tryAddress);
+      await page.goto(address + "/");
+      await page.waitForSelector("[data-path=tried]");
+      assert.equal(await page.locator("[data-did-rows] [data-did]").count(), 3, "the three tried issues are under What it did");
+      assert.match(await page.locator("[data-did-rows] [data-did]").first().innerText(), /A try: it worked\. Nothing was opened\./);
+      // The step that is done leads to its result: the try is two presses from Home.
+      await page.locator(".psteps li[data-step=try] a").click();
+      await page.waitForSelector("[data-try=done]");
+      assert.equal(page.url(), tryAddress);
+    });
+
+    await step("turn on: the plan says what will be made on Sensei, then the setup moves to its last step", async () => {
+      await page.click(".verdict [data-do=turn-on]");
       await page.waitForSelector("[data-dialog=plan] .plan-steps li");
       assert.equal((await api(address, "/api/floor")).items[0].state, "off", "reading the plan changes nothing");
       await page.click("[data-dialog=plan] [data-first]");
-      await page.waitForSelector(`.lane[data-line="${line}"]`);
+      await page.waitForSelector("[data-setup=on] .issues li");
       const floor = await api(address, "/api/floor");
       assert.equal(floor.items[0].sync.state, "in_sync", "the line is on Sensei as written");
       assert.notEqual(floor.items[0].state, "off");
+      assert.deepEqual(await page.locator(".sustep").evaluateAll((all) => all.map((one) => one.getAttribute("data-state"))), ["done", "done", "done", "done", "now"]);
+      // The other way to start it is said in full: the label, whether the repository has it, and where to go.
+      const way = await page.locator("[data-way=label]").innerText();
+      assert.match(way, /Put the label\s+bug\s+on an issue of acme\/app\. Sensei starts on it within seconds of GitHub telling it, and it shows on Home by itself\./);
+      assert.match(way, /acme\/app has the label bug\./);
+      assert.equal(await page.locator("[data-way=label] a", { hasText: "Open the issues" }).getAttribute("href"), "https://github.com/acme/app/issues");
+      // The demo leaves the first issue to the person: nothing started by itself.
+      assert.equal((await api(address, "/api/home")).working.items.length, 0);
+      await fits(page, "Setup, step 5");
     });
 
-    await step("Floor: the new line is drawn in full, and its text opens in place", async () => {
+    await step("the first issue: given from Genba, it is watched working, and the path says there is nothing to do", async () => {
+      assert.equal(await page.locator("[data-do=give]").isDisabled(), true, "nothing starts before an issue is ticked");
+      await page.check('[data-issue="474"]');
+      assert.equal(await page.locator("[data-do=give]").innerText(), "Start on #474");
+      await oneMainButton(page, "Setup, step 5");
+      await page.click("[data-do=give]");
+      await page.waitForSelector("[data-now=working]");
+      assert.match(await headline(), /^Sensei is working on it, at .+\.$/);
+      await page.waitForSelector("[data-now] [data-doing] [data-clock]");
+      assert.match(await page.locator("[data-after]").innerText(), /^When the change is ready it waits for a person here, before any pull request is opened\.$/);
+      assert.equal(await page.locator(".nextstrip").count(), 0, "the page the strip would lead to has no strip");
+      await page.goto(address + "/");
+      await page.waitForSelector("[data-path=working], [data-path=waiting]");
+    });
+
+    await step("it waits for you: Home, the count in the tab's title, the strip, and the decision first on the issue's page", async () => {
+      await page.waitForSelector("[data-path=waiting]", { timeout: 120_000 });
+      assert.equal(await headline(".pathc"), "#474 is waiting for you.");
+      assert.equal(await page.locator(".pathc [data-do=next]").innerText(), "Look at #474");
+      await page.waitForFunction(() => document.title.startsWith("(1) "));
+      assert.equal(await countShown(page, address), 1);
+      await oneMainButton(page, "Home while an issue waits");
+      await fits(page, "Home while an issue waits");
+      await page.getByRole("link", { name: "Numbers", exact: true }).click();
+      await page.waitForSelector("[data-next=waiting]");
+      await page.click("[data-next=waiting] [data-do=next]");
+      await page.waitForSelector("[data-now=needs_person] [data-answer=approve]");
+      assert.equal(await headline(), "It is waiting for you.");
+      // Each answer says what it does, beside its button.
+      assert.deepEqual(await page.locator("[data-now] [data-does]").allInnerTexts(), [
+        "Sensei opens a pull request on GitHub with this change.",
+        "Sensei works on it again with your words, then asks you again.",
+        "The change is dropped and nothing is opened. The issue stays as it is.",
+      ]);
+      // The decision is the first thing on the page: above what was asked, what was checked and the change.
+      const answer = await page.locator("[data-now] [data-answer=approve]").boundingBox();
+      const asked = await page.locator(".three").boundingBox();
+      assert.equal(answer !== null && asked !== null && answer.y < asked.y && answer.y < 400, true, "the answers are at the top");
+      await oneMainButton(page, "The page of an issue that waits");
+      await fits(page, "The page of an issue that waits");
+    });
+
+    await step("the pull request: its number, the link to GitHub, what is left, and the path complete with how to go on", async () => {
+      await page.click("[data-now] [data-answer=approve]");
+      await page.waitForSelector("[data-now=out] [data-do=open-pr]", { timeout: 120_000 });
+      assert.match(await headline(), /^It opened pull request #\d+\.$/);
+      assert.match(await page.locator("[data-do=open-pr]").getAttribute("href"), /^https:\/\/github\.com\/acme\/app\/pull\/\d+$/);
+      assert.equal(await page.locator("[data-after]").innerText(), "What is left is yours: read it and merge it on GitHub. The issue closes then.");
+      await page.waitForFunction(() => !document.title.startsWith("("));
+      await page.goto(address + "/");
+      await page.waitForSelector("[data-path=done]");
+      assert.match(await headline(".pathc"), /opened its first pull request: #\d+\.$/);
+      assert.deepEqual(await page.locator(".psteps li").evaluateAll((all) => all.map((one) => one.getAttribute("data-state"))), ["done", "done", "done", "done", "done", "done"]);
+      assert.equal(await page.locator(".pathc .pafter li").count(), 2, "two sentences on how to use the line from now on");
+      assert.match(await page.locator("[data-did-rows] [data-did]").first().innerText(), /Opened pull request #\d+/);
+      // The path goes once the person closes it, and stays gone.
+      await page.click("[data-do=close-path]");
+      await page.waitForSelector(".pathc", { state: "detached" });
+      await page.reload();
+      await page.waitForSelector("[data-page=home] .lane");
+      assert.equal(await page.locator(".pathc").count(), 0);
+      assert.equal(await page.locator("[data-nothing]").innerText().then((text) => text.startsWith("Nothing needs you.")), true);
+      await fits(page, "Home with the path complete");
+    });
+
+    await step("Home: the line is drawn in full, and its text opens in place", async () => {
       assert.equal(await page.locator(`.lane[data-line="${line}"] svg.pic`).count(), 1);
       await page.click(`.lane[data-line="${line}"] a[href$="/stations/fix"]`);
       await page.waitForSelector(".machine");
@@ -148,12 +343,28 @@ async function atWork(browser) {
   try {
     const page = await open(browser);
 
-    await step("Floor: four lines drawn as lanes, with the count of what needs you", async () => {
+    await step("Home at work: what needs you, what works now with four lines drawn as lanes, and what it did, in that order", async () => {
       await page.goto(address + "/");
       await page.waitForSelector(".lane[data-line]");
       assert.equal(await page.locator(".lane[data-line]").count(), 4);
       assert.equal((await countShown(page, address)) >= 2, true);
-      await fits(page, "The floor");
+      const home = await api(address, "/api/home");
+      // The three questions, top to bottom. The first carries the count of what waits for you.
+      const parts = await page.locator("h2.hq").evaluateAll((all) => all.map((one) => [one.firstChild?.textContent, one.getBoundingClientRect().top]));
+      assert.deepEqual(parts.map((part) => part[0]), ["Needs you", "Working now", "What it did"]);
+      assert.equal(parts[0][1] < parts[1][1] && parts[1][1] < parts[2][1], true);
+      // What waits is named where the eye lands first, each row leading to its question.
+      const waits = home.needs.for_you - (home.path?.item ? 1 : 0);
+      assert.equal(waits > 0, true, "something waits in this scene");
+      assert.equal(await page.locator("[data-home-needs]").innerText(), String(waits));
+      // The first of them has the page's main button. The lanes below keep theirs plain.
+      assert.equal(await page.locator("[data-needs-rows] li[data-need]").first().locator(".btn.primary").count(), home.path?.action ? 0 : 1);
+      assert.equal(await page.locator(".lane .btn.primary").count(), 0);
+      assert.equal(await page.locator(".pathc").count(), home.path ? 1 : 0, "the path is there only while a line is on its way to a first pull request");
+      assert.equal(await page.locator("[data-did-rows] [data-did]").count(), home.did.items.length);
+      assert.equal(home.did.items.length > 0, true, "a floor at work has something it did");
+      await oneMainButton(page, "Home at work");
+      await fits(page, "Home at work");
     });
 
     await step("a station opened: what is on it, its charts and its controls", async () => {
@@ -164,7 +375,7 @@ async function atWork(browser) {
       await fits(page, "The station page");
     });
 
-    await step("an item's journey: its route, what was checked, the change", async () => {
+    await step("the story of one issue: its route, what was checked, the change", async () => {
       await page.locator('.machine a[href^="/items/"]').first().click();
       await page.waitForSelector(".card.route svg");
       await page.waitForSelector("[data-now]");
@@ -184,7 +395,7 @@ async function atWork(browser) {
       assert.equal(box !== null && box.y >= 0 && box.y + box.height <= SIZE.height, true, `${where}: the dialog's buttons are in view`);
     };
 
-    await step("the floor: a station that waits for someone else says who, in words", async () => {
+    await step("Home: a station that waits for someone else says who, in words", async () => {
       await page.goto(address + "/");
       const who = page.locator('.lane[data-line="issues-to-prs"] [data-waits-for]');
       await who.waitFor();
@@ -248,7 +459,7 @@ async function atWork(browser) {
       // The item's own page says it too.
       await page.goto(`${address}/items/${handedOn}`);
       await page.waitForSelector("[data-now] [data-asked]");
-      assert.match(await page.locator("[data-now]").innerText(), /^Waits for Sam Reed/);
+      assert.equal(await page.locator("[data-now] [data-headline]").innerText(), "It is waiting for Sam Reed.");
       assert.match(await page.locator("[data-now] [data-asked]").innerText(), /^Sam Reed was asked, /);
       assert.equal(await page.locator("[data-now] [data-answer]").count(), 3);
       await fits(page, "An item that was handed on");
@@ -267,7 +478,7 @@ async function atWork(browser) {
       await page.click("[data-dialog=ask] [data-do=ask-yes]");
       await page.waitForSelector("[data-dialog]", { state: "detached" });
       await page.waitForFunction(() => document.querySelector("[data-now] [data-asked]")?.textContent?.startsWith("You were asked"));
-      assert.match(await page.locator("[data-now]").innerText(), /^Waits for you/);
+      assert.equal(await page.locator("[data-now] [data-headline]").innerText(), "It is waiting for you.");
       assert.equal(askedOf(handedOn).length, 2);
       const mine = (await needsNow()).items.find((need) => need.id === handedOn);
       assert.equal(mine.waits_for.you, true);

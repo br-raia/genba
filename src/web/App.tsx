@@ -9,7 +9,7 @@ import { AppProvider, reportError, useMay, type AppState } from "./ctx.js";
 import { Frame, type Toast } from "./frame.js";
 import { parse, pageName, title, type Route } from "./lib/route.js";
 import { FIRST_LINK, linkAfter, linkIsDown, Readers, type Link } from "./lib/stream.js";
-import { FloorPage } from "./pages/Floor.js";
+import { HomePage } from "./pages/Home.js";
 import { ItemPage } from "./pages/Item.js";
 import { NeedsYouPage } from "./pages/NeedsYou.js";
 import { NumbersPage } from "./pages/Numbers.js";
@@ -24,15 +24,15 @@ import { Unable } from "./ui.js";
 
 const here = (): Route => parse(window.location.pathname, window.location.search);
 
-/** A page that only someone who changes lines uses, for a person who does not: who can, and the way back. */
+/** A page that only someone who works with lines uses, for a person who only looks: who can, and the way back. */
 function NotYours() {
   return (
     <div className="card empty" data-refused="change">
-      <p className="qq">This page makes and changes lines.</p>
+      <p className="qq">This page sets up a line and gives it work.</p>
       <Unable needs="change" text />
       <div className="row-btns">
         <To className="btn primary" to="/">
-          Go to the floor
+          Go home
         </To>
       </div>
     </div>
@@ -41,16 +41,17 @@ function NotYours() {
 
 function Page({ route }: { route: Route }) {
   const may = useMay();
-  if ((route.page === "start" && !may.writes) || (route.page === "try" && !may.change)) return <NotYours />;
+  // Someone who only looks sets nothing up. A try is theirs to read, like everything that ran.
+  if (route.page === "start" && !may.answer) return <NotYours />;
   switch (route.page) {
     case "floor":
-      return <FloorPage route={route} />;
+      return <HomePage route={route} />;
     case "station":
       return <StationPage key={`${route.line}/${route.station ?? ""}`} route={route} />;
     case "item":
       return <ItemPage key={route.id} route={route} />;
     case "start":
-      return <StartPage />;
+      return <StartPage key={`${route.line ?? ""}:${route.fresh}`} route={route} />;
     case "try":
       return <TryPage key={route.id} id={route.id} />;
     case "needs_you":
@@ -67,7 +68,7 @@ function Page({ route }: { route: Route }) {
           <p className="qq">Genba has no page at this address.</p>
           <div className="row-btns">
             <To className="btn primary" to="/">
-              Go to the floor
+              Go home
             </To>
           </div>
         </div>
@@ -189,11 +190,16 @@ export function App() {
   const viewed = `${name}:${"line" in route ? route.line : ""}:${"station" in route ? (route.station ?? "") : ""}:${"id" in route ? route.id : ""}`;
   const ready = session !== null && !signedOut;
   useEffect(() => {
-    document.title = title(route);
     if (!ready || !name) return;
     write("POST", "/api/telemetry/seen", { page: name }).catch(() => undefined);
     // The view is noted when the page changes, not when its query does.
   }, [viewed, ready]);
+
+  // The tab's title says the page, and how many things wait for the person: a tab in the background says it too.
+  const waiting = ready ? (session?.needs_you ?? 0) : 0;
+  useEffect(() => {
+    document.title = title(route, waiting);
+  }, [route, waiting]);
 
   const app = useMemo<AppState | null>(
     () => (session ? { session, abilities, route, now, go, say, sawError: reportError, readers, ask } : null),

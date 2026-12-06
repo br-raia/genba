@@ -419,6 +419,17 @@ export class FloorStore {
     return this.#buckets.get(line)?.get(day);
   }
 
+  /** What a line's finished items came to over every day kept: how many ended, how many got through, how many opened a pull request. */
+  totals(line: string): { items: number; out: number; prs: number } {
+    const totals = { items: 0, out: 0, prs: 0 };
+    for (const bucket of this.#buckets.get(line)?.values() ?? []) {
+      totals.items += bucket.items;
+      totals.out += bucket.out;
+      totals.prs += bucket.prs;
+    }
+    return totals;
+  }
+
   /** The lines that have numbers. */
   counted(): string[] {
     return [...this.#buckets.keys()];

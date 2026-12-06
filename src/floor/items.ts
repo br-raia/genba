@@ -2,12 +2,13 @@
  * An item as its page shows it, and the lists of items. Built from what the
  * store holds. Nothing here calls Sensei.
  */
-import type { ItemBrief, ItemDetail, ItemStation, Page, Question, StationRunState } from "../shared/api.js";
+import type { ItemBrief, ItemDetail, ItemStation, Page, PullRequestView, Question, StationRunState, WaitsFor } from "../shared/api.js";
+import type { TryRecord } from "../data/state.js";
 import type { Context, KnownLine } from "../engine/context.js";
 import { sourceOf } from "./lines.js";
-import { mayAnswer, waitsView, whoWord } from "./people.js";
+import { capital, mayAnswer, waitsView, whoWord } from "./people.js";
 import { mergeOfItem } from "./merges.js";
-import { pullRequestView } from "./read.js";
+import { cut, pullRequestView } from "./read.js";
 import { brief, isLive, type Item } from "./store.js";
 
 const FROM_STATUS: Record<string, StationRunState> = {
@@ -22,7 +23,7 @@ const FROM_STATUS: Record<string, StationRunState> = {
 };
 
 /** The stations of an item whose stations were not read from Sensei: only where each stands. */
-function outlineStations(item: Item, line: KnownLine): ItemStation[] {
+export function outlineStations(item: Item, line: KnownLine): ItemStation[] {
   const status = new Map(item.steps);
   return line.stations.map((station) => {
     const ran = status.get(station.step) ?? "pending";
@@ -66,9 +67,9 @@ function plainQuestion(item: Item): Question {
     station: item.station,
     since: item.since,
     choices: [
-      { decision: "approve", label: "Yes", key: "A", needs_text: false },
-      { decision: "correct", label: "Say what to change", key: "C", needs_text: true },
-      { decision: "reject", label: "No", key: "R", needs_text: false },
+      { decision: "approve", label: "Yes", key: "A", needs_text: false, does: "Sensei goes on." },
+      { decision: "correct", label: "Say what to change", key: "C", needs_text: true, does: "Sensei works on it again with your words." },
+      { decision: "reject", label: "No", key: "R", needs_text: false, does: "Sensei stops here." },
     ],
   };
 }
@@ -99,10 +100,105 @@ function sentenceOf(item: Item, station: string | null, who: string): string {
   }
 }
 
+/** The try an item is of. Undefined: it is the line's own work, or the try is no longer kept. */
+export function tryOf(ctx: Context, item: Pick<Item, "id" | "try">): TryRecord | undefined {
+  if (!item.try) return undefined;
+  return ctx.data.tries().find((one) => Object.values(one.runs).includes(item.id));
+}
+
+/** The top of an item's page: its state in plain words, what that means, and what is left to do or happens by itself. */
+export function storyOf(item: Item, line: KnownLine | undefined, station: string | null, waits: WaitsFor, pull: PullRequestView | null, acts = true): Pick<ItemDetail, "headline" | "means" | "after"> {
+  const at = station ?? "a step";
+  const asks = line?.stations.some((one) => one.kind === "person") === true;
+  const opens = line?.stations.some((one) => one.kind === "repo") === true;
+  const on = line !== undefined && line.record.pushed !== null && line.record.on;
+  const rehearsal = "This is a try: a rehearsal. Nothing changes on GitHub whatever it does.";
+  const forReal = on ? "The line is on. Give it this issue to have the work done for real." : "To have this done for real, turn the line on and give it this issue.";
+  const why = cut(item.why, 300);
+  switch (item.state) {
+    case "waiting_to_start":
+      return { headline: "It waits to start.", means: item.try ? rehearsal : "Sensei starts on it when the line has room.", after: null };
+    case "working":
+      return {
+        headline: `Sensei is working on it, at ${at}.`,
+        means: item.try ? rehearsal : "There is nothing to do. This page updates by itself.",
+        after: item.try ? null : asks ? "When the change is ready it waits for a person here, before any pull request is opened." : opens ? "When the change is ready Sensei opens a pull request." : null,
+      };
+    case "needs_person": {
+      const action = item.detail?.question?.kind === "action";
+      return {
+        headline: waits.you && acts ? "It is waiting for you." : waits.you ? "It is waiting for a person." : `It is waiting for ${whoWord(waits)}.`,
+        means: action ? "A step wants to do something that needs a yes first." : "Sensei made a change and stopped before opening anything. It asks first.",
+        // Someone who may only see is not told they can answer.
+        after: item.try ? rehearsal : waits.you && acts ? "Nothing happens until you answer." : acts ? "Nothing happens until it is answered. You can answer it too." : "Nothing happens until it is answered.",
+      };
+    }
+    case "out":
+      if (item.try) {
+        return {
+          headline: "This was a try, and it worked.",
+          means: opens ? "Sensei made the change as a rehearsal. Nothing changed on GitHub: no pull request was opened and the issue is as it was." : "Sensei got through every step as a rehearsal. Nothing changed outside Genba.",
+          after: forReal,
+        };
+      }
+      if (pull) {
+        const number = pull.number !== null ? ` #${pull.number}` : "";
+        if (pull.fate === "merged") return { headline: `Its pull request${number} was merged.`, means: "The change is in the repository.", after: null };
+        if (pull.fate === "closed") return { headline: `Its pull request${number} was closed without merging.`, means: "The change did not go in.", after: null };
+        if (pull.fate === "missing") return { headline: `Its pull request${number} is gone from GitHub.`, means: pull.sentence, after: null };
+        return {
+          headline: `It opened pull request${number}.`,
+          means: pull.fate === "checks_failing" ? "The pull request is open on GitHub and its checks fail." : "The pull request is open on GitHub.",
+          after: "What is left is yours: read it and merge it on GitHub. The issue closes then.",
+        };
+      }
+      return { headline: "It got through every step.", means: "This line opens no pull request.", after: null };
+    case "sent_back":
+      return {
+        headline: item.try ? `This was a try. ${capital(at)} stopped it.` : item.rejected ? "A person said no to the change." : `${capital(at)} stopped it.`,
+        means: `${item.rejected ? "" : why ? `${why} ` : ""}${item.try ? "Nothing changed on GitHub." : "No pull request was opened. The issue is as it was."}`,
+        after: item.try ? "Change the line or pick another issue, then try again." : null,
+      };
+    case "failed":
+      return {
+        headline: item.try ? `This was a try. It failed at ${at}.` : `It failed at ${at}.`,
+        means: `${cut(item.failed?.reason, 300) ?? why ?? "Sensei did not say why."} ${item.try ? "Nothing changed on GitHub." : "No pull request was opened."}`,
+        after: null,
+      };
+    case "cancelled":
+      return { headline: item.try ? "This was a try. It was cancelled." : "It was cancelled.", means: "Sensei stopped work on it. Nothing was opened.", after: null };
+  }
+}
+
+/**
+ * The step an issue is at, as its page says it. For one that is being worked
+ * on that is the step working now. Between two steps, when the last one read
+ * has passed and the next has not been read yet, it is the next one, so the
+ * sentence and the picture of the steps never say different things.
+ */
+export function stepNow(item: Item, stations: ItemStation[]): ItemStation | undefined {
+  const at = stations.findIndex((station) => station.id === item.station);
+  if (item.state !== "working") return stations[at];
+  return stations.find((station) => station.state === "working") ?? (stations[at]?.state === "passed" ? (stations[at + 1] ?? stations[at]) : stations[at]);
+}
+
+/**
+ * What an issue cost and how long Sensei worked on it. While it is on its way
+ * Sensei's own total trails its steps, so the page would say `$0` under a
+ * step that cost money. It never says less than the steps it lists.
+ */
+export function totalsOf(item: Pick<Item, "cost_usd" | "worked_s">, stations: ItemStation[]): { cost_usd: number; worked_s: number } {
+  const agents = stations.filter((station) => station.kind === "agent");
+  const cost = agents.reduce((sum, station) => sum + (station.cost_usd ?? 0), 0);
+  const seconds = agents.reduce((sum, station) => sum + (station.seconds ?? 0), 0);
+  return { cost_usd: Math.max(item.cost_usd, Math.round(cost * 100) / 100), worked_s: Math.max(item.worked_s, Math.round(seconds)) };
+}
+
 export function itemDetail(ctx: Context, item: Item): ItemDetail {
   const line = ctx.line(item.line);
   const stations = item.detail?.stations ?? (line ? outlineStations(item, line) : []);
-  const stationName = stations.find((station) => station.id === item.station)?.name ?? null;
+  const now = stepNow(item, stations);
+  const stationName = now?.name ?? null;
   const source = line ? sourceOf(ctx, line) : null;
   const pull = pullRequestView(item.pr_url, ctx.have.pull_request_fate === true ? (item.pull ?? undefined) : undefined, item.outcome);
   const finished = !isLive(item);
@@ -113,10 +209,15 @@ export function itemDetail(ctx: Context, item: Item): ItemDetail {
   const measured = item.detail && item.detail.waited_s !== null ? item.detail.waited_s + since : null;
   // On a server, a person who can only see is offered nothing to do with an item.
   const acts = mayAnswer(ctx);
+  const totals = isLive(item) ? totalsOf(item, stations) : { cost_usd: item.cost_usd, worked_s: item.worked_s };
   return {
     ...brief(item),
+    cost_usd: totals.cost_usd,
+    station: now?.id ?? item.station,
     line_name: line?.name ?? item.line,
     sentence: sentenceOf(item, stationName, whoWord(waits)),
+    ...storyOf(item, line, stationName, waits, pull, mayAnswer(ctx)),
+    try_id: tryOf(ctx, item)?.id ?? null,
     source: {
       kind: item.number !== null ? "github" : (source?.kind ?? "hand"),
       text: item.number !== null ? `Issue #${item.number}` : (source?.text ?? "By hand"),
@@ -128,7 +229,7 @@ export function itemDetail(ctx: Context, item: Item): ItemDetail {
     pull_request: pull,
     outcome: item.outcome ? { said: item.outcome === "success" ? "right" : "wrong", note: item.outcome_note, at: item.outcome_at } : null,
     on_sensei: item.on_sensei,
-    worked_s: item.worked_s,
+    worked_s: totals.worked_s,
     waited_s: measured ?? (lasted !== null && item.asked > 0 ? Math.max(0, Math.round(lasted - item.worked_s)) : null),
     read_at: item.detail && item.detail_print === item.fingerprint ? item.detail.read_at : null,
     waits_for: item.state === "needs_person" ? waits : null,
