@@ -55,6 +55,14 @@ const REQUEST_POLICY = "open_pr approve_before_push branch callback_url dry_run 
 /** What a step takes from the run above unless it says its own. `asks` only on a Sensei that has it. */
 const CARRIED = ["open_pr", "approve_before_push", "dry_run"];
 const DASHBOARD = "https://sensei.demo.invalid";
+/** The longest title Sensei keeps. */
+const MAX_TITLE = 250;
+/** A title as the one line a commit and a pull request take: a line break or a control character is a space, and a long one is cut. */
+function oneLine(text: string): string {
+  // eslint-disable-next-line no-control-regex
+  const line = text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").split(/\s+/).filter(Boolean).join(" ");
+  return line.length > MAX_TITLE ? `${line.slice(0, MAX_TITLE - 1)}…` : line;
+}
 /** What the same two things are called on the ask route, in Sensei's words. */
 const NO_PERSON = "No such person in this account. GET /v1/people lists them.";
 const CANNOT_ANSWER = "That person can read runs and not answer them. Ask someone who can, or have an admin change their role under Team.";
@@ -296,6 +304,12 @@ export class Runs {
       if (resolved === null || resolved === undefined) continue;
       const problem = policyProblem(key, resolved);
       if (problem) broken ??= `steps.${step.id}.policy: ${problem}`;
+      if (key === "title" && typeof resolved === "string") {
+        // One line, as Sensei keeps it. Text that comes to nothing is nothing said.
+        const title = oneLine(resolved);
+        if (title) policy.title = title;
+        continue;
+      }
       policy[key] = resolved;
     }
     // A try opens nothing, whatever a step says.
@@ -575,7 +589,7 @@ export class Runs {
         read_at: null,
         head: fullSha(commit),
         base: "main",
-        title: typeof result.title === "string" ? result.title : null,
+        title: typeof run.policy.title === "string" ? run.policy.title : typeof result.title === "string" ? result.title : null,
         allowance: null,
         reverted: null,
         reverts: null,

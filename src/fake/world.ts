@@ -39,6 +39,8 @@ export interface Parts {
   merge_because: boolean;
   /** `asks` in a run's policy, on a rule and on a step: Sensei asks that person itself when the run waits. */
   asks_policy: boolean;
+  /** `title` in a step's policy: the title of the pull request and its commit. Off: a Sensei from before that key, which refuses a definition that has it. */
+  title_policy: boolean;
 }
 
 export const ALL_PARTS: Parts = {
@@ -52,6 +54,7 @@ export const ALL_PARTS: Parts = {
   merge: true,
   merge_because: true,
   asks_policy: true,
+  title_policy: true,
 };
 
 export interface ScriptFile {

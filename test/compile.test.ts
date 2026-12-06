@@ -61,7 +61,7 @@ describe("compiling a line", () => {
     const steps = compiled.agents.at(-1)?.steps ?? [];
     expect(steps.map((step) => step.id)).toEqual(["triage", "build"]);
     // A person approves the change before it is pushed, so its pull request opens ready for review.
-    expect(steps[1].policy).toEqual({ draft: false, closes: "$input.issue.number", approve_before_push: true });
+    expect(steps[1].policy).toEqual({ draft: false, closes: "$input.issue.number", title: "$input.issue.title", approve_before_push: true });
     expect(steps[1].when).toBe("$triage.output.passes == true");
     expect(compiled.stations.at(-1)).toEqual({ id: "review", name: "Review", kind: "person", step: "build" });
     expect(compiled.request.approve_before_push).toBe(false);

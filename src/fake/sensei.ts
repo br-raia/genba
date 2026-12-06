@@ -373,7 +373,7 @@ export class FakeSensei {
   /** What the check of a definition needs to know of this Sensei. */
   #checkFor(): CheckFor {
     const { parts } = this;
-    return { stepPolicy: parts.step_policy, asks: parts.step_policy && parts.asks_policy, cannotAnswer: (id) => this.world.cannotAnswer(id) };
+    return { stepPolicy: parts.step_policy, asks: parts.step_policy && parts.asks_policy, title: parts.title_policy, cannotAnswer: (id) => this.world.cannotAnswer(id) };
   }
 
   #saveAgent(name: string, body: unknown): Answer {

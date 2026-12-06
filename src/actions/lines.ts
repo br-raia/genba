@@ -170,6 +170,28 @@ async function prepare(engine: Engine, id: string): Promise<Prepared> {
   return { line, compiled: line.compiled, sensei, plan: plan(line.compiled, sensei, ctx.have) };
 }
 
+/**
+ * Sends a line to Sensei. A Sensei from before `title` was a key of a
+ * step's policy refuses the line for that key: it is then sent once more
+ * without it, and every line is compiled without it while the server runs.
+ * Nobody has to do anything, and nothing of it is shown: the pull request
+ * is given the title Sensei gave it before.
+ */
+export async function sendLine(engine: Engine, id: string, compiled: Compiled, sensei: OnSensei, at: string, startToo = true): Promise<Pushed> {
+  const { ctx } = engine;
+  try {
+    return await push(ctx.must(), compiled, sensei, ctx.have, at, startToo);
+  } catch (thrown) {
+    const problem = toProblem(thrown, "");
+    if (ctx.noTitle || problem.status !== 400 || !/unknown key ['"`]?title\b/i.test(problem.message)) throw thrown;
+    ctx.noTitle = true;
+    // The same file, compiled for the Sensei this is.
+    const without = ctx.line(id)?.compiled;
+    if (!without) throw thrown;
+    return push(ctx.must(), without, sensei, ctx.have, at, startToo);
+  }
+}
+
 /** What turning the line on would make or change on Sensei. It changes nothing. */
 export async function planLine(engine: Engine, id: string): Promise<Plan> {
   return (await prepare(engine, id)).plan;
@@ -208,7 +230,7 @@ export async function turnOn(engine: Engine, id: string, digest: unknown): Promi
   }
   if (!ready.plan.can_turn_on) throw new Refusal("cannot_turn_on", ready.plan.blockers[0], 409);
   const now = ctx.now().toISOString();
-  const pushed = await push(client, ready.compiled, ready.sensei, ctx.have, now);
+  const pushed = await sendLine(engine, id, ready.compiled, ready.sensei, now);
   // A rule or schedule that was paused before starts again: turning on means on.
   if (pushed.rule_id && ready.sensei.rule?.paused) await client.resumeRule(pushed.rule_id);
   if (pushed.schedule_id && ready.sensei.schedule && !ready.sensei.schedule.enabled) await client.updateSchedule(pushed.schedule_id, { enabled: true });
@@ -253,13 +275,15 @@ export async function followFiles(engine: Engine): Promise<{ sent: number; could
   if (!ctx.repo || !ctx.client) return { sent, could_not: couldNot };
   for (const known of ctx.lines()) {
     if (!known.record.on || !known.record.pushed || !known.compiled || known.compiled.digest === known.record.pushed.digest) continue;
+    // The file is as it was sent, and only how Genba reads it moved: that is sent on the next round, and is no change of the repository's.
+    if (readAnew(engine, known)) continue;
     try {
       const done = await ctx.turn(known.id, async () => {
         const ready = await prepare(engine, known.id);
         const record = ctx.data.line(known.id);
         if (!record.on || !record.pushed || record.pushed.digest === ready.compiled.digest || !ready.plan.can_turn_on) return false;
         const now = ctx.now().toISOString();
-        const pushed = await push(ctx.must(), ready.compiled, ready.sensei, ctx.have, now);
+        const pushed = await sendLine(engine, known.id, ready.compiled, ready.sensei, now);
         const after = await newestOnSensei(engine, ready.line);
         let sent: ReturnType<typeof levelSent> | null = null;
         ctx.data.changeLine(known.id, (kept) => {
@@ -287,6 +311,14 @@ export async function followFiles(engine: Engine): Promise<{ sent: number; could
 /** How often Genba tries to send one line again by itself before it is left to a person. */
 const REREAD_TRIES = 3;
 
+/** Whether a line is on with the file it was sent with, and this Genba compiles that file to something else than was sent. */
+function readAnew(engine: Engine, known: KnownLine): boolean {
+  const { ctx } = engine;
+  const pushed = known.record.pushed;
+  if (!known.record.on || !pushed || !known.line || !known.compiled || known.compiled.digest === pushed.digest) return false;
+  return digestsBefore(known.line, ctx.compileFor(known.id, known.line), pushed.reads).includes(pushed.digest);
+}
+
 /**
  * A line that is on, whose file is as it was sent, and that this Genba
  * reads differently than the Genba that sent it: it is sent again without
@@ -299,13 +331,8 @@ export async function sendReread(engine: Engine): Promise<number> {
   const { ctx } = engine;
   let sent = 0;
   if (!ctx.client) return sent;
-  const before = (known: KnownLine): boolean => {
-    const pushed = known.record.pushed;
-    if (!known.record.on || !pushed || !known.line || !known.compiled || known.compiled.digest === pushed.digest) return false;
-    return digestsBefore(known.line, ctx.compileFor(known.id, known.line), pushed.reads).includes(pushed.digest);
-  };
   for (const known of ctx.lines()) {
-    if (!before(known)) continue;
+    if (!readAnew(engine, known)) continue;
     const pushed = known.record.pushed as Pushed;
     if (drift(pushed, pushed.digest, ctx.lists, true, known.parent).state !== "in_sync") continue;
     const key = `${known.id} ${pushed.digest}`;
@@ -316,9 +343,11 @@ export async function sendReread(engine: Engine): Promise<number> {
       const done = await ctx.turn(known.id, async () => {
         const ready = await prepare(engine, known.id);
         // Whatever was done to the line while this waited its turn is looked at again.
-        if (!before(ready.line) || !ready.plan.can_turn_on) return false;
+        if (!readAnew(engine, ready.line) || !ready.plan.can_turn_on) return false;
         const now = ctx.now().toISOString();
-        const again = await push(ctx.must(), ready.compiled, ready.sensei, ctx.have, now);
+        const again = await sendLine(engine, known.id, ready.compiled, ready.sensei, now);
+        // This Sensei took the line only as it had it: nothing moved, and nothing is said.
+        if (again.digest === pushed.digest) return false;
         const after = await newestOnSensei(engine, ready.line);
         ctx.data.changeLine(known.id, (kept) => ({ pushed: again, ...levelSent(kept, ready.line.line, after, now).change }));
         ctx.data.note(known.id, "reread", "Genba sent the line to Sensei again as it reads the file now. The file did not change.", now);
@@ -543,7 +572,7 @@ export async function changeLimits(engine: Engine, id: string, request: LimitsRe
   if (!inStep) return { ok: true, sentence: "The limit is saved in the line's file. Turn the line on to send it to Sensei." };
   const ready = await prepare(engine, id);
   if (!ready.plan.can_turn_on) return { ok: true, sentence: `The limit is saved in the line's file. It was not sent: ${ready.plan.blockers[0]}` };
-  const pushed = await push(ctx.must(), ready.compiled, ready.sensei, ctx.have, ctx.now().toISOString());
+  const pushed = await sendLine(engine, id, ready.compiled, ready.sensei, ctx.now().toISOString());
   ctx.data.setLine(id, { pushed });
   await engine.watcher.refreshLists();
   ctx.hub.changed("floor", `line:${id}`);

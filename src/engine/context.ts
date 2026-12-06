@@ -102,6 +102,8 @@ export class Context {
   readonly stopping = new Map<string, string>();
   /** Lines Genba tried to send again by itself, as it was sent and how often: it tries a few times, then leaves it to a person. */
   readonly reread = new Map<string, number>();
+  /** Set once this Sensei refused `title` in a step's policy: lines are compiled without it while the server runs. */
+  noTitle = false;
 
   /** For each line: what is being done to it now, so the next thing waits its turn. */
   #turns = new Map<string, Promise<unknown>>();
@@ -198,7 +200,7 @@ export class Context {
   /** What a line of this Genba is compiled for: the Sensei there is, and who it asks. */
   compileFor(id: string, line: Line): CompileFor {
     const { asks, note } = this.#asks(id, line);
-    return { step_policy: this.stepPolicy, ...(Object.keys(asks).length > 0 ? { asks } : {}), ...(note ? { asks_note: note } : {}) };
+    return { step_policy: this.stepPolicy, ...(Object.keys(asks).length > 0 ? { asks } : {}), ...(note ? { asks_note: note } : {}), ...(this.noTitle ? { title: false } : {}) };
   }
 
   #compile(id: string, text: string, line: Line): Compiled {

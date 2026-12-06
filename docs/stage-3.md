@@ -104,6 +104,17 @@ Genba itself when a newer Genba reads the same file differently, as it does
 here. Genba does that once, on its next round, only while Sensei has the line
 as Genba last sent it. Nobody has to turn the line on again.
 
+On a line that takes an issue, the step that opens the pull request also
+carries `closes: $input.issue.number` and `title: $input.issue.title`: the
+pull request closes the issue, and it and its commit are called what the issue
+is called. A Sensei from before `title` refuses a line that has the key.
+Genba then sends the line once more without it, and leaves it out while the
+server runs. Nothing of that is shown, and the pull request has the title
+Sensei gives it by itself. Started again on a Sensei that has the key since,
+Genba sends a line that is on with it on its next round. An issue started by
+hand on a Sensei that cannot read the repository is handed on by its number
+alone, so there is no title to give and the pull request has Sensei's.
+
 Of the three keys of Sensei's step policy, Genba writes two:
 `approve_before_push` and `draft`. It never writes `open_pr`, so Sensei opens
 the pull request as it does by default on every level above the lowest.

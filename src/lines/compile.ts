@@ -23,6 +23,8 @@ export interface CompileFor {
   asks?: Readonly<Record<string, string>>;
   /** What a person should know about who is asked, when Sensei does not do the asking. */
   asks_note?: string;
+  /** False: this Sensei refuses `title` in a step's policy, so it is left out. Left out: it is written. */
+  title?: boolean;
 }
 
 /** A station as the read model needs it: which step on Sensei it is. */
@@ -175,14 +177,19 @@ export const READS = 2;
  * reads it: that is Genba's to send again, not a person's change to look
  * at. `reads` is how the Genba that sent it read: one that read as this
  * one does sent what the file said, so a difference is the file's.
+ *
+ * The same file also had another digest where it was sent without
+ * `title`: by a Genba from before the key, or to a Sensei that refused it.
  */
 export function digestsBefore(line: Line, sensei: CompileFor, reads: number | undefined): string[] {
-  if (reads !== undefined && reads >= READS) return [];
+  const untitled = { ...sensei, title: false };
+  const before = [compile(line, untitled).digest];
+  if (reads !== undefined && reads >= READS) return before;
   const first = line.stations.find((station): station is AgentStation => station.kind === "agent" && station.changes_repo);
   const looked = first !== undefined && line.stations[line.stations.indexOf(first) + 1]?.kind === "person";
-  if (!first || first.draft || !looked) return [];
+  if (!first || first.draft || !looked) return before;
   const drafted = { ...line, stations: line.stations.map((station) => (station === first ? { ...first, draft: true } : station)) };
-  return [compile(drafted, sensei).digest];
+  return [...before, compile(drafted, untitled).digest];
 }
 
 /** A step as it is with nobody asked. */
@@ -318,7 +325,7 @@ function step(
   // A step that was skipped hands on nothing, so each step asks again for
   // everything before it: one station that does not pass stops the rest.
   const conditions = worked.slice(0, index).map(passed).filter((one): one is string => one !== null);
-  const policy = sensei.step_policy && station.changes_repo ? policyOf(line, station, worked, takesIssue) : null;
+  const policy = sensei.step_policy && station.changes_repo ? policyOf(line, station, worked, takesIssue, sensei.title !== false) : null;
   // The person Sensei asks itself when this step waits. Last, so a step that asks nobody reads as it always did.
   const who = policy ? sensei.asks?.[station.id] : undefined;
   if (policy && who) policy.asks = who;
@@ -334,7 +341,7 @@ function step(
   };
 }
 
-function policyOf(line: Line, station: AgentStation, worked: AgentStation[], takesIssue: boolean): StepPolicy {
+function policyOf(line: Line, station: AgentStation, worked: AgentStation[], takesIssue: boolean, titled: boolean): StepPolicy {
   const next = line.stations[line.stations.indexOf(station) + 1];
   const asks = next?.kind === "person";
   if (line.may === "propose_only") {
@@ -347,6 +354,8 @@ function policyOf(line: Line, station: AgentStation, worked: AgentStation[], tak
   if (station === first) {
     policy.draft = station.draft;
     if (takesIssue) policy.closes = "$input.issue.number";
+    // The pull request and its commit are called what the issue is called, not what the station is told to do.
+    if (takesIssue && titled) policy.title = "$input.issue.title";
   } else if (first) {
     policy.pr = `$${first.id}.output.pr_number`;
   }

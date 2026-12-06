@@ -71,6 +71,7 @@
           "policy": {
             "draft": false,
             "closes": "$input.issue.number",
+            "title": "$input.issue.title",
             "approve_before_push": true
           }
         }
@@ -121,5 +122,5 @@
     }
   ],
   "notes": [],
-  "digest": "f5e1ba37fa9c4d69"
+  "digest": "f0d70d95be707a2a"
 }

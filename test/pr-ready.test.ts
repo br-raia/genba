@@ -2,16 +2,23 @@
  * A pull request a person approved first opens ready for review, and one
  * nobody looked at opens as a draft: what a file that leaves `draft` out
  * comes to in each arrangement, at each level, on Sensei, and for a line
- * that was turned on before Genba read it so.
+ * that was turned on before Genba read it so. The pull request is called
+ * what the issue is called, on a Sensei that takes a title and on one that
+ * refuses it. And the pages say of a draft that it is one.
  */
+import type { FetchLike } from "@senselab-ai/sensei";
 import { describe, expect, it } from "vitest";
+import { sendItem } from "../src/actions/items.js";
 import { changeLevel, planLevel } from "../src/actions/levels.js";
 import { pauseLine, planLine, saveFile, turnOff, turnOn } from "../src/actions/lines.js";
+import { tryLine } from "../src/actions/try.js";
+import type { Engine } from "../src/engine/engine.js";
+import type { FakeSensei } from "../src/fake/sensei.js";
 import { itemDetail } from "../src/floor/items.js";
 import { pathOfLine } from "../src/floor/path.js";
 import { detail, pullRequestView } from "../src/floor/read.js";
 import type { Item } from "../src/floor/store.js";
-import { compile, digestsBefore, READS } from "../src/lines/compile.js";
+import { compile, digestsBefore, READS, type CompileFor } from "../src/lines/compile.js";
 import { levelOf, levelText } from "../src/lines/levels.js";
 import { parseLine } from "../src/lines/schema.js";
 import type { ItemDetail, PathView } from "../src/shared/api.js";
@@ -19,7 +26,8 @@ import type { AgentStation } from "../src/shared/lines.js";
 import { LEVEL_WORDS, LEVELS, type Level } from "../src/shared/rules.js";
 import type { Run, StepPolicy } from "../src/sensei/types.js";
 import { storyWord } from "../src/web/lib/format.js";
-import { engineFor, shapeLine } from "./help.js";
+import { call } from "./asking.js";
+import { engineFor, fakeWith, shapeLine } from "./help.js";
 import { answer, comeOut, fileText, LINE, pass, paused, policyOnSensei, ready, record, send, shown, type Stage } from "./stage3.js";
 
 /** The starting shape: Triage, Build (changes the repository), Review (a person). It says nothing about `draft`. */
@@ -41,8 +49,8 @@ const drafts = (text: string): Record<string, boolean> =>
       .map((station) => [station.name, station.draft]),
   );
 /** Each step's policy as Genba sends it, by the step's id. */
-const policies = (text: string): Record<string, StepPolicy | undefined> =>
-  Object.fromEntries((compile(lineOf(text), { step_policy: true }).agents.at(-1)?.steps ?? []).map((step) => [step.id, step.policy]));
+const policies = (text: string, sensei: Partial<CompileFor> = {}): Record<string, StepPolicy | undefined> =>
+  Object.fromEntries((compile(lineOf(text), { step_policy: true, ...sensei }).agents.at(-1)?.steps ?? []).map((step) => [step.id, step.policy]));
 
 /** A second station that changes the repository, after Build. */
 const POLISH = "  - name: Polish\n    changes_repo: true\n    instructions: |\n      Tidy the change.\n";
@@ -53,13 +61,13 @@ describe("the draft of a file that does not say", () => {
   it("is ready for review when the station right after is a person", () => {
     expect(FILE).not.toContain("draft");
     expect(drafts(FILE)).toEqual({ Build: false });
-    expect(policies(FILE).build).toEqual({ draft: false, closes: "$input.issue.number", approve_before_push: true });
+    expect(policies(FILE).build).toEqual({ draft: false, closes: "$input.issue.number", title: "$input.issue.title", approve_before_push: true });
   });
 
   it("is a draft when no person looks at the change", () => {
     const alone = FILE.replace(REVIEW, "");
     expect(drafts(alone)).toEqual({ Build: true });
-    expect(policies(alone).build).toEqual({ draft: true, closes: "$input.issue.number" });
+    expect(policies(alone).build).toEqual({ draft: true, closes: "$input.issue.number", title: "$input.issue.title" });
   });
 
   it("is not made ready by a person before the station: such a file is refused, and a person after one station does nothing for the next", () => {
@@ -74,18 +82,18 @@ describe("the draft of a file that does not say", () => {
 
   it("is what the file says when it says: a draft beside a person, ready with nobody", () => {
     expect(drafts(written(FILE, true))).toEqual({ Build: true });
-    expect(policies(written(FILE, true)).build).toEqual({ draft: true, closes: "$input.issue.number", approve_before_push: true });
+    expect(policies(written(FILE, true)).build).toEqual({ draft: true, closes: "$input.issue.number", title: "$input.issue.title", approve_before_push: true });
     expect(drafts(written(FILE, false))).toEqual({ Build: false });
     const alone = written(FILE.replace(REVIEW, ""), false);
     expect(drafts(alone)).toEqual({ Build: false });
-    expect(policies(alone).build).toEqual({ draft: false, closes: "$input.issue.number" });
+    expect(policies(alone).build).toEqual({ draft: false, closes: "$input.issue.number", title: "$input.issue.title" });
   });
 
   it("stays a draft with two stations that change the repository: the first opens the pull request before the person after the last one looks", () => {
     // Polish works on Build's pull request and opens none, so what it would say of `draft` is not sent.
     expect(drafts(TWO)).toEqual({ Build: true, Polish: false });
     expect(policies(TWO)).toMatchObject({
-      build: { draft: true, closes: "$input.issue.number" },
+      build: { draft: true, closes: "$input.issue.number", title: "$input.issue.title" },
       polish: { pr: "$build.output.pr_number", approve_before_push: true },
     });
     expect(policies(TWO).build).not.toHaveProperty("approve_before_push");
@@ -99,11 +107,11 @@ describe("each level, from a file that says nothing about draft", () => {
   /** What Sensei is told for the station that opens the pull request, at each level. */
   const POLICY: Record<Level, StepPolicy> = {
     proposes: { approve_before_push: true },
-    asks: { draft: false, closes: "$input.issue.number", approve_before_push: true },
-    draft: { draft: true, closes: "$input.issue.number" },
-    opens: { draft: false, closes: "$input.issue.number" },
+    asks: { draft: false, closes: "$input.issue.number", title: "$input.issue.title", approve_before_push: true },
+    draft: { draft: true, closes: "$input.issue.number", title: "$input.issue.title" },
+    opens: { draft: false, closes: "$input.issue.number", title: "$input.issue.title" },
     // The top step changes only `may`: the line opens as its stations say, here with a person first.
-    merge: { draft: false, closes: "$input.issue.number", approve_before_push: true },
+    merge: { draft: false, closes: "$input.issue.number", title: "$input.issue.title", approve_before_push: true },
   };
 
   it.each(LEVELS)("is read back as %s, and compiles to that level's policy", (to) => {
@@ -167,7 +175,7 @@ describe("what opens on Sensei", () => {
 
   it("is a pull request ready for review once a person approved the change", async () => {
     const stage = await ready();
-    expect(policyOnSensei(stage.fake)).toEqual({ draft: false, closes: "$input.issue.number", approve_before_push: true });
+    expect(policyOnSensei(stage.fake)).toEqual({ draft: false, closes: "$input.issue.number", title: "$input.issue.title", approve_before_push: true });
     await comeOut(stage, 1);
     expect(pulls(stage)).toEqual([false]);
   });
@@ -175,14 +183,14 @@ describe("what opens on Sensei", () => {
   it("is a draft at the level that asks nobody, and ready again when the line is lowered to asks", async () => {
     const stage = await ready();
     await put(stage, "draft");
-    expect(policyOnSensei(stage.fake)).toEqual({ draft: true, closes: "$input.issue.number" });
+    expect(policyOnSensei(stage.fake)).toEqual({ draft: true, closes: "$input.issue.number", title: "$input.issue.title" });
     await send(stage, 1);
     expect(pulls(stage)).toEqual([true]);
 
     const plan = await planLevel(stage.engine, LINE, "asks");
     await changeLevel(stage.engine, LINE, { to: "asks", digest: plan.digest });
     expect(fileText(stage.engine)).not.toContain("draft");
-    expect(policyOnSensei(stage.fake)).toEqual({ draft: false, closes: "$input.issue.number", approve_before_push: true });
+    expect(policyOnSensei(stage.fake)).toEqual({ draft: false, closes: "$input.issue.number", title: "$input.issue.title", approve_before_push: true });
     await comeOut(stage, 2);
     expect(pulls(stage)).toEqual([true, false]);
   });
@@ -203,6 +211,10 @@ describe("a line that was turned on before Genba read a file so", () => {
   async function before(options: Parameters<typeof ready>[0] = {}): Promise<Stage> {
     const stage = await ready({ ...options, text: written(FILE, true) });
     const { engine } = stage;
+    // That Genba knew no `title`: the line is sent once more as it sent it.
+    engine.ctx.noTitle = true;
+    await turnOn(engine, LINE, (await planLine(engine, LINE)).digest);
+    engine.ctx.noTitle = false;
     engine.ctx.data.changeLine(LINE, (kept) => {
       const { reads: _reads, ...pushed } = kept.pushed!;
       return { pushed };
@@ -215,12 +227,15 @@ describe("a line that was turned on before Genba read a file so", () => {
     // What `test/golden/fix-it.json` held before this change: the starting shape, compiled with every pull request a draft.
     expect(digestsBefore(shapeLine().line, { step_policy: true }, undefined)).toContain("a7c84620078560c6");
     expect(compile(shapeLine().line, { step_policy: true }).digest).not.toBe("a7c84620078560c6");
-    // A Genba that reads as this one does sent what the file said.
-    expect(digestsBefore(shapeLine().line, { step_policy: true }, READS)).toEqual([]);
-    // Nothing moved for a file that says `draft`, or that has no person after the change.
-    expect(digestsBefore(lineOf(written(FILE, true)), { step_policy: true }, undefined)).toEqual([]);
-    expect(digestsBefore(lineOf(FILE.replace(REVIEW, "")), { step_policy: true }, undefined)).toEqual([]);
-    expect(digestsBefore(lineOf(TWO), { step_policy: true }, undefined)).toEqual([]);
+    // A Genba that reads as this one does sent what the file said: with the issue's title, or without it to a Sensei that refused it.
+    // The second is what `test/golden/fix-it.json` held before `title` was sent.
+    expect(digestsBefore(shapeLine().line, { step_policy: true }, READS)).toEqual(["f5e1ba37fa9c4d69"]);
+    // Only the title moved for a file that says `draft`, or that has no person after the change.
+    const untitled = (text: string): string[] => [compile(lineOf(text), { step_policy: true, title: false }).digest];
+    for (const text of [written(FILE, true), FILE.replace(REVIEW, ""), TWO]) {
+      expect(digestsBefore(lineOf(text), { step_policy: true }, undefined)).toEqual(untitled(text));
+      expect(untitled(text)).not.toContain(compile(lineOf(text), { step_policy: true }).digest);
+    }
   });
 
   it("is sent again by Genba on its next round, with nobody doing anything, and its next pull request opens ready", async () => {
@@ -231,7 +246,7 @@ describe("a line that was turned on before Genba read a file so", () => {
     expect(record(engine).pushed?.digest).not.toBe(engine.ctx.line(LINE)?.compiled?.digest);
 
     await engine.watcher.round();
-    expect(policyOnSensei(fake)).toEqual({ draft: false, closes: "$input.issue.number", approve_before_push: true });
+    expect(policyOnSensei(fake)).toEqual({ draft: false, closes: "$input.issue.number", title: "$input.issue.title", approve_before_push: true });
     expect(record(engine).pushed).toMatchObject({ digest: engine.ctx.line(LINE)?.compiled?.digest, reads: READS });
     expect(record(engine)).toMatchObject({ on: true, level: "asks" });
     expect(shown(engine).sync.state).toBe("in_sync");
@@ -242,6 +257,8 @@ describe("a line that was turned on before Genba read a file so", () => {
 
     await comeOut(stage, 1);
     expect([...fake.world.pulls.values()].map((pull) => pull.draft)).toEqual([false]);
+    // And it is called what the issue is called.
+    expect([...fake.world.pulls.values()].map((pull) => pull.title)).toEqual(["Issue 1"]);
 
     // It is done once: later rounds send nothing.
     const versions = { ...record(engine).pushed?.agents };
@@ -295,6 +312,210 @@ describe("a line that was turned on before Genba read a file so", () => {
     expect(shown(engine).sync.state).toBe("file_changed");
     await turnOn(engine, LINE, (await planLine(engine, LINE)).digest);
     expect(policyOnSensei(fake)).toMatchObject({ draft: false });
+  });
+});
+
+describe("the title of the pull request", () => {
+  const OLD = { fake: { parts: { title_policy: false } } };
+  const titles = (stage: Stage): (string | null)[] => [...stage.fake.world.pulls.values()].map((pull) => pull.title);
+  const saves = (fake: FakeSensei, from: number): number => fake.seen.slice(from).filter((one) => one.startsWith("PUT /v1/agents/")).length;
+  const notes = (engine: Engine): string[] => engine.ctx.data.history(LINE).map((entry) => entry.what);
+  /** The same folder and the same Sensei, in a Genba that was started again. */
+  async function again(stage: Stage): Promise<Stage> {
+    const engine = engineFor(stage.fake, { dir: stage.engine.ctx.dir, home: stage.engine.ctx.home });
+    await engine.connect();
+    return { fake: stage.fake, engine };
+  }
+
+  it("is the issue's title for the station that opens it on a line that takes an issue, and for no other", () => {
+    expect(policies(FILE).build).toMatchObject({ closes: "$input.issue.number", title: "$input.issue.title" });
+    // A station that works on the pull request another one opened names nothing.
+    expect(policies(TWO).polish).not.toHaveProperty("title");
+    // A line that only proposes opens nothing.
+    expect(policies(levelText(FILE, "proposes")).build).toEqual({ approve_before_push: true });
+    // A line that starts on a schedule has no issue to take a title from.
+    const scheduled = compile(shapeLine({ starts_when: { schedule: "every weekday at 09:00" } }).line, { step_policy: true });
+    expect(scheduled.takes_issue).toBe(false);
+    for (const step of scheduled.agents.at(-1)?.steps ?? []) expect(step.policy ?? {}).not.toHaveProperty("title");
+    // For a Sensei that refuses the key the line is what it was before there was one.
+    expect(policies(FILE, { title: false }).build).toEqual({ draft: false, closes: "$input.issue.number", approve_before_push: true });
+  });
+
+  it("is what the issue is called on a Sensei that knows the key: by its label and by hand", async () => {
+    const stage = await ready();
+    const { engine, fake } = stage;
+    expect(engine.ctx.noTitle).toBe(false);
+    expect(policyOnSensei(fake)).toMatchObject({ title: "$input.issue.title" });
+    await comeOut(stage, 1);
+    // By hand: Genba reads the issue from Sensei and hands it on whole, as a label does.
+    await sendItem(engine, LINE, 2);
+    await pass(stage);
+    const second = engine.ctx.store.all().find((one) => one.number === 2) as Item;
+    await answer(stage, second, "approve");
+    expect(titles(stage)).toEqual(["Issue 1", "Issue 2"]);
+    expect([...fake.world.pulls.values()].map((pull) => pull.closes)).toEqual([1, 2]);
+  });
+
+  it("is one line of at most 250 characters, whatever the issue's title holds", async () => {
+    const fake = fakeWith({}, 0);
+    fake.issue("acme/app", { number: 7, title: `  Fix\nthe   login\tpage ${"x".repeat(300)}`, body: "It is broken." });
+    const stage = await ready({ use: fake });
+    await comeOut(stage, 7);
+    const [title] = titles(stage) as string[];
+    expect(title.startsWith("Fix the login page xxx")).toBe(true);
+    expect(title).toHaveLength(250);
+    expect(title.endsWith("x…")).toBe(true);
+  });
+
+  it("is left to Sensei where the issue was not read: a Sensei with no way into the repository hands on a number only", async () => {
+    const stage = await ready({ fake: { parts: { sources: false, rules: false } } });
+    const { engine, fake } = stage;
+    expect(policyOnSensei(fake)).toMatchObject({ title: "$input.issue.title" });
+    await sendItem(engine, LINE, 3);
+    await pass(stage);
+    const item = engine.ctx.store.all().find((one) => one.number === 3) as Item;
+    expect(fake.world.runs.get(item.id)?.run.input).toEqual({ issue: { number: 3, url: "https://github.com/acme/app/issues/3" } });
+    await answer(stage, item, "approve");
+    // The title comes to nothing, so the key is left out and the run goes on: the pull request opens as it did before.
+    expect(engine.ctx.store.get(item.id)).toMatchObject({ state: "out" });
+    expect(titles(stage)).toEqual([null]);
+    expect([...fake.world.pulls.values()].map((pull) => pull.closes)).toEqual([3]);
+  });
+
+  it("is refused by a Sensei from before the key, in the words Genba tells it by", async () => {
+    const fake = fakeWith(OLD.fake, 1);
+    const definition = { agent: "a-line", input: { "issue?": "object" }, steps: [{ id: "one", agent: "nobody-saved", policy: { closes: "$input.issue.number", title: "$input.issue.title" } }] };
+    expect(call(fake, "PUT", "/v1/agents/a-line", { definition })).toMatchObject({
+      status: 400,
+      code: "invalid_definition",
+      body: { error: { message: "steps[0].policy: unknown key 'title'. Known: draft, closes, branch, pr, approve_before_push, open_pr, asks" } },
+    });
+    // The same definition is taken once Sensei has the key, as far as the key goes.
+    fake.world.parts.title_policy = true;
+    expect(call(fake, "POST", "/v1/agents/check", { definition }).body).toMatchObject({ ok: false, error: expect.stringMatching(/no saved agent called 'nobody-saved'/) });
+  });
+
+  it("works on a Sensei that refuses the key: the line is sent without it, turned on, and its pull request opens", async () => {
+    const fake = fakeWith(OLD.fake, 40);
+    const stage = await ready({ use: fake });
+    const { engine } = stage;
+    // Sensei refused the line once, for the key. Genba sent it again without, and remembers.
+    expect(engine.ctx.noTitle).toBe(true);
+    expect(saves(fake, 0)).toBe(6);
+    expect(policyOnSensei(fake)).toEqual({ draft: false, closes: "$input.issue.number", approve_before_push: true });
+    // The refused save made no version, and the line is as Genba compiles it for this Sensei.
+    expect(fake.world.agents.get("genba-issues-to-prs")?.versions).toHaveLength(1);
+    expect(record(engine)).toMatchObject({ on: true, pushed: { digest: engine.ctx.line(LINE)?.compiled?.digest, reads: READS } });
+    expect(engine.ctx.line(LINE)?.compiled?.digest).toBe(compile(lineOf(FILE), { step_policy: true, title: false }).digest);
+    // Nothing of it is shown: the line is in step, and its plan has nothing to send.
+    expect(shown(engine).sync).toMatchObject({ state: "in_sync", sentence: "Sensei has this line as the file says it." });
+    expect((await planLine(engine, LINE)).summary).toBe("Sensei already has this line as the file says it. Turning it on changes nothing there.");
+    expect(notes(engine)).toEqual(["turned_on"]);
+
+    await comeOut(stage, 1);
+    expect([...fake.world.pulls.values()]).toMatchObject([{ draft: false, closes: 1, title: null }]);
+    expect(itemDetail(engine.ctx, engine.ctx.store.all().find((one) => one.number === 1) as Item)).toMatchObject({ state: "out", pull_request: { state: "open", draft: false } });
+
+    // What it learned holds while the server runs: the next thing sent is not refused first.
+    const from = fake.seen.length;
+    const plan = await planLevel(engine, LINE, "draft");
+    expect(JSON.stringify(plan.steps)).not.toContain("title");
+    await engine.watcher.round();
+    await turnOn(engine, LINE, (await planLine(engine, LINE)).digest);
+    expect(saves(fake, from)).toBe(3);
+  });
+
+  it("works for a change of level after Genba was started again on such a Sensei, and for a try as the first thing sent", async () => {
+    const first = await ready({ ...OLD, text: levelText(FILE, "opens") });
+    // Started again, Genba makes its first round, as a server does before anyone can press anything.
+    const lowered = await again(first);
+    await lowered.engine.watcher.round();
+    const plan = await planLevel(lowered.engine, LINE, "asks");
+    expect(JSON.stringify(plan.steps)).not.toContain("title");
+    await changeLevel(lowered.engine, LINE, { to: "asks", digest: plan.digest });
+    expect(lowered.engine.ctx.noTitle).toBe(true);
+    expect(policyOnSensei(first.fake)).toEqual({ draft: false, closes: "$input.issue.number", approve_before_push: true });
+    expect(shown(lowered.engine).sync.state).toBe("in_sync");
+    expect(record(lowered.engine).level).toBe("asks");
+
+    // A line that is off, tried before it was ever turned on.
+    const fake = fakeWith(OLD.fake, 3);
+    const engine = engineFor(fake);
+    await engine.connect();
+    engine.ctx.folder.write(LINE, FILE);
+    const tried = await tryLine(engine, LINE, { items: [2] });
+    expect(tried.try_id).not.toBeNull();
+    expect(engine.ctx.noTitle).toBe(true);
+    expect(policyOnSensei(fake)).not.toHaveProperty("title");
+  });
+
+  it("sends nothing and says nothing when Genba is started again on such a Sensei", async () => {
+    const first = await ready(OLD);
+    const versions = { ...record(first.engine).pushed?.agents };
+    const stage = await again(first);
+    const { engine, fake } = stage;
+    // Until it has asked, Genba compiles the line with the key.
+    expect(engine.ctx.noTitle).toBe(false);
+    await engine.watcher.round();
+    expect(engine.ctx.noTitle).toBe(true);
+    expect(record(engine).pushed?.agents).toEqual(versions);
+    expect(fake.world.agents.get("genba-issues-to-prs")?.versions).toHaveLength(1);
+    expect(shown(engine).sync.state).toBe("in_sync");
+    expect(notes(engine)).toEqual(["turned_on"]);
+    expect(paused(fake)).toBe(false);
+    // Later rounds ask nothing more.
+    const from = fake.seen.length;
+    await engine.watcher.round();
+    expect(saves(fake, from)).toBe(0);
+  });
+
+  it("gives a line that is on the issue's title once Sensei has the key and Genba is started again, with nobody doing anything", async () => {
+    const first = await ready(OLD);
+    await comeOut(first, 1);
+    expect(titles(first)).toEqual([null]);
+    // Sensei is updated. The Genba that runs keeps what it learned: it does not ask at every round.
+    first.fake.world.parts.title_policy = true;
+    await first.engine.watcher.round();
+    expect(policyOnSensei(first.fake)).not.toHaveProperty("title");
+
+    const stage = await again(first);
+    await stage.engine.watcher.round();
+    expect(stage.engine.ctx.noTitle).toBe(false);
+    expect(policyOnSensei(stage.fake)).toEqual({ draft: false, closes: "$input.issue.number", title: "$input.issue.title", approve_before_push: true });
+    expect(shown(stage.engine).sync.state).toBe("in_sync");
+    expect(notes(stage.engine)).toContain("reread");
+    await comeOut(stage, 2);
+    expect(titles(stage)).toEqual([null, "Issue 2"]);
+  });
+
+  it("leaves a line alone whose file a person changed, whatever Sensei knows of a title", async () => {
+    const first = await ready(OLD);
+    first.fake.world.parts.title_policy = true;
+    saveFile(first.engine, LINE, written(FILE, true));
+    const stage = await again(first);
+    await stage.engine.watcher.round();
+    expect(policyOnSensei(stage.fake)).toEqual({ draft: false, closes: "$input.issue.number", approve_before_push: true });
+    expect(shown(stage.engine).sync.state).toBe("file_changed");
+    expect(notes(stage.engine)).not.toContain("reread");
+  });
+
+  it("does not take another refusal of Sensei's for this one: it is said as it was", async () => {
+    const fake = fakeWith({}, 1);
+    const refusing: FetchLike = async (url, init) => {
+      if (init.method === "PUT" && new URL(url).pathname === "/v1/agents/genba-issues-to-prs") {
+        return { status: 400, body: null, text: async () => JSON.stringify({ error: { code: "invalid_definition", message: "steps[1].policy: unknown key 'closes'. Known: draft, title" } }) };
+      }
+      return fake.fetch(url, init);
+    };
+    const engine = engineFor(fake, { fetch: refusing });
+    await engine.connect();
+    engine.ctx.folder.write(LINE, FILE);
+    const from = fake.seen.length;
+    await expect(turnOn(engine, LINE, (await planLine(engine, LINE)).digest)).rejects.toThrow(/unknown key 'closes'/);
+    expect(engine.ctx.noTitle).toBe(false);
+    expect(record(engine).on).toBeFalsy();
+    // The two stations were saved once, and the line was not tried a second time.
+    expect(saves(fake, from)).toBe(2);
   });
 });
 

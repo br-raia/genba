@@ -125,6 +125,8 @@ export class Engine {
    */
   async connect(): Promise<void> {
     const ctx = this.ctx;
+    // It may be another Sensei now, or the same one with more keys: it is asked again.
+    ctx.noTitle = false;
     if (ctx.demo) {
       if (this.#signedOut) {
         // The demo of the first run: nobody is signed in until a made-up key is given.

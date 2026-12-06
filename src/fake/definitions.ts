@@ -20,6 +20,7 @@ const STEP_KEYS = ["id", "agent", "input", "when", "for_each", "parallel"];
 const POLICY_KEYS: Record<string, "boolean" | "number" | "string"> = {
   draft: "boolean",
   closes: "number",
+  title: "string",
   branch: "string",
   pr: "number",
   approve_before_push: "boolean",
@@ -36,6 +37,8 @@ export interface CheckFor {
   stepPolicy: boolean;
   /** Whether `asks` is a key of a step's policy. */
   asks: boolean;
+  /** Whether `title` is a key of a step's policy. Left out: it is. */
+  title?: boolean;
   /** Why a person cannot be asked: not of this account (or removed), or of a role that answers nothing. Null: they can. */
   cannotAnswer?: (id: string) => "no_person" | "cannot_answer" | null;
 }
@@ -179,7 +182,7 @@ export function check(
 /** What is wrong with a step's policy as it is written, before anything it names is looked up. Null: nothing. */
 function policyWritten(policy: unknown, at: string, sensei: CheckFor): string | null {
   if (typeof policy !== "object" || policy === null || Array.isArray(policy)) return `${at}: policy is a mapping such as { draft: true, closes: $input.issue }`;
-  const keys = [...Object.keys(POLICY_KEYS), ...(sensei.asks ? ["asks"] : [])];
+  const keys = [...Object.keys(POLICY_KEYS).filter((key) => key !== "title" || sensei.title !== false), ...(sensei.asks ? ["asks"] : [])];
   const unknown = Object.keys(policy)
     .filter((key) => !keys.includes(key))
     .sort()[0];
@@ -201,6 +204,8 @@ export function policyProblem(key: string, value: unknown): string | null {
   if (key === "branch") {
     return typeof value === "string" && /^[A-Za-z0-9._/-]{1,200}$/.test(value) ? null : "branch did not resolve to a branch name.";
   }
+  // Anyone's text, such as an issue's title: nothing in it is refused.
+  if (key === "title") return typeof value === "string" ? null : "title is text, such as Fix the login page.";
   // Written out and checked when the definition was saved: nothing is left to resolve.
   if (key === "asks") return isPersonId(value) ? null : ASKS_IS;
   return typeof value === "boolean" ? null : `${key} did not resolve to true or false.`;
