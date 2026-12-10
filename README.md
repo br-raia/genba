@@ -27,12 +27,10 @@ A first line goes from nothing to its first pull request in six steps, and Home 
 
 ## Try it
 
-Genba needs Node 20 or newer. It is not on npm yet, so build it from this repository:
+Genba needs Node 20 or newer.
 
 ```
-npm install
-npm run build
-node dist/cli/main.js --demo
+npx @senselab-ai/genba --demo
 ```
 
 `--demo` shows four made-up lines. It needs no Sensei key and nothing leaves your machine. `--demo=many` shows seventeen lines. `--demo=first` shows the first run: signing in, starting a line, trying it on a few issues and turning it on. `--demo=team` shows Genba on a server, with made-up people to sign in as.
@@ -40,10 +38,12 @@ node dist/cli/main.js --demo
 To run it on your own work, start it in a folder that holds your lines, without `--demo`:
 
 ```
-node dist/cli/main.js --dir path/to/your/folder
+npx @senselab-ai/genba --dir path/to/your/folder
 ```
 
 Genba signs in the way the `sensei` command does. It reads `SENSEI_API_KEY`, or the key that `sensei login` saved. It listens on your machine only (`127.0.0.1`), and prints its address when it starts.
+
+`npm install -g @senselab-ai/genba` installs it for good, as the command `genba`:
 
 ```
 genba                      start Genba here and open it in the browser
@@ -195,6 +195,7 @@ Genba records what is done in it (a line turned on, a question answered, a page 
 ## Working on Genba
 
 ```
+npm install        once, after cloning this repository
 npm run dev        the engine as a demo, and the pages with live reload
 npm test           the tests, against a fake Sensei, with no network
 npm run typecheck
@@ -204,7 +205,7 @@ npm run e2e        walks the demo in a real browser, from the first run to the s
 npm run shots      saves a picture of every page at 1280x800 and at 1024x640
 ```
 
-`npm run dev` serves the pages at `http://127.0.0.1:4748` and the engine at `http://127.0.0.1:4747`.
+`npm run dev` serves the pages at `http://127.0.0.1:4748` and the engine at `http://127.0.0.1:4747`. After `npm run build`, `node dist/cli/main.js` is the `genba` command as built from your checkout, so `node dist/cli/main.js --demo` runs it.
 
 `npm run e2e` and `npm run shots` build first, then start the demo themselves in an empty temporary home folder, so they read no Sensei key and reach no Sensei. They use the Chromium that Playwright keeps on your machine (`npx playwright install chromium` gets it once). The pictures go to `/tmp/genba/shots`. `node scripts/shots-sentence.mjs` does the same for a line drafted from a sentence, and walks that page as it goes.
 
@@ -217,6 +218,37 @@ npm run shots      saves a picture of every page at 1280x800 and at 1024x640
 - [The API between the pages and the engine](docs/internal-api.md)
 - [Usage events](docs/telemetry.md)
 - [The mock screens](design/), drawn by `design/build.cjs` (`node design/build.cjs` writes the pages; open any `.html` file)
+
+## Contributing
+
+Changes are welcome: a bug fixed, a page made clearer, a new kind of step, a better sentence.
+
+You need no Sensei account to work on Genba. The tests and the demo run against a made-up Sensei inside Genba, with no key and no network.
+
+1. For a small fix, go straight to a pull request. For anything larger, open an issue first and say what you want to change and why, so that nobody builds what will not be taken.
+2. Fork the repository and make a branch from `main`.
+3. Make the change together with its tests. `npm run dev` shows it as you work, and "Working on Genba" above has the other commands.
+4. Run what the checks run, and see them pass:
+
+```
+npm run typecheck
+npm run lint
+npm test
+npm run build
+```
+
+5. If you changed a page, run `npm run e2e` as well. It walks the demo in a real browser.
+6. Open a pull request against `main`. Say what changes and why. For a change to a page, add a picture of it before and after. Keep it to one change, which is read sooner than three in one.
+
+The same checks run on every pull request, on Node 20 and Node 22. On your first pull request they wait until a maintainer lets them run. A maintainer reads the pull request and merges it once the checks pass.
+
+A few things a pull request is held to:
+
+- **The words.** Every page says at the top what is happening, what it means, and the one next thing to do. Sentences are short and plain. [docs/first-use.md](docs/first-use.md) has the words Genba uses and the ones it does not.
+- **The documents.** A change to what the engine answers the pages goes into [docs/internal-api.md](docs/internal-api.md), and a new usage event into [docs/telemetry.md](docs/telemetry.md). The tests fail when either is left out.
+- **Nothing real.** No Sensei key, and no text from a private issue or repository, in a test, a picture, an issue or a pull request. The tests use made-up keys and made-up people.
+
+What you contribute is under the Apache 2.0 licence, like the rest of Genba.
 
 ## Licence
 
