@@ -135,7 +135,7 @@ The status is 422.
 | 403 | The request is not from Genba's own page. On a server also: the person's level is too low. | `wrong_host`, `other_site`, `no_token`, `level_too_low`, `role_cannot_start` |
 | 404 | Genba has nothing of that name. | `not_found`, `not_on_a_server`, `not_a_server` |
 | 405 | The address does not take that kind of request. | `not_allowed` |
-| 409 | Not now: something else must happen first. | `not_signed_in`, `demo`, `plan_changed`, `cannot_turn_on`, `line_is_on`, `line_is_off`, `line_is_paused`, `line_is_full`, `line_changed`, `limit_reached`, `may_not_start`, `no_file`, `no_sources`, `not_on_sensei`, `nothing_to_try_on`, `try_not_started`, `already_known`, `no_merge`, `line_may_not_merge`, the codes of a merge Sensei refused (see `POST /api/items/:id/merge`), `off_by_environment`, `kept_in_git`, `not_in_git`, `admin_stays`, `already_sees`, `draft_working`, `cannot_ask` |
+| 409 | Not now: something else must happen first. | `not_signed_in`, `demo`, `plan_changed`, `cannot_turn_on`, `line_is_on`, `line_is_off`, `line_elsewhere`, `line_is_paused`, `line_is_full`, `line_changed`, `limit_reached`, `may_not_start`, `no_file`, `no_sources`, `not_on_sensei`, `nothing_to_try_on`, `try_not_started`, `already_known`, `no_merge`, `line_may_not_merge`, the codes of a merge Sensei refused (see `POST /api/items/:id/merge`), `off_by_environment`, `kept_in_git`, `not_in_git`, `admin_stays`, `already_sees`, `draft_working`, `cannot_ask` |
 | 413 | The body is too large. | `too_large` |
 | 415 | A write that is not JSON. | `not_json` |
 | 422 | The line's file has problems. | `line_has_problems` |
@@ -709,7 +709,9 @@ The path of a line from being made to its first pull request: made, tried, turne
 
 `path` is the whole path of the line in setup that moved last, or of the line named with `line`. It is `null` when no line is in setup. With no line at all it is the path at its first step. `others` lists up to three more lines in setup, one row each, and `more` counts the rest. A line leaves the path a day after its first pull request, or when nothing moved on it for fourteen days. With `line` the path of that line is given wherever it is, and an id that is not a line is answered with 404.
 
-`at` is where the line is: `no_line`, `problems`, `made`, `trying`, `tried`, `tried_none`, `on`, `held`, `working`, `waiting`, `waiting_other`, `stopped` or `done`. `headline` says it in one sentence and `means` says what it means, and what happens by itself when there is nothing to do. `action` is the one thing to do, with what pressing it does in `does`. It is `null` when there is nothing to do. `do` is `go` (follow `to`) or `turn_on` (show the plan of turning the line on, and go to `to` once it is on: the setup for a line that is new, the line's own page for one that was on before). `needs` is the level a person needs for it. `second` is a smaller way on. `to` names a page: `setup` with a line or `null`, `try`, `item`, `line`, `needs_you`, or `url` with an address outside Genba.
+`at` is where the line is: `no_line`, `problems`, `elsewhere`, `made`, `trying`, `tried`, `tried_none`, `on`, `held`, `working`, `waiting`, `waiting_other`, `stopped` or `done`. `headline` says it in one sentence and `means` says what it means, and what happens by itself when there is nothing to do. `action` is the one thing to do, with what pressing it does in `does`. It is `null` when there is nothing to do. `do` is `go` (follow `to`) or `turn_on` (show the plan of turning the line on, and go to `to` once it is on: the setup for a line that is new, the line's own page for one that was on before). `needs` is the level a person needs for it. `second` is a smaller way on. `to` names a page: `setup` with a line or `null`, `try`, `item`, `line`, `needs_you`, or `url` with an address outside Genba.
+
+`elsewhere` is a line whose name Sensei already has and this Genba did not send: another Genba sent it, or the data folder here is new. It may be on and working there. Genba does nothing to it until a person takes it over, which is turning it on from here: its action is `turn_on` with the label "Take it over". A try of it is refused with 409 `line_elsewhere`, because a try saves the line's steps on Sensei under its name. What Sensei's line did is not said as steps this line took. A line made here never gets into this place: it is given a name Sensei does not have yet.
 
 A step is `done`, `now`, `ahead` or `skipped`. A step that is done says what came of it in `said`, and `to` leads to its result. `next` is one short line for the strip under the top bar. `item` is the issue the path is about now, `pull` the first pull request once it is open, and `after` says how to use the line once the path is complete. `key` names the place, so a browser can remember that a person hid it.
 
@@ -2291,7 +2293,9 @@ GET /api/tries?line=issues-to-prs
 
 A try as its page says it. `headline` is the verdict in one sentence and `means` what it means. `did_not` says what a try did not do, once it is done: nothing changed on GitHub. `usual` says how long a try takes, while it runs. `next` is the one next step, with what pressing it does, in the shape `GET /api/path` gives an action. It is `null` while the try runs. `line_on` says whether the line is on by now.
 
-Each station has `said`, what became of the tried issues at it, and `got_through`, how many passed it. The step where a person decides is never reached in a try. Each issue has `steps`, one for each step of the line with its state in `words`. While it is worked on, `doing` is what its step says it is doing and `step_since` when that step began. Once it ended, `did` is what the step that made the change says it did, `why` the reason it was stopped or failed, and `checked` the proof from the step that made the change, else from the step it ended at.
+Each station has `said`, what became of the tried issues at it, and `got_through`, how many passed it. The step where a person decides is never reached in a try. Each issue has `steps`, one for each step of the line with its state in `words`. While it is worked on, `doing` is what its step says it is doing and `step_since` when that step began. Once it ended, `did` is what the step that made the change says it did, `why` the reason it was stopped or failed, and `checked` the proof from the step that made the change, else from the step it ended at. For a change it is the sentence Sensei says about its check, when a test shows that the new code works. When the check only shows that the tests that were there still pass, `checked` is `null` and `unproven` has Sensei's sentence instead, so a page can show it as what Sensei is not sure of and not as proof.
+
+Genba keeps what the steps of an ended issue said for the newest few issues, and not across a restart. An ended issue of the try whose steps Genba does not hold is read from Sensei before this is answered, so a try opened a day later says the same as when it ended. That is five reads at most, once. When Sensei cannot be read, the answer has what Genba knows: how each issue ended, with `did`, `checked` and `unproven` null.
 
 While the try works:
 
@@ -2348,6 +2352,7 @@ GET /api/tries/b4d04f2e-1094-4fbf-b649-798ac4e730b8
       "station": "triage",
       "change": null,
       "checked": null,
+      "unproven": null,
       "doing": "Reading the issue",
       "step_since": "2026-12-06T01:56:34.772Z",
       "did": null,
@@ -2411,7 +2416,8 @@ GET /api/tries/b4d04f2e-1094-4fbf-b649-798ac4e730b8
         "removed": 9,
         "branch": null
       },
-      "checked": "222 tests pass",
+      "checked": "222 existing tests pass. 1 new test passes, and fails without the change.",
+      "unproven": null,
       "doing": null,
       "step_since": null,
       "did": "Changed the one place the issue names, and added a test for it.",
@@ -2432,6 +2438,7 @@ GET /api/tries/b4d04f2e-1094-4fbf-b649-798ac4e730b8
       "station": "triage",
       "change": null,
       "checked": null,
+      "unproven": null,
       "doing": null,
       "step_since": null,
       "did": null,
@@ -2612,7 +2619,7 @@ GET /api/items?state=needs_person&limit=1
 
 ### GET /api/items/:id
 
-One item. `stations` has one entry for each station of the line, in order. `question` is set while the item waits for a person, and each of its `choices` says what it does in `does`. `can` says which actions the item takes now.
+One item. `stations` has one entry for each station of the line, in order. A station's `evidence` is what it checked and `not_sure` what it is not sure of. For a station that changed the repository these come from the check Sensei made of the change: its sentence is the first of `evidence` when a test shows that the new code works, and the first of `not_sure` when the tests that were there pass and nothing checks the new code. When the check did not hold, `why` says so with Sensei's sentence, and so does the `why` of the question a person is asked. `question` is set while the item waits for a person, and each of its `choices` says what it does in `does`. `can` says which actions the item takes now.
 
 `headline` says where the item stands in one sentence, `means` what that means, and `after` what happens next or what is left to do (`null` when nothing is). They are written for whoever asks: someone who may only see is not told they can answer. `try_id` is the try an item of a try belongs to, and `null` for the line's own work. `station` is the step the item is at. For an item that is worked on between two steps it is the next one, so the sentence and the list of stations agree. The examples below that are about merging leave these four out.
 
@@ -4062,8 +4069,10 @@ GET /api/sources/00000000-0000-4000-8000-000000000001/shape
 ```
 
 ```json
-{"labels": [{"name": "bug", "color": "d73a4a"}, {"name": "genba", "color": "6d5df6"}], "columns": [], "assignees": []}
+{"labels": [{"name": "bug", "color": "d73a4a"}, {"name": "genba", "color": "6d5df6"}], "starts": [{"label": "genba", "by": "Issues to pull requests"}], "columns": [], "assignees": []}
 ```
+
+`starts` has the labels of this repository that already start a line on Sensei, each with the name of what it starts, as Genba read them last. Sensei lets one label start one line in a repository, so the setup says it of a label before the line is saved.
 
 ### GET /api/sources/:id/items
 

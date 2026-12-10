@@ -242,6 +242,35 @@ const ACTION: Choice[] = [
   { decision: "reject", label: "Do not let it", key: "R", needs_text: false, does: "The step does not do it." },
 ];
 
+/** What Sensei says of the check of a change, on the run that made it. */
+interface Check {
+  /** The check did not hold: tests fail with the change, or the check could not be made. */
+  failed: boolean;
+  /** Sensei's own sentence about the check: what ran, and what it showed. */
+  said: string | null;
+  /** The tests that were there pass, and nothing checks the new code. */
+  unproven: boolean;
+}
+
+/**
+ * Sensei puts the check of a change in `verification`: its `status`
+ * (`verified`, `failed` or `unverified`), a sentence, and for a verified
+ * change how far that goes (`level`). A run that changed nothing has none.
+ */
+function checkOf(result: Run["result"]): Check | null {
+  const check = result?.verification as { ok?: unknown; status?: unknown; summary?: unknown; level?: unknown } | null | undefined;
+  if (typeof check !== "object" || check === null) return null;
+  return {
+    failed: check.ok === false || check.status === "failed" || check.status === "unverified",
+    said: cut(check.summary, 300),
+    unproven: check.level === "existing_only",
+  };
+}
+
+const NOT_PASSED = "The change did not pass its check.";
+/** That the check did not hold, with what Sensei said of it. */
+const notPassed = (check: Check | null): string => (check?.said ? `${NOT_PASSED} ${check.said}` : NOT_PASSED);
+
 function question(child: Run, station: string | null, since: string | null): Question | null {
   if (child.status !== "waiting") return null;
   if (child.waiting_for === "ask") {
@@ -257,12 +286,12 @@ function question(child: Run, station: string | null, since: string | null): Que
     };
   }
   if (child.waiting_for !== "approval") return null;
-  const failed = (child.result?.verification as { ok?: unknown } | undefined)?.ok === false;
+  const check = checkOf(child.result);
   const onPull = typeof child.policy?.pr === "number";
   return {
     kind: "approval",
     text: onPull ? "Add this change to the pull request?" : "Open the pull request?",
-    why: failed ? "The change did not pass its check." : null,
+    why: check?.failed ? notPassed(check) : null,
     action: null,
     station,
     since,
@@ -444,6 +473,9 @@ export function detail(run: Run, stations: StationRef[], now: Date, events: Map<
     view.summary = cut(child.result?.summary, 600);
     view.evidence = texts(child.result?.evidence);
     view.not_sure = texts(child.result?.not_sure);
+    // The check of a change is its proof. One that only shows the old tests still pass is said as what it is: not sure of the new code.
+    const check = checkOf(child.result);
+    if (check?.said && !check.failed) (check.unproven ? view.not_sure : view.evidence).unshift(check.said);
     // A run that was cancelled ends at once. Its step is told to stop and says so a moment later, when nothing is read any more: it is not working.
     const stopped = run.status === "cancelled" && !isFinished(child);
     view.state = stopped ? "cancelled" : (STATE[child.status] ?? "ahead");
@@ -458,10 +490,14 @@ export function detail(run: Run, stations: StationRef[], now: Date, events: Map<
       view.why = cut(output.why, 300);
       why = view.why;
     } else if (child.status === "unverified") {
-      view.why = "The change did not pass its check.";
+      view.why = notPassed(check);
       why = view.why;
+    } else if (approval && check?.failed) {
+      // It waits for a person although its check did not hold: the step says so, as the question does.
+      view.why = notPassed(check);
     } else if (child.status === "failed") {
-      view.why = cut(child.error, 300);
+      // A change whose own tests fail ends as failed with no error: the check says why.
+      view.why = cut(child.error, 300) ?? (check?.failed ? notPassed(check) : null);
       why = view.why;
     }
     const size = changeOf(child);

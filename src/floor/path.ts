@@ -11,7 +11,7 @@ import type { GoTo, HomeWork, PathAction, PathResponse, PathRow, PathStep, PathV
 import type { TryRecord } from "../data/state.js";
 import type { Context, KnownLine } from "../engine/context.js";
 import { draftLeft, stepNow, tryOf } from "./items.js";
-import { count, pausedOf, sourceOf } from "./lines.js";
+import { count, elsewhere, pausedOf, sourceOf } from "./lines.js";
 import { mayAnswer, waitsView, whoWord } from "./people.js";
 import { cut, DRAFT_LEFT, pullRequestView } from "./read.js";
 import { brief, type Item } from "./store.js";
@@ -44,6 +44,8 @@ export function workOf(ctx: Context, item: Item, line: KnownLine | undefined = c
 interface Way {
   line: KnownLine;
   on: boolean;
+  /** Sensei has a line of this name that this Genba did not send. What that line did is not this one's way. */
+  elsewhere: boolean;
   attempt: TryRecord | undefined;
   tally: TryTally | null;
   live: Item[];
@@ -60,17 +62,19 @@ interface Way {
 function wayOf(ctx: Context, line: KnownLine): Way {
   const store = ctx.store;
   const opens = line.stations.some((station) => station.kind === "repo");
-  const live = store.live(line.id).flatMap((id) => store.get(id) ?? []);
-  const ended = store.recent(line.id);
-  const totals = store.totals(line.id);
+  // Sensei's line of this name has its own issues. Until it is taken over they are not steps this line took from here.
+  const there = elsewhere(ctx, line);
+  const live = there ? [] : store.live(line.id).flatMap((id) => store.get(id) ?? []);
+  const ended = there ? [] : store.recent(line.id);
+  const totals = there ? { prs: 0, out: 0 } : store.totals(line.id);
   const got = (item: Item): boolean => (opens ? item.pr_url !== null : item.state === "out");
   const results = ended.filter(got);
   const result = (opens ? totals.prs : totals.out) > 0 || results.length > 0;
   // The first result is only known when Genba holds every one of them.
   const first = results.length >= (opens ? totals.prs : totals.out) ? results.at(-1) : undefined;
-  const attempt = lastTry(ctx, line.id);
+  const attempt = there ? undefined : lastTry(ctx, line.id);
   const moved = [line.record.pushed?.at ?? "", attempt?.at ?? "", store.newest(line.id), ...ended.slice(0, 1).map((item) => item.finished_at ?? "")].sort().at(-1) ?? "";
-  return { line, on: line.record.pushed !== null && line.record.on, attempt, tally: attempt ? tryTally(ctx, attempt) : null, live, ended, result, first, moved };
+  return { line, on: line.record.pushed !== null && line.record.on, elsewhere: there, attempt, tally: attempt ? tryTally(ctx, attempt) : null, live, ended, result, first, moved };
 }
 
 /** Whether the path still has something to say about a line. */
@@ -78,6 +82,8 @@ function inSetup(ctx: Context, way: Way): boolean {
   const now = ctx.now().getTime();
   if (way.result) return way.first !== undefined && now - Date.parse(way.first.finished_at ?? "") < DONE_FOR_MS;
   if (way.live.length > 0 || (way.tally !== null && !way.tally.done)) return true;
+  // A line that waits to be taken over waits until it is: Genba does nothing with it by itself.
+  if (way.elsewhere) return true;
   return way.moved === "" || now - Date.parse(way.moved) < LEFT_AFTER_MS;
 }
 
@@ -257,6 +263,18 @@ function placeOf(ctx: Context, way: Way): Place {
     };
   }
 
+  if (way.elsewhere) {
+    return {
+      at: "elsewhere",
+      headline: `Sensei already has a line named ${name}.`,
+      means: "This Genba did not send it: another Genba did, or this folder is new. It may be on and working there. Taking it over makes it what this file says, and it is run from here from then on.",
+      action: { label: "Take it over", does: "Shows what would change on Sensei first. Nothing changes until you press the button there.", do: "turn_on", to: setup(id), needs: "change" },
+      second: go("Open its file", "Opens the line's file, where Genba says how it stands on Sensei.", { page: "line", id, tab: "rules" }),
+      next: `Sensei already has a line named ${name}.`,
+      ...NOTHING,
+    };
+  }
+
   if (tally && attempt) {
     const see = go("See the try", "Opens the try, with what Sensei did on each issue.", { page: "try", id: attempt.id });
     if (tally.worked > 0) {
@@ -304,7 +322,9 @@ function stepsOf(way: Way, at: PathView["at"]): PathStep[] {
     { id: "make", name: "Make a line", state: "done", said: `${line.name} is saved.`, to: setup(line.id) },
     tally && attempt
       ? { id: "try", name: "Try it", state: "done", said: triedWords(tally), to: { page: "try", id: attempt.id } }
-      : { id: "try", name: "Try it", state: on ? "skipped" : "ahead", said: on ? "Skipped: it was turned on without a try." : null, to: null },
+      : way.elsewhere
+        ? { id: "try", name: "Try it", state: "skipped", said: "Not before it is taken over: a try would change the line Sensei has.", to: null }
+        : { id: "try", name: "Try it", state: on ? "skipped" : "ahead", said: on ? "Skipped: it was turned on without a try." : null, to: null },
     { id: "turn_on", name: "Turn it on", state: on ? "done" : "ahead", said: on ? "It is on." : null, to: on ? { page: "line", id: line.id } : null },
     {
       id: "give",
@@ -326,7 +346,7 @@ function stepsOf(way: Way, at: PathView["at"]): PathStep[] {
   // The step the headline is about is lit, also when it was done before: a try that worked on nothing is still the step to do.
   // While Sensei works the issue was given, so that step is ticked and the one that comes next is lit.
   const coming: PathStep["id"] = asks ? "decide" : "result";
-  const lit: PathStep["id"] = at === "waiting" || at === "waiting_other" ? (asks ? "decide" : "give") : at === "working" ? coming : at === "stopped" || at === "on" || at === "held" ? "give" : at === "tried" ? "turn_on" : "try";
+  const lit: PathStep["id"] = at === "waiting" || at === "waiting_other" ? (asks ? "decide" : "give") : at === "working" ? coming : at === "stopped" || at === "on" || at === "held" ? "give" : at === "tried" || at === "elsewhere" ? "turn_on" : "try";
   const index = steps.findIndex((step) => step.id === lit);
   return steps.map((step, here) => (here === index ? { ...step, state: "now" } : here > index && step.state !== "done" ? { ...step, state: "ahead" } : step));
 }

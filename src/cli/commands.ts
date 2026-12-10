@@ -151,7 +151,7 @@ async function tryIt(engine: Engine, io: Io, id: string, issues: number[], yes: 
     await engine.watcher.round();
     view = tryState(engine, started.try_id);
   }
-  for (const item of view.items) io.say(`${item.ref.padEnd(6)}  ${item.sentence}${item.checked ? ` It checked: ${item.checked}.` : ""}`);
+  for (const item of view.items) io.say(`${item.ref.padEnd(6)}  ${item.sentence}${item.checked ? ` It checked: ${item.checked.replace(/\.$/, "")}.` : ""}${item.unproven ? ` Not proven: ${item.unproven.replace(/\.$/, "")}.` : ""}`);
   if (!view.done) return io.say("The try is still running on Sensei. Open Genba to see how it ends.");
   io.say(view.summary);
   io.say(`It cost ${money(view.cost_usd)}. ${view.from_here}`);

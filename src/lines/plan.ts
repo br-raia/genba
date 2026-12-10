@@ -71,7 +71,7 @@ export function plan(compiled: Compiled, sensei: OnSensei, have: Have): Plan {
       steps.push({ on: "agent", name, action: "create", sentence: `Sensei will save ${what} as ${name}.`, changes: [] });
       continue;
     }
-    const changes = differences(saved.definition ?? {}, definition);
+    const changes = definitionDifferences(saved.definition ?? {}, definition);
     steps.push(
       changes.length === 0
         ? { on: "agent", name, action: "keep", sentence: `Sensei already has ${what} as the file says it.`, changes }
@@ -187,6 +187,31 @@ function summary(steps: PlanStep[]): string {
   if (parts.length === 0) return "Sensei already has this line as the file says it. Turning it on changes nothing there.";
   const last = parts.pop() as string;
   return `Turning this line on ${parts.length > 0 ? `${parts.join(", ")} and ${last}` : last} on Sensei.`;
+}
+
+/**
+ * What Sensei fills in by itself when it saves a definition, so that it is
+ * there when the definition is read back although the file never said it:
+ * the order its fields were written in, the computer every run gets unless
+ * told otherwise, and empty lists and groups (no tools, nothing asked
+ * first, no limit, no output). A value that says something is not one:
+ * tools that are there when the file names none were taken out of the file.
+ */
+function filledIn(key: string, value: unknown): boolean {
+  if (key === "order") return true;
+  if (key === "computer") return value === "plain";
+  return value === null || (isList(value) && value.length === 0) || (isGroup(value) && Object.keys(value).length === 0);
+}
+
+/**
+ * Where a definition Sensei has differs from the one the file comes to.
+ * What Sensei filled in itself is no difference: saving the same definition
+ * again would give the same thing back.
+ */
+export function definitionDifferences(saved: object, wanted: object): ReturnType<typeof differences> {
+  const has = saved as Record<string, unknown>;
+  const says = wanted as Record<string, unknown>;
+  return differences(saved, wanted).filter((one) => !(says[one.what] === undefined && one.what in has && filledIn(one.what, has[one.what])));
 }
 
 /** Every place two values differ, as a path and the two sides. Long text is cut. */

@@ -269,8 +269,7 @@ class Driver {
       seconds: known ? WORK_KNOWN_S - 45 : Math.round(quick ? this.#between(14, 22) : live ? this.#between(240, 480) : this.#between(120, 400)),
       usd: Math.round(this.#between(40, 140)) / 100,
       summary: this.#pick(SUMMARIES),
-      evidence: [`${tests} tests pass`, "The new test failed before the change"],
-      not_sure: this.#random() < 0.3 ? ["Whether the same mistake is in the older export."] : [],
+      check: checkSaid(tests, this.#random() >= 0.3),
       files,
       doing: ["Reading the code", "Writing the change", "Running the tests"],
     };
@@ -607,6 +606,16 @@ function handing(scene: Scene, fake: FakeSensei, now: number, asking: Map<string
   };
 }
 
+/**
+ * The check of a change, in the words Sensei says it in. Most are proven by a
+ * new test. Some only show that the tests that were there still pass.
+ */
+function checkSaid(tests: number, proven: boolean): NonNullable<StepScript["check"]> {
+  return proven
+    ? { summary: `${tests} existing tests pass. 1 new test passes, and fails without the change.`, level: "proven", label: "Verified" }
+    : { summary: `${tests} existing tests pass. 1 new test passes, but it passes without the change too, so it does not check it.`, level: "existing_only", label: "Existing tests pass" };
+}
+
 /** What a station does in the demo when the scene says nothing about it: a few seconds of work that passes. */
 function unscripted(kind: "agent" | "repo" | "steps", issue: number): StepScript {
   if (kind !== "repo") {
@@ -621,8 +630,7 @@ function unscripted(kind: "agent" | "repo" | "steps", issue: number): StepScript
     seconds: 9 + (issue % 4) * 2,
     usd: 0.52 + (issue % 7) * 0.09,
     summary: SUMMARIES[issue % SUMMARIES.length],
-    evidence: [`${180 + (issue % 9) * 14} tests pass`, "The new test failed before the change"],
-    not_sure: issue % 3 === 0 ? ["Whether the same mistake is in the older export."] : [],
+    check: checkSaid(180 + (issue % 9) * 14, issue % 3 !== 0),
     files: [0, 1].map((offset) => ({ path: FILES[(issue * 2 + offset) % FILES.length], added: 6 + ((issue * 7 + offset * 5) % 30), removed: (issue + offset * 3) % 9 })),
     doing: ["Reading the code", "Writing the change", "Running the tests"],
   };

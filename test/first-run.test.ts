@@ -209,7 +209,7 @@ describe("the demo of the first run", () => {
     stop();
     expect(told).toContain(`try:${started.try_id}`);
     expect(view.items.map((item) => item.result)).toEqual(["would_open", "would_open"]);
-    expect(view.items.every((item) => item.change !== null && item.checked !== null)).toBe(true);
+    expect(view.items.every((item) => item.change !== null && (item.checked !== null) !== (item.unproven !== null))).toBe(true);
     expect(view.cost_usd).toBeGreaterThan(0);
 
     const plan = (await genba.api("GET", "/api/lines/bugs/plan")).json as Plan;

@@ -5,7 +5,7 @@
 import type { HomeDid, HomeResponse } from "../shared/api.js";
 import type { Context } from "../engine/context.js";
 import { tryOf } from "./items.js";
-import { pausedOf, sourceOf } from "./lines.js";
+import { elsewhere, pausedOf, sourceOf } from "./lines.js";
 import { needsYou } from "./pages.js";
 import { mayAnswer } from "./people.js";
 import { path, workOf } from "./path.js";
@@ -61,7 +61,10 @@ export function home(ctx: Context): HomeResponse {
     lines.length === 0
       ? "There is no line yet."
       : on.length === 0
-        ? "No line is on, so nothing starts."
+        ? // A line Sensei has from another Genba may be on there: only what is run from here is said to be off.
+          lines.some((line) => elsewhere(ctx, line))
+          ? "No line is run from here, so nothing starts from here."
+          : "No line is on, so nothing starts."
         : allPaused
           ? only
             ? `${only.name} is paused, so it starts nothing.`

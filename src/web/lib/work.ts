@@ -54,7 +54,14 @@ export function tryPill(done: boolean, worked: number, issues: number, cancelled
  * question and nothing else: how the line stands (working, needs a
  * person) is said at the top of the page.
  */
-export function onPill(state: LineState, paused: boolean, stoppedItself: boolean): { tone: Tone; word: string } {
+/** Whether Sensei has a line of this name that this Genba did not send: the file tab says so, and so does every page. */
+export function fromElsewhere(line: { sync: { state: string; pushed_at: string | null } }): boolean {
+  return line.sync.state === "sensei_changed" && line.sync.pushed_at === null;
+}
+
+export function onPill(state: LineState, paused: boolean, stoppedItself: boolean, elsewhere = false): { tone: Tone; word: string } {
+  // Sensei has it from another Genba, where it may be on: only that it is not run from here is known.
+  if (state === "not_pushed" && elsewhere) return { tone: "idle", word: "Not run from here" };
   if (state === "not_pushed") return { tone: "idle", word: "Not turned on yet" };
   if (state === "off") return { tone: "idle", word: "Off" };
   if (stoppedItself) return { tone: "bad", word: "Stopped itself" };

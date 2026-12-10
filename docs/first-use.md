@@ -136,6 +136,7 @@ Where a line is, and what the path says there:
 | --- | --- | --- |
 | No line yet | "There is no line yet." | Set up a line |
 | Saved, never tried | "(name) is saved. It is off." | Try it on a few issues |
+| Sensei has it from another Genba | "Sensei already has a line named (name)." | Take it over, which shows what turning it on from here would change on Sensei. "Try it" reads "Not before it is taken over: a try would change the line Sensei has." |
 | A try is running | "Sensei is trying (name) on 3 issues." | Watch the try |
 | The try worked on some | "The try worked on 3 of 3 issues." | Turn the line on |
 | The try worked on none | "The try worked on none of 2 issues." | See why |
@@ -419,6 +420,16 @@ The walks over the whole product, as each of the three people and as the one who
 38. The setup of a line with no room said "No room now" three times, one of them on a filled button that could not be pressed. It says it once, in a sentence, with where to see what the line works on.
 39. A cancelled issue showed the step it was at as "working" for good, because Sensei ends the issue before the step says it stopped. The step reads as cancelled.
 40. After "Stop all lines" the dialog said twice how many issues that are being worked on finish. It says it once, and says where each line is resumed.
+
+## What a check against Sensei as it runs found, on 10 December 2026
+
+The redesign was built and tested against the fake Sensei. Run against a real one four days later, with a new data folder, four things were wrong. Each came from the fake being kinder than Sensei is, so the fake was made to answer as Sensei does, and the tests of each use the shapes Sensei answered with.
+
+41. **A line whose name Sensei already had told three stories.** The line of the default name had been sent by another Genba folder. After "Save the line", Home said "Not turned on yet" and "No line is on, so nothing starts.", its setup said "It is on.", "Skipped: it was turned on without a try." and "opened its first pull request: #6", and its page said "is off. Nothing starts it." Only the tab "Its file" had it right. A try there would have saved the line's steps on Sensei under the same names, changing a line that was on. Now such a line has a place of its own on the path ("Sensei already has a line named (name)."), every page says that, what Sensei's line did is not said as steps this one took, a try is refused in one sentence, and the one action is "Take it over". A line made in the setup is given a name on Sensei that Sensei does not have yet, so it never gets there: only a file that came from somewhere else can.
+42. **The step that made the change showed no proof, and a check that failed was not said.** Genba read a list of what a step checked, and a yes or no for the check. Sensei gives neither for a change: it gives the check itself, with a status, a sentence and how far a verified check goes. So the card of a tried issue had no proof, "Build" listed nothing, and a change that waited for a person although its check had failed was asked as "Open the pull request?" with nothing more. Genba reads the check now. Its sentence stands as proof, with a tick, when a test shows that the new code works. When the tests that were there pass and nothing checks the new code, the same place shows the sentence as what Sensei is not sure of. When the check did not hold, the step and the question say "The change did not pass its check." and Sensei's reason.
+43. **The plan said it would change a line that was as the file says.** Sensei gives a definition back with what it fills in itself: the order of its fields, an empty limit, no tools, nothing asked first, the plain computer, an empty output. Genba read each as taken away, so the plan of a line sent a minute before said "Turning this line on changes 3 things on Sensei." It says "Sensei already has this line as the file says it." Something that says something on Sensei and is not in the file still shows as taken out.
+44. **The label was found taken only when the line was turned on.** With the default label, the plan stopped at "(name) already starts from the label genba". The setup says it at the second step, before the line is saved: "Sensei already has a line named (name) that starts from the label genba in (repository), and one label starts one line. Give this line another label, or none."
+45. **A finished try opened after Genba was started again had lost what it showed.** The cards said how each issue ended and nothing else: no sentence of what was made, no check, and the step where a person decides read "done" although a try asks nobody. Genba had Sensei's short account of each issue and read the rest only when someone opened the issue. The page of a try reads its issues from Sensei when it does not hold their steps, and that step reads "not asked in a try" either way.
 
 ## What could not be closed here
 

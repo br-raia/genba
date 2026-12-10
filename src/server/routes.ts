@@ -21,7 +21,7 @@ import {
 } from "../actions/lines.js";
 import { changeLevel, changeRules, declineOffer, planLevel, planMerge } from "../actions/levels.js";
 import { allowMerge, askRevert, lookAtMerge, takeBackMerge } from "../actions/merge.js";
-import { shapeEstimate, tryLine, tryState } from "../actions/try.js";
+import { shapeEstimate, tryLine, tryWhole } from "../actions/try.js";
 import { itemDetail, itemsPage } from "../floor/items.js";
 import { home } from "../floor/home.js";
 import { floor } from "../floor/lines.js";
@@ -233,7 +233,7 @@ export const ROUTES: Route[] = [
     const line = text(query, "line");
     return { tries: triesOf(engine.ctx, line ? mustLine(engine, line).id : undefined).slice(0, MOST_TRIES) };
   }),
-  route("GET", "/api/tries/:id", "see", ({ engine, params }) => tryState(engine, params[0])),
+  route("GET", "/api/tries/:id", "see", ({ engine, params }) => tryWhole(engine, params[0])),
   // Everything that ran, across lines, newest first: the lines' own work and the issues of tries.
   route("GET", "/api/work", "see", ({ engine, query }) => {
     const ended = text(query, "ended");

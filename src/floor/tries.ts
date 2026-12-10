@@ -89,12 +89,14 @@ const STEP_WORDS: Record<StationRunState, string> = {
 export function stepsOf(item: Pick<Item, "state" | "station">, stations: ItemStation[], ended: boolean): TryStep[] {
   return stations.map((station) => {
     // A try asks nobody: the step where a person decides is never reached.
-    const notAsked = station.kind === "person" && (station.state === "ahead" || station.state === "skipped");
+    // Sensei's short account of an issue that got through says every step is done, and it is all Genba has before the steps are read: this one was not asked.
+    const notAsked = station.kind === "person" && (station.state === "ahead" || station.state === "skipped" || station.state === "passed");
     // Before Sensei's own account of the steps is read, the step the issue is at says what the issue says.
     const here = station.id === item.station && (station.state === "ahead" || station.state === "waiting_to_start");
     // A step last read as working on an issue that was cancelled since was cancelled with it.
     const stopped = item.state === "cancelled" && (here || station.state === "working" || station.state === "waiting_to_start");
-    const state: StationRunState = stopped ? "cancelled" : here && item.state === "working" ? "working" : station.state;
+    const read: StationRunState = stopped ? "cancelled" : here && item.state === "working" ? "working" : station.state;
+    const state: StationRunState = notAsked && read === "passed" ? "skipped" : read;
     return {
       id: station.id,
       name: station.name,
@@ -116,9 +118,19 @@ export function proofOf(stations: ItemStation[], endedAt: string | null): string
   return (made ?? stations.find((station) => station.id === endedAt))?.evidence[0] ?? null;
 }
 
+/**
+ * What the step that made the change is not sure of, when it has no proof
+ * to show: Sensei's own sentence about a check that only shows the tests
+ * that were there still pass. Shown where the proof would be, as what it is.
+ */
+export function unprovenOf(stations: ItemStation[]): string | null {
+  const made = stations.find((station) => station.kind === "repo" && (station.evidence.length > 0 || station.not_sure.length > 0));
+  return made && made.evidence.length === 0 ? (made.not_sure[0] ?? null) : null;
+}
+
 function tryItem(ctx: Context, line: KnownLine, number: number, runId: string, opens: boolean): TryItem {
   const item = ctx.store.get(runId);
-  const base = { number, item_id: item?.id ?? null, ref: `#${number}`, title: item?.title ?? null, station: item?.station ?? null, change: null, checked: null, doing: null, step_since: null, did: null, why: null };
+  const base = { number, item_id: item?.id ?? null, ref: `#${number}`, title: item?.title ?? null, station: item?.station ?? null, change: null, checked: null, unproven: null, doing: null, step_since: null, did: null, why: null };
   if (!item) return { ...base, result: "working", sentence: "It waits to start.", steps: [] };
   const stations = item.detail?.stations ?? outlineStations(item, line);
   const at = stations.find((one) => one.id === item.station);
@@ -136,7 +148,7 @@ function tryItem(ctx: Context, line: KnownLine, number: number, runId: string, o
   }
   const change = item.detail?.change ?? null;
   const made = stations.find((one) => one.kind === "repo" && one.summary) ?? at;
-  const ended = { ...base, change, checked: proofOf(stations, item.station), steps: stepsOf(item, stations, true), did: cut(made?.summary, 220), why: cut(item.why, 220) };
+  const ended = { ...base, change, checked: proofOf(stations, item.station), unproven: unprovenOf(stations), steps: stepsOf(item, stations, true), did: cut(made?.summary, 220), why: cut(item.why, 220) };
   if (item.state === "out") {
     const size = change && change.total_files > 0 ? ` in ${count(change.total_files, "file")}` : "";
     return { ...ended, result: "would_open", sentence: opens ? `Sensei made the change${size}. For real, it would open a pull request.` : "It got through every step." };

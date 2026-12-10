@@ -263,7 +263,7 @@ describe("a try, as its page says it", () => {
     // Triage says what it read on both issues that get past it. Build says what it proved on the one it finishes.
     fake.script(TRIAGE, { evidence: ["Read the issue and its comments"] }, 1);
     fake.script(TRIAGE, { evidence: ["Read the issue and its comments"] }, 3);
-    fake.script(BUILD, { evidence: ["226 tests pass"] }, 1);
+    fake.script(BUILD, { check: { summary: "226 existing tests pass. 1 new test passes, and fails without the change.", level: "proven" } }, 1);
     const started = await tryLine(engine, LINE, { items: [1, 2, 3] });
     await pass(fake, engine, 1);
     let view = tryState(engine, started.try_id!);
@@ -284,7 +284,7 @@ describe("a try, as its page says it", () => {
       [3, "failed", "It failed at Build.", expect.stringContaining("The install step ended with an error.")],
     ]);
     // Under the issue that worked: what the step that made the change proved, not what Triage read.
-    expect(view.items[0].checked).toBe("226 tests pass");
+    expect(view.items[0].checked).toBe("226 existing tests pass. 1 new test passes, and fails without the change.");
     // Under the one that failed at Build: nothing of what Triage checked.
     expect(view.items[2].checked).toBeNull();
     expect(view.items[2].steps.map((step) => step.words)).toEqual(["done", "failed here", "not asked in a try"]);

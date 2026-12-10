@@ -230,6 +230,20 @@ export function wasOn(ctx: Context, line: KnownLine): boolean {
   return ctx.data.history(line.id, HISTORY_READ).some((one) => one.what === "turned_on");
 }
 
+/**
+ * True when Sensei has a line of this name that this Genba has no record of
+ * sending: another Genba sent it, or the data folder here is new. It may be
+ * on there and working. Genba does nothing to it, a try included, until a
+ * person takes it over by turning it on from here. Read from the lists of
+ * the last round, so false until Sensei was heard from.
+ */
+export function elsewhere(ctx: Context, line: KnownLine): boolean {
+  return line.record.pushed === null && (ctx.lists.agents?.some((agent) => agent.name === line.parent) ?? false);
+}
+
+/** What is said of such a line wherever its state is said in one sentence. */
+export const ELSEWHERE = "Sensei already has a line of this name, which this Genba did not send. Turning it on here takes it over.";
+
 /** `waits`: the merges that wait, by line, when the caller counted them once for many lines. */
 export function floorLine(ctx: Context, line: KnownLine, waits: Map<string, MergeWaits> = mergeWaits(ctx)): FloorLine {
   const store = ctx.store;
@@ -262,7 +276,9 @@ export function floorLine(ctx: Context, line: KnownLine, waits: Map<string, Merg
     sentence =
       line.problems.length > 0
         ? `The file has ${count(line.problems.length, "problem")}, so this line cannot be turned on.`
-        : pushed
+        : elsewhere(ctx, line)
+          ? ELSEWHERE
+          : pushed
           ? "This line was tried and has not been turned on yet. Turn it on to have Sensei work for real."
           : "This line has not been turned on yet. Try it on a few issues, then turn it on.";
   } else if (!line.record.on) {

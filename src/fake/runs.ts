@@ -496,9 +496,10 @@ export class Runs {
     run.result = {
       attempt: run.attempts,
       summary: script.summary ?? "Made the change.",
-      evidence: script.evidence ?? [],
-      not_sure: script.not_sure ?? [],
-      verification: { ok: verified, command: kept.definition.check ?? "npm test" },
+      // As Sensei gives it: no list of what was checked, but the check itself. A status, and when the script
+      // says so its sentence and how far a verified check goes. A correction is checked anew, so what was said
+      // of a check that did not hold is not said of the one after it.
+      verification: { status: verified ? "verified" : "unverified", ...(end === "unverified" && verified ? {} : (script.check ?? {})), command: kept.definition.check ?? "npm test" },
       diff_stat: shortstat(files),
       changed_files: files.map((file) => file.path),
       patch: script.patch ?? patchOf(files),
@@ -697,7 +698,7 @@ export class Runs {
       leaf.run.waiting_for = null;
       world.emit(leaf.run.id, "status", { status: "queued", resume: decision, guidance: words, by: "api", user_id: who });
       if (approval && decision === "approve") {
-        const status = (leaf.run.result?.verification as { ok?: boolean } | undefined)?.ok === false ? "unverified" : "verified";
+        const status = (leaf.run.result?.verification as { status?: string } | undefined)?.status === "unverified" ? "unverified" : "verified";
         this.#later(leaf, 1500, () => this.#deliver(leaf, status));
       } else {
         // Another attempt, with what the person said.

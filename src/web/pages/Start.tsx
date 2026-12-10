@@ -198,7 +198,7 @@ function LabelLine({ check, repo }: { check: LabelCheck; repo: string }) {
       {check.state === "there" ? <Ok /> : <Glyph name={check.state === "none" ? "hand" : "warn"} s={15} c={check.state === "none" ? C.mute : C.ask} />}
       <span>
         {check.sentence}
-        {check.state !== "there" && check.state !== "none" && (
+        {check.state !== "there" && check.state !== "none" && check.state !== "taken" && (
           <>
             {" "}
             <a className="lnk" href={pages.labels} target="_blank" rel="noreferrer">
@@ -211,16 +211,17 @@ function LabelLine({ check, repo }: { check: LabelCheck; repo: string }) {
   );
 }
 
-/** Whether the repository has a label, read from the first labels Genba can see. Null until they are read. */
-function useLabelCheck(source: SourceView | null, label: string, repo: string): LabelCheck | null {
+/** Whether the repository has a label, read from the first labels Genba can see. Null until they are read. `fresh`: for a line that is not made yet. */
+function useLabelCheck(source: SourceView | null, label: string, repo: string, fresh = false): LabelCheck | null {
   const labels = useRead<SourceShape>(source ? `/api/sources/${enc(source.id)}/shape` : null, ["sources"]);
   return useMemo(() => {
     if (!repo) return null;
     if (label.trim() === "") return labelCheck("", [], repo);
     if (!source || labels.problem) return labelCheck(label, null, repo);
     if (!labels.data) return null;
-    return labelCheck(label, labels.data.labels.map((one) => one.name), repo);
-  }, [source, labels.data, labels.problem, label, repo]);
+    // Only a line that is not made yet is told that its label is taken: a saved line's own rule is one of them.
+    return labelCheck(label, labels.data.labels.map((one) => one.name), repo, fresh ? (labels.data.starts ?? []) : []);
+  }, [source, labels.data, labels.problem, label, repo, fresh]);
 }
 
 function readKept(): KeptSetup | null {
@@ -286,7 +287,7 @@ function NewLine() {
   const repo = source?.where ?? repoTyped.trim();
   const theLabel = (label ?? shape?.label ?? "").trim();
   const theName = (name ?? (shape ? (NAMES[shape.id] ?? shape.name) : "")).trim();
-  const check = useLabelCheck(source, theLabel, repo);
+  const check = useLabelCheck(source, theLabel, repo, true);
 
   /** Puts a drafted line into the steps. Every value in it passed Genba's checks on the way here. */
   const take = (found: DraftView): void => {
@@ -687,7 +688,8 @@ function TryStep({ line, path, source }: { line: LineDetail; path: PathView; sou
   const cost = useTryCost(line.id, items, may.change);
   const tried = path.steps.find((step) => step.id === "try");
 
-  if (path.at === "trying" || path.at === "problems") {
+  // Places where a try cannot start: one is running, the file has a problem, or the line is Sensei's from another Genba.
+  if (path.at === "trying" || path.at === "problems" || path.at === "elsewhere") {
     return (
       <div className="sunote" data-at={path.at}>
         <p className="qq">{path.headline}</p>
@@ -914,7 +916,7 @@ function LineSetup({ id }: { id: string }) {
                   See the try
                 </Go>
               )}
-              {may.change && (
+              {may.change && path.at !== "elsewhere" && (
                 <button type="button" className="lnk" data-do="try-again" onClick={() => setOpened(3)}>
                   {tried?.state === "done" ? "Try again" : "Try it now"}
                 </button>
@@ -925,7 +927,7 @@ function LineSetup({ id }: { id: string }) {
       )}
 
       {focus === 4 ? (
-        <Step n={4} state="now" sub={on ? "It is on." : path.at === "tried" ? `${path.headline} ${path.means}` : "Turning it on is what makes it real."}>
+        <Step n={4} state="now" sub={on ? "It is on." : path.at === "tried" || path.at === "elsewhere" ? `${path.headline} ${path.means}` : "Turning it on is what makes it real."}>
           {on ? (
             <div className="sudo">
               <Link className="btn" to={to.line(id)}>
@@ -935,7 +937,12 @@ function LineSetup({ id }: { id: string }) {
             </div>
           ) : (
             <div className="sudo">
-              {path.action?.do === "turn_on" ? (
+              {path.at === "elsewhere" && path.action ? (
+                <>
+                  <NextAction action={path.action} line={id} name={line.name} />
+                  <p className="does">{path.action.does}</p>
+                </>
+              ) : path.action?.do === "turn_on" ? (
                 <>
                   <NextAction action={path.action} line={id} name={line.name} />
                   <p className="does">

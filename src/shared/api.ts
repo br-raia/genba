@@ -1057,6 +1057,8 @@ export interface TryItem {
   change: Change | null;
   /** The proof from the step that made the change, such as "214 tests pass". From the last step that gave any when none made a change. */
   checked: string | null;
+  /** What Sensei says of a check that does not prove the change: the tests that were there pass, and nothing checks the new code. Null when the check proves it, or there is none. */
+  unproven: string | null;
   /** While it works: what the step it is at says it is doing. Null when the step has not said. */
   doing: string | null;
   /** While it works: when the step it is at began, to count from. */
@@ -1146,6 +1148,8 @@ export interface PathStep {
 export type PathAt =
   | "no_line"
   | "problems"
+  /** Sensei has a line of this name that this Genba did not send. Nothing is done to it from here until it is taken over. */
+  | "elsewhere"
   | "made"
   | "trying"
   | "tried"
@@ -1432,6 +1436,8 @@ export interface SourcesResponse {
 /** `GET /api/sources/:id/shape` */
 export interface SourceShape {
   labels: { name: string; color: string | null }[];
+  /** The labels of this repository that already start a line on Sensei, with the name of what each starts. Sensei keeps a label to one. */
+  starts: { label: string; by: string }[];
   columns: string[];
   assignees: string[];
 }

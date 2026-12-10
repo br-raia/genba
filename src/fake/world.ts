@@ -92,8 +92,16 @@ export interface StepScript {
    * check of what comes back is tested too.
    */
   unchecked?: boolean;
+  /** What it checked and what it is not sure of. Only of a step that does not change a repository: Sensei gives a change its check instead. */
   evidence?: string[];
   not_sure?: string[];
+  /**
+   * For a change to a repository: what Sensei says of its check, as the
+   * run's `verification` carries it. `level` is how far a verified check
+   * goes: `proven` when a test shows the new code works, `existing_only`
+   * when the tests that were there pass and nothing checks the new code.
+   */
+  check?: { summary?: string; level?: "proven" | "existing_only"; label?: string };
   files?: ScriptFile[];
   patch?: string;
   ask?: { tool: string; action: string; arguments?: Record<string, unknown>; why?: string };

@@ -130,7 +130,7 @@ describe("the floor", () => {
   it("shows the question, the change and the wait of an item that needs a person", async () => {
     const { fake, engine } = await floorOf();
     await on(engine);
-    fake.script(BUILD, { files: [{ path: "src/total.ts", added: 9, removed: 2 }], evidence: ["214 tests pass"], not_sure: ["The old export."] }, 3);
+    fake.script(BUILD, { files: [{ path: "src/total.ts", added: 9, removed: 2 }], check: { summary: "214 existing tests pass. 1 new test passes, and fails without the change.", level: "proven" } }, 3);
     fake.label("acme/app", 3, "genba");
     await pass(fake, engine, 150);
     await pass(fake, engine, 38 * 60);
@@ -147,7 +147,7 @@ describe("the floor", () => {
       ["reject", "R"],
     ]);
     expect(detail.change).toMatchObject({ total_files: 1, added: 9, removed: 2, files: [{ path: "src/total.ts", added: 9, removed: 2 }] });
-    expect(detail.stations[1]).toMatchObject({ id: "build", state: "passed", evidence: ["214 tests pass"], not_sure: ["The old export."] });
+    expect(detail.stations[1]).toMatchObject({ id: "build", state: "passed", evidence: ["214 existing tests pass. 1 new test passes, and fails without the change."], not_sure: [] });
     expect(detail.waited_s).toBeGreaterThanOrEqual(38 * 60);
     expect(detail.waited_s).toBeLessThan(41 * 60);
     expect(detail.can).toMatchObject({ answer: true, cancel: true });

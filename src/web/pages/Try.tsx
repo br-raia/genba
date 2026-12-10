@@ -91,6 +91,12 @@ function Result({ item, stationName, now }: { item: TryItem; stationName: string
           <span>{cut(item.checked, 140)}</span>
         </div>
       )}
+      {item.unproven && (
+        <div className="ev" data-unproven>
+          <Glyph name="q" c={C.ask} w={2} />
+          <span>{cut(item.unproven, 200)}</span>
+        </div>
+      )}
       {item.item_id && (
         <span className="ropen">
           Open what each step did <Glyph name="next" s={13} />

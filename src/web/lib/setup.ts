@@ -18,7 +18,9 @@ export function setupStep(at: PathAt): SetupStep {
     case "trying":
     case "tried_none":
       return 3;
+    // A line Sensei has from another Genba is taken over where a line is turned on.
     case "tried":
+    case "elsewhere":
       return 4;
     default:
       return 5;
@@ -29,15 +31,24 @@ export function setupStep(at: PathAt): SetupStep {
 export const LABELS_READ = 100;
 
 export interface LabelCheck {
-  /** `none`: no label is set. `there`: the repository has it. `missing`: it has not. `not_seen`: not among the ones read. `not_known`: the labels could not be read. */
-  state: "none" | "there" | "missing" | "not_seen" | "not_known";
+  /**
+   * `none`: no label is set. `there`: the repository has it. `missing`: it has not. `not_seen`: not among the ones read.
+   * `not_known`: the labels could not be read. `taken`: something on Sensei already starts from it in this repository.
+   */
+  state: "none" | "there" | "missing" | "not_seen" | "not_known" | "taken";
   sentence: string;
 }
 
-/** Whether a repository has the label that starts a line. GitHub does not tell labels apart by case, so neither does this. */
-export function labelCheck(label: string, labels: readonly string[] | null, repo: string): LabelCheck {
+/**
+ * Whether a repository has the label that starts a line. GitHub does not tell labels apart by case, so neither does this.
+ * `taken`: the labels that already start something on Sensei, given for a line that is not made yet.
+ */
+export function labelCheck(label: string, labels: readonly string[] | null, repo: string, taken: readonly { label: string; by: string }[] = []): LabelCheck {
   const wanted = label.trim();
   if (wanted === "") return { state: "none", sentence: "With no label, the line starts only on the issues you give it here." };
+  // Sensei keeps a label to one line in a repository, whatever its case. Said before the line is saved, and not when it is turned on.
+  const other = taken.find((one) => one.label.toLowerCase() === wanted.toLowerCase());
+  if (other) return { state: "taken", sentence: `Sensei already has a line named ${other.by} that starts from the label ${wanted} in ${repo}, and one label starts one line. Give this line another label, or none.` };
   if (labels === null) return { state: "not_known", sentence: `Genba could not read the labels of ${repo}. Check on GitHub that it has the label ${wanted}.` };
   if (labels.some((one) => one.toLowerCase() === wanted.toLowerCase())) return { state: "there", sentence: `${repo} has the label ${wanted}.` };
   if (labels.length >= LABELS_READ) {

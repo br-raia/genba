@@ -16,7 +16,7 @@ import type { Context, KnownLine } from "../engine/context.js";
 import { questionOf } from "./items.js";
 import { levelView, stopView } from "./levels.js";
 import { lineNow, startsWords } from "./line.js";
-import { count, dotsOf, floorLine, lastDays, limitsOf, pausedOf, wasOn } from "./lines.js";
+import { count, dotsOf, elsewhere, floorLine, lastDays, limitsOf, pausedOf, wasOn } from "./lines.js";
 import { setupPathOf } from "./path.js";
 import { triesOf } from "./tries.js";
 import { workRow } from "./work.js";
@@ -316,7 +316,9 @@ export function lineDetail(ctx: Context, line: KnownLine): LineDetail {
     // A line that was never on is not one somebody turned off: the card says "yet" for the first and "off" for the second.
     // A paused line starts nothing, by a label or by hand, so it does not say an issue can be given from here.
     // Someone who may only see is not told they can give it one.
-    starts: !on
+    starts: elsewhere(ctx, line)
+      ? `Nothing starts it from here. Once it is taken over: ${later(view.source, give)}`
+      : !on
       ? `${view.state === "off" ? "It is off, so nothing starts it." : "Nothing starts it yet."} Once it is on: ${later(view.source, give)}`
       : view.paused
         ? `It is paused, so nothing starts it. Once it is resumed: ${later(view.source, give)}`

@@ -213,6 +213,26 @@ export function policyProblem(key: string, value: unknown): string | null {
 
 
 /**
+ * A definition as Sensei gives it back. It fills in what the definition did
+ * not say: the order its fields were written in, an output that is empty,
+ * and on a definition that is not made of steps the computer, the tools,
+ * what it asks first and its limit. Read from a Sensei on 10 December 2026.
+ */
+export function givenBack(definition: Definition): Definition {
+  const order: Record<string, string[]> = {};
+  for (const part of ["input", "output"] as const) {
+    const shape = definition[part] as unknown;
+    if (typeof shape === "object" && shape !== null && !Array.isArray(shape) && Object.keys(shape).length > 0) order[part] = Object.keys(shape);
+  }
+  const filled: Record<string, unknown> = { ...definition, output: definition.output ?? {} };
+  if (Object.keys(order).length > 0) filled.order = order;
+  if (!Array.isArray(definition.steps)) {
+    for (const [key, empty] of [["limit", {}], ["computer", "plain"], ["tools", []], ["ask_first", []]] as const) filled[key] = (definition as Record<string, unknown>)[key] ?? empty;
+  }
+  return filled as Definition;
+}
+
+/**
  * A definition as Sensei keeps it, where that is not as it was written: in
  * a step's policy a key that says nothing is left out, a policy that says
  * nothing is left off, and the person a step asks is their id in small

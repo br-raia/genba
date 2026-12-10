@@ -11,7 +11,7 @@ import { Link, useAct, useApp, useMay, useRead } from "../ctx.js";
 import { C, CrateSvg, Glyph, MarkSvg, Tiny } from "../draw.js";
 import { lineTone, moment, money, since } from "../lib/format.js";
 import { href, to, type Route } from "../lib/route.js";
-import { linesSub, onPill, tryPill, whenWords, withoutTry, workTone } from "../lib/work.js";
+import { fromElsewhere, linesSub, onPill, tryPill, whenWords, withoutTry, workTone } from "../lib/work.js";
 import { Cannot, Help, Loading, PageProblem, Pager, ProblemLine, Switch, Unable } from "../ui.js";
 import { Lane } from "./Floor.js";
 import { Head, PlanDialog } from "./parts.js";
@@ -168,7 +168,7 @@ function OnCard({ line }: { line: LineDetail }) {
   const on = line.state !== "off" && line.state !== "not_pushed";
   const running = on && line.paused === null;
   // The card answers its own question: on, paused or off. How the line stands is said at the top of the page.
-  const state = onPill(line.state, line.paused !== null, line.stopped !== null);
+  const state = onPill(line.state, line.paused !== null, line.stopped !== null, fromElsewhere(line));
   // The headline has the button that turns the line on when that is the next thing. Here it is offered only when it is not.
   const offered = line.now.action?.do === "turn_on" || line.now.second?.do === "turn_on";
   const post = async (what: "resume" | "pause" | "off"): Promise<void> => {
@@ -187,7 +187,7 @@ function OnCard({ line }: { line: LineDetail }) {
           {may.change ? <Switch on={running} label="The line takes new issues" disabled={act.busy} change={(next) => void post(next ? "resume" : "pause")} /> : <em>{running ? "Yes" : "No, it is paused"}</em>}
         </div>
       ) : (
-        <p className="mute">{line.state === "off" ? "It was turned off." : "It has not been turned on yet."}</p>
+        <p className="mute">{line.state === "off" ? "It was turned off." : fromElsewhere(line) ? line.sentence : "It has not been turned on yet."}</p>
       )}
       {on && may.change && (
         <div className="lrow">

@@ -16,7 +16,7 @@ import { pausedOf, startOf } from "../floor/lines.js";
 import { isLive } from "../floor/store.js";
 import { digestsBefore, type Compiled } from "../lines/compile.js";
 import { levelBelowMerge, levelOf } from "../lines/levels.js";
-import { isLineId, lineIdFrom, lineOfAgent, PREFIX } from "../lines/names.js";
+import { isLineId, lineAgent, lineIdFrom, lineOfAgent, PREFIX } from "../lines/names.js";
 import { drift, look, plan, push, type OnSensei } from "../lines/plan.js";
 import { parseLine } from "../lines/schema.js";
 import { isShapeId, shapeText } from "../lines/shapes.js";
@@ -69,7 +69,10 @@ export function createLine(engine: Engine, request: NewLineRequest): KnownLine {
   if (problems.length > 0) throw new Refusal("line_has_problems", problems[0].sentence, 422, problems);
   const base = lineIdFrom(name) || "line";
   let id = base;
-  for (let n = 2; ctx.folder.get(id) || ctx.data.line(id).pushed; n++) id = `${base.slice(0, 28)}-${n}`;
+  // A new line is a line of its own. One that Sensei already has under the same name, sent by another Genba
+  // or left from a line removed here, keeps its name there, and this one gets the next.
+  const onSensei = (one: string): boolean => ctx.lists.agents?.some((agent) => agent.name === lineAgent(one) || agent.name.startsWith(`${lineAgent(one)}--`)) ?? false;
+  for (let n = 2; ctx.folder.get(id) || ctx.data.line(id).pushed || onSensei(id); n++) id = `${base.slice(0, 28)}-${n}`;
   ctx.folder.write(id, text);
   const line = mustLine(engine, id);
   if (request.draft !== undefined) draftKept(engine, request.draft, id);
@@ -87,6 +90,8 @@ export async function makeLine(engine: Engine, request: NewLineRequest): Promise
   const { ctx } = engine;
   // When Sensei cannot be asked, the people read last stand.
   if (ctx.team && !ctx.repo && request?.asks) await readPeople(ctx).catch(() => undefined);
+  // The names Sensei has now, so the new line does not take one of them. When Sensei cannot be asked, the ones read last stand.
+  if (!ctx.repo) await engine.watcher.refreshLists();
   return createLine(engine, request);
 }
 
