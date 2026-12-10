@@ -2,16 +2,42 @@
 
 Genba (現場) is the place where the work is really done, and where a manager goes to see it.
 
-This is an open-source control room for standing lines of work on Sensei. A line takes an issue from a repository (one that got a label, one you give it by hand, or work that starts on a schedule), takes it through its steps, asks a person only where it must, and opens a pull request. Sensei runs the lines. Genba writes them, shows what they are doing, collects what needs a person, and keeps the numbers.
+Genba is an open-source control room for a software factory that a swarm of coding agents works in. The factory has lines. A line takes an issue from a repository, passes it from step to step, and ends with a pull request. Each step is worked by an agent of its own, and issues do not wait for each other, so a few lines that are on can have dozens of agents working at the same moment. A person is asked only where a person has to decide.
+
+Sensei runs the agents. Genba is where you write the lines, see what every agent is doing, answer what waits for a person, and keep the numbers.
+
+## A software factory, worked by a swarm of agents
+
+The words are a factory's, and each means something exact here.
+
+A line is one kind of work, done the same way every time. The demo has four: issues to pull requests, failing checks fixed, dependencies updated, and bugs that are reproduced before they are fixed. A line is one file. The file says where the work comes from (an issue that got a label, an issue you hand it, or a schedule), which steps it goes through, what it may spend and what it may do.
+
+A step is one agent with one job and one test of whether the job is done. In the line shown further down, Triage reads the issue and passes when the issue says what is wanted. Build makes the change and passes when the tests pass. Review is a person. Sensei keeps each step as an agent of its own, with its own instructions, so judging an issue and writing the code are the work of two agents. An issue whose step does not pass stops at that step, and its page says why.
+
+The swarm is what the lines add up to once they are on. Every issue that arrives starts a run of its own. A line works several issues at once, up to a number you set (twenty at most), and the lines do not wait for each other. Nobody starts an agent by hand, and the lines keep working when Genba is closed.
+
+Agents that work unattended need limits, and every line carries its own:
+
+- A line has a limit on how many issues it works at once, and on what it spends in a day, in a month and on one issue.
+- A try runs a line on one to five real issues and opens nothing, so you see what the agents would do before the line is on.
+- A step that is a person holds the issue until someone answers. Everything that waits, from every line, is on one page.
+- A line pauses itself when the same step fails the same way on three issues in a row.
+- What a line may do is a level, from only proposing a change up to offering its merge. Genba offers the next level after twenty issues in a row finished without a correction, and a person accepts or declines. Nothing merges by itself, and a change that is reverted lowers the line.
+- One button pauses every line.
+- Genba counts what each line finished, what it cost, and whether its pull requests were merged, closed or reverted.
+
+The sections below say how each of these works.
+
+## The pages
 
 Genba starts, reads the lines, talks to Sensei and shows them in the browser. The top bar has six pages:
 
-- **Home** answers three questions in this order: does anything need you, what is being worked on now, and what did the lines do.
-- **Needs you** holds every question, every line that stopped, every offer and every merge that waits for a person.
-- **Work** lists everything the lines worked on, newest first. A try is marked as a try.
-- **Lines** lists the lines. A line's page says how it stands and the one thing to do, shows what it does as a picture, and is where you change how it works.
-- **Numbers** counts what the lines finished for real, what it cost and what became of the pull requests.
-- **Settings** has this Genba, the repositories, the limits, the files of the lines and the usage events.
+- Home answers three questions in this order: does anything need you, what is being worked on now, and what did the lines do.
+- Needs you holds every question, every line that stopped, every offer and every merge that waits for a person.
+- Work lists everything the lines worked on, newest first. A try is marked as a try.
+- Lines lists the lines. A line's page says how it stands and the one thing to do, shows what it does as a picture, and is where you change how it works.
+- Numbers counts what the lines finished for real, what it cost and what became of the pull requests.
+- Settings has this Genba, the repositories, the limits, the files of the lines and the usage events.
 
 The pictures are of the demo, with made-up data.
 
@@ -221,7 +247,7 @@ npm run shots      saves a picture of every page at 1280x800 and at 1024x640
 
 ## Contributing
 
-Changes are welcome: a bug fixed, a page made clearer, a new kind of step, a better sentence.
+Changes are welcome: a bug fixed, a page that is easier to read, a new kind of step, a better sentence.
 
 You need no Sensei account to work on Genba. The tests and the demo run against a made-up Sensei inside Genba, with no key and no network.
 
@@ -244,9 +270,9 @@ The same checks run on every pull request, on Node 20 and Node 22. On your first
 
 A few things a pull request is held to:
 
-- **The words.** Every page says at the top what is happening, what it means, and the one next thing to do. Sentences are short and plain. [docs/first-use.md](docs/first-use.md) has the words Genba uses and the ones it does not.
-- **The documents.** A change to what the engine answers the pages goes into [docs/internal-api.md](docs/internal-api.md), and a new usage event into [docs/telemetry.md](docs/telemetry.md). The tests fail when either is left out.
-- **Nothing real.** No Sensei key, and no text from a private issue or repository, in a test, a picture, an issue or a pull request. The tests use made-up keys and made-up people.
+- Every page says at the top what is happening, what it means, and the one next thing to do, in short plain sentences. [docs/first-use.md](docs/first-use.md) has the words Genba uses and the ones it does not.
+- A change to what the engine answers the pages goes into [docs/internal-api.md](docs/internal-api.md), and a new usage event into [docs/telemetry.md](docs/telemetry.md). The tests fail when either is left out.
+- No Sensei key, and no text from a private issue or repository, goes into a test, a picture, an issue or a pull request. The tests use made-up keys and made-up people.
 
 What you contribute is under the Apache 2.0 licence, like the rest of Genba.
 
