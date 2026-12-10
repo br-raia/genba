@@ -70,7 +70,7 @@ async function floorPages(browser, size) {
     await page.waitForSelector(".machine svg");
     await shot(page, size, "station");
 
-    await page.goto(address + "/lines/issues-to-prs");
+    await page.goto(address + "/lines/issues-to-prs?tab=rules");
     await page.waitForSelector(".code textarea");
     await shot(page, size, "station-rules");
 
@@ -275,7 +275,11 @@ async function manyPages(browser, size) {
   }
 }
 
-/** The first run: no sign-in, then Start, a try, and the plan. */
+/**
+ * The first run: the page that asks for a sign-in. What comes after it, from
+ * no line to the first pull request, is walked and pictured step by step by
+ * `scripts/shots-first-use.mjs`.
+ */
 async function firstPages(browser, size) {
   const stage = await startDemo("first");
   try {
@@ -283,31 +287,6 @@ async function firstPages(browser, size) {
     await page.goto(stage.address + "/");
     await page.waitForSelector("[data-page=sign-in]");
     await shot(page, size, "sign-in");
-
-    await page.fill("input[type=password]", "amfs_made_up_key_for_the_demo_0001");
-    await page.click("[data-do=save-key]");
-    await page.waitForSelector(".steps");
-    await page.waitForSelector(".issues li");
-    await shot(page, size, "start-1-found");
-
-    await page.click("[data-shape=reproduce-first]");
-    await shot(page, size, "start-2-shape");
-
-    for (const number of [471, 472, 473]) await page.check(`[data-issue="${number}"]`);
-    await page.waitForFunction(() => document.querySelector(".trybar .tl span")?.textContent?.includes("$"));
-    await shot(page, size, "start-3-pick");
-
-    await page.click("[data-do=try]");
-    await page.waitForSelector("[data-try=running]");
-    await page.waitForSelector(".tryp svg");
-    await shot(page, size, "try-running");
-
-    await page.waitForSelector("[data-try=done]", { timeout: 120_000 });
-    await shot(page, size, "try-done");
-
-    await page.click("[data-do=turn-on]");
-    await page.waitForSelector("[data-dialog=plan] .plan-steps");
-    await shot(page, size, "plan");
     await page.context().close();
   } finally {
     await stage.stop();
@@ -396,7 +375,7 @@ async function teamPages(browser, size) {
     await page.evaluate(() => document.activeElement?.blur());
 
     // A line whose file names who is asked.
-    await page.goto(address + "/lines/issues-to-prs");
+    await page.goto(address + "/lines/issues-to-prs?tab=rules");
     await page.waitForSelector(".code textarea");
     await page.waitForSelector("[data-asks]");
     await shot(page, size, "team-line-asks");
@@ -460,7 +439,7 @@ async function teamPages(browser, size) {
   try {
     const page = await openPage(browser, size);
     await signInAs(page, git.address, "Ana Lima");
-    await page.goto(git.address + "/lines/issues-to-prs");
+    await page.goto(git.address + "/lines/issues-to-prs?tab=rules");
     await page.waitForSelector(".code textarea");
     await page.waitForSelector(".side [data-kept-in]");
     await shot(page, size, "team-git-line");

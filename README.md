@@ -207,7 +207,7 @@ npm run shots      saves a picture of every page at 1280x800 and at 1024x640
 
 `npm run dev` serves the pages at `http://127.0.0.1:4748` and the engine at `http://127.0.0.1:4747`. After `npm run build`, `node dist/cli/main.js` is the `genba` command as built from your checkout, so `node dist/cli/main.js --demo` runs it.
 
-`npm run e2e` and `npm run shots` build first, then start the demo themselves in an empty temporary home folder, so they read no Sensei key and reach no Sensei. They use the Chromium that Playwright keeps on your machine (`npx playwright install chromium` gets it once). The pictures go to `/tmp/genba/shots`. `node scripts/shots-sentence.mjs` does the same for a line drafted from a sentence, and walks that page as it goes.
+`npm run e2e` and `npm run shots` build first, then start the demo themselves in an empty temporary home folder, so they read no Sensei key and reach no Sensei. They use the Chromium that Playwright keeps on your machine (`npx playwright install chromium` gets it once). The pictures go to `/tmp/genba/shots`. `node scripts/shots-sentence.mjs` does the same for a line drafted from a sentence, and walks that page as it goes. `GENBA_SHOTS=some/folder node scripts/shots-first-use.mjs` does it for the first use, from no line to the first pull request, and `node scripts/shots-merging.mjs` for the merges. The pictures in this README come from these.
 
 - [The plan](docs/plan.md)
 - [A line that stops itself, what a line may do, a pull request's fate, the commands](docs/stage-3.md)
