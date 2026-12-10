@@ -60,8 +60,8 @@ describe("the rules and their numbers", () => {
   it("are in one place, with the words a page says them in", () => {
     expect(STOP_AFTER).toBe(3);
     expect([OFFER_AFTER_LEAST, OFFER_AFTER, OFFER_AFTER_MOST]).toEqual([5, 20, 50]);
-    expect(offerRule(OFFER_AFTER)).toBe("Offered after 20 items in a row came out without a correction.");
-    expect(STOP_RULE).toContain("three items in a row");
+    expect(offerRule(OFFER_AFTER)).toBe("Offered after 20 issues in a row finished without a correction.");
+    expect(STOP_RULE).toContain("on three issues in a row");
   });
 
   it("have five levels, lowest first, and the top one offers the merge: it never merges by itself", () => {
@@ -132,7 +132,7 @@ describe("an offer of the next level", () => {
     await comeOut(stage, 1, 2, 3, 4);
     expect(level(engine).offer).toBeNull();
     expect(level(engine).toward).toEqual({ next: "draft", in_a_row: 4, needed: 5 });
-    expect(level(engine).sentence).toBe("4 of 5 items in a row came out without a correction.");
+    expect(level(engine).sentence).toBe("4 of 5 issues in a row finished without a correction.");
 
     await comeOut(stage, 5);
     const offer = level(engine).offer!;
@@ -140,8 +140,8 @@ describe("an offer of the next level", () => {
       id: `${LINE}-o1`,
       from: "asks",
       to: "draft",
-      sentence: "The last 5 items came out without a correction. Let this line open a draft pull request without asking first?",
-      rule: "Offered after 5 items in a row came out without a correction.",
+      sentence: "The last 5 issues finished without a correction. Let this line open a draft pull request without asking first?",
+      rule: "Offered after 5 issues in a row finished without a correction.",
       numbers: { in_a_row: 5, looked_at: 5, out: 5, corrected: 0, merged: 0, closed: 0, open: 5 },
     });
     // It is on the floor and in Needs you, and the step it is for can be accepted.
@@ -251,7 +251,7 @@ describe("an offer of the next level", () => {
     await comeOut(stage, 5);
     const offer = level(stage.engine).offer!;
     expect(offer.numbers).toMatchObject({ merged: 2, closed: 0, open: 3 });
-    expect(numbersSentence(offer.numbers)).toBe("Of the last 5 items, 5 came out and 0 needed a correction. Pull requests: 2 merged, 0 closed without merging, 3 still open.");
+    expect(numbersSentence(offer.numbers)).toBe("Of the last 5 issues, 5 finished and 0 needed a correction. Pull requests: 2 merged, 0 closed without merging, 3 still open.");
   });
 
   it("is still made on a Sensei that does not say what became of a pull request, with those numbers left out", async () => {
@@ -259,7 +259,7 @@ describe("an offer of the next level", () => {
     await comeOut(stage, ...range(1, 5));
     const offer = level(stage.engine).offer!;
     expect(offer.numbers).toMatchObject({ in_a_row: 5, out: 5, corrected: 0, merged: null, closed: null, open: null });
-    expect(numbersSentence(offer.numbers)).toBe("Of the last 5 items, 5 came out and 0 needed a correction.");
+    expect(numbersSentence(offer.numbers)).toBe("Of the last 5 issues, 5 finished and 0 needed a correction.");
   });
 
   it("is not made while the line is paused, and is made once it runs again", async () => {
@@ -361,7 +361,7 @@ describe("an offer of the next level", () => {
     expect(level(stage.engine).toward).toBeNull();
     says = true;
     await comeOut(stage, 3, 4, 5, 6);
-    expect(level(stage.engine)).toMatchObject({ offer: null, toward: { in_a_row: 4, needed: 5 }, sentence: "4 of 5 items in a row came out without a correction." });
+    expect(level(stage.engine)).toMatchObject({ offer: null, toward: { in_a_row: 4, needed: 5 }, sentence: "4 of 5 issues in a row finished without a correction." });
     await comeOut(stage, 7);
     expect(level(stage.engine).offer).toMatchObject({ numbers: { in_a_row: 5 } });
   });
@@ -442,7 +442,7 @@ describe("an offer of the next level", () => {
     expect(level(stage.engine).now).toBe("merge");
     expect(level(stage.engine).offer).toBeNull();
     expect(level(stage.engine).toward).toBeNull();
-    expect(level(stage.engine).sentence).toBe("This is the top step. The merge of each pull request is offered in Needs you, and a person allows it.");
+    expect(level(stage.engine).sentence).toBe("This is the top level. The merge of each pull request is offered in Needs you, and a person allows it.");
   });
 
   it("is not made for the last step by items that only came out: that step is earned by what people merged", async () => {
@@ -649,7 +649,7 @@ describe("lowering a line", () => {
     const { engine, fake } = stage;
     await comeOut(stage, ...range(1, 5));
     await accept(stage);
-    expect(await move(stage, "asks")).toBe("This line now asks before it pushes. A person looks at each change before anything is pushed.");
+    expect(await move(stage, "asks")).toBe("This line now asks before it pushes. A person looks at each change before anything is pushed. The pull request then opens ready for review.");
     expect(levelOf(lineOf(fileText(engine)))).toBe("asks");
     expect(policyOnSensei(fake)).toMatchObject({ approve_before_push: true });
     expect(record(engine).levels?.at(-1)).toMatchObject({ from: "draft", to: "asks", by: "person" });
@@ -710,10 +710,10 @@ describe("the number of the offer's rule", () => {
     const stage = await ready();
     const { engine } = stage;
     expect(engine.ctx.data.rules().offer_after).toBe(20);
-    expect(level(engine).rule).toBe("Offered after 20 items in a row came out without a correction.");
-    expect(changeRules(engine, { offer_after: 10 }).sentence).toBe("Offered after 10 items in a row came out without a correction.");
+    expect(level(engine).rule).toBe("Offered after 20 issues in a row finished without a correction.");
+    expect(changeRules(engine, { offer_after: 10 }).sentence).toBe("Offered after 10 issues in a row finished without a correction.");
     expect(stateFile(engine).rules).toEqual({ offer_after: 10 });
-    expect(level(engine).rule).toBe("Offered after 10 items in a row came out without a correction.");
+    expect(level(engine).rule).toBe("Offered after 10 issues in a row finished without a correction.");
     expect(level(engine).toward?.needed).toBe(10);
     expect(events(engine, "limit.changed").at(0)).toMatchObject({ data: { limit: "offer_after", value: 10 } });
   });

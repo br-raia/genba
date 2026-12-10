@@ -81,7 +81,7 @@ describe("Genba closed for a week", () => {
     expect(paused(stage.fake)).toBe(true);
     const line = shown(again);
     expect(line.stopped).toMatchObject({ late: true, station: "build", sentence: "Build failed the same way three times while Genba was closed (tests_failed)." });
-    expect(line.sentence).toBe("This line stopped itself: Build failed the same way three times while Genba was closed (tests_failed). Look at the last item, then resume the line.");
+    expect(line.sentence).toBe("This line stopped itself: Build failed the same way three times while Genba was closed (tests_failed). Look at the last issue, then resume the line.");
     expect(record(again).stops).toHaveLength(1);
     expect(events(again, "line.stopped_itself")[0].data).toMatchObject({ late: true });
     // The past is read once: one pause, and each of the three items once.
@@ -758,7 +758,7 @@ describe("A failure whose reason is missing", () => {
     for (const issue of [1, 2, 3]) await send(stage, issue);
     expect(paused(stage.fake)).toBe(true);
     expect(record(stage.engine).stops?.[0]).toMatchObject({ reason: "none", code: null, kind: "step_failed", station: "build", why: "Build failed three times, and Sensei gave no reason." });
-    expect(shown(stage.engine).sentence).toBe("This line stopped itself: Build failed three times, and Sensei gave no reason. Look at the last item, then resume the line.");
+    expect(shown(stage.engine).sentence).toBe("This line stopped itself: Build failed three times, and Sensei gave no reason. Look at the last issue, then resume the line.");
     const told = events(stage.engine, "line.stopped_itself")[0].data;
     expect(told).toMatchObject({ reason: "none", kind: "step_failed", count: 3 });
     expect(told.code ?? null).toBeNull();

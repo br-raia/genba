@@ -1,6 +1,6 @@
 /**
  * Genba's own data is plain files in one folder: JSON, and JSON lines for
- * logs. No database, so `npx genba` needs nothing built for the machine.
+ * logs. No database, so `npx @senselab-ai/genba` needs nothing built for the machine.
  */
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";

@@ -1,6 +1,6 @@
 /**
  * Needs you: on the left each thing that waits, as a small picture of its
- * line with the asking station lit. On the right the one that is open, with
+ * line with the asking step lit. On the right the one that is open, with
  * the answer. A, C and R answer; J and K move. A merge that waits to be
  * allowed is here too: a person allows each one.
  */
@@ -13,6 +13,7 @@ import { typingIn } from "../frame.js";
 import { needsSub, since } from "../lib/format.js";
 import { needsYouKey } from "../lib/keys.js";
 import { to, type Route } from "../lib/route.js";
+import { askOf } from "../lib/work.js";
 import { Loading, PageProblem, Pager, ProblemLine, Unable } from "../ui.js";
 import { AskButton, AskedLine } from "./Ask.js";
 import { Ladder, NumberChips, OfferButtons, ResumeButton } from "./May.js";
@@ -24,18 +25,39 @@ type NeedsRoute = Extract<Route, { page: "needs_you" }>;
 const PAGE = 50;
 const enc = encodeURIComponent;
 
-/** An item that waits for an answer. */
+/** An issue that waits for an answer. */
 function ItemNeed({ need, pressed }: { need: Extract<Need, { kind: "item" }>; pressed: Pressed | null }) {
   const item = useRead<ItemDetail>(`/api/items/${enc(need.item.id)}`, [`item:${need.item.id}`]);
   const may = useMay();
-  const question = item.data?.question ?? need.question;
+  // Just after an answer the issue is read before the list is. It is not asked about a second time.
+  const asked = askOf(need.question, item.data);
+  if (asked.ask === null) {
+    return (
+      <div className="card nqd" data-need={need.id} data-answered>
+        <div className="rh">
+          <b>{need.item.ref}</b>
+          <span>{need.item.title}</span>
+          <Link className="lnk" to={to.item(need.item.id)}>
+            Open its story
+          </Link>
+        </div>
+        <div className="nqa">
+          <div className="words">
+            <p className="qq">{asked.says}</p>
+            <p className="why">It does not wait for an answer any more. It leaves this list in a moment.</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  const question = asked.ask;
   return (
     <div className="card nqd" data-need={need.id}>
       <div className="rh">
         <b>{need.item.ref}</b>
         <span>{need.item.title}</span>
         <Link className="lnk" to={to.item(need.item.id)}>
-          Open its journey
+          Open its story
         </Link>
       </div>
       {item.data ? (
@@ -55,7 +77,7 @@ function ItemNeed({ need, pressed }: { need: Extract<Need, { kind: "item" }>; pr
       ) : item.problem ? (
         <ProblemLine problem={item.problem} retry={item.reload} />
       ) : (
-        <Loading what="Reading the item" />
+        <Loading what="Reading the issue" />
       )}
       <div className="nqa">
         <div className="words">
@@ -77,7 +99,7 @@ function ItemNeed({ need, pressed }: { need: Extract<Need, { kind: "item" }>; pr
 /** A line that stopped: why, and what to do. */
 function LineNeed({ need }: { need: Extract<Need, { kind: "line" }> }) {
   const line = useRead<LineDetail>(`/api/lines/${enc(need.line)}`, [`line:${need.line}`]);
-  // The item that failed last is the one to look at before the line starts again.
+  // The issue that failed last is the one to look at before the line starts again.
   const last = need.stopped?.items[0] ?? null;
   const may = useMay();
   return (
@@ -85,7 +107,7 @@ function LineNeed({ need }: { need: Extract<Need, { kind: "line" }> }) {
       <div className="rh">
         <b>{need.line_name}</b>
         <span className="pill bad">stopped</span>
-        <Link className="lnk" to={to.line(need.line, "may")}>
+        <Link className="lnk" to={to.line(need.line)}>
           Open the line
         </Link>
       </div>
@@ -100,12 +122,13 @@ function LineNeed({ need }: { need: Extract<Need, { kind: "line" }> }) {
           )}
         </div>
         <div className="act-row across">
+          {/* The sentence says to look first, then resume: the first is the main button, as on the line's own page. */}
           {last && (
-            <Link className="btn big" to={to.item(last.id)}>
+            <Link className="btn primary big" to={to.item(last.id)} data-do="look">
               Look at {last.ref}
             </Link>
           )}
-          {may.change && <ResumeButton line={need.line} size="big" words="Resume the line" />}
+          {may.change && <ResumeButton line={need.line} size="big" words="Resume the line" quiet={Boolean(last)} />}
         </div>
         <Unable needs="change" />
       </div>
@@ -116,7 +139,7 @@ function LineNeed({ need }: { need: Extract<Need, { kind: "line" }> }) {
 /** An offer to let a line do more: its numbers, and yes or no. */
 function OfferNeed({ need }: { need: Extract<Need, { kind: "offer" }> }) {
   const may = useMay();
-  // The top step is one a developer may take too. The steps below it are for whoever changes the line's text.
+  // The top level is one a developer may accept too. The levels below it are for whoever changes the line's file.
   const top = need.offer.to === "merge";
   return (
     <div className="card nqd" data-need={need.id}>
@@ -124,7 +147,7 @@ function OfferNeed({ need }: { need: Extract<Need, { kind: "offer" }> }) {
         <b>{need.line_name}</b>
         <span className="pill ask">an offer</span>
         <Link className="lnk" to={to.line(need.line, "may")}>
-          Open the line
+          See what it may do
         </Link>
       </div>
       <div className="nqr">
@@ -162,7 +185,7 @@ function MergeNeed({ need }: { need: Extract<Need, { kind: "merge" }> }) {
         <span>{need.item.title}</span>
         <span className={`pill ${need.merge.state === "refused" ? "bad" : "ask"}`}>{revert ? "Reverts a change" : need.merge.word}</span>
         <Link className="lnk" to={to.item(need.item.id)}>
-          Open its journey
+          Open its story
         </Link>
       </div>
       <MergeBody id={need.item.id} merge={need.merge} big under={<p className="why">{need.sentence}</p>} />
@@ -200,7 +223,7 @@ export function NeedsYouPage({ route }: { route: NeedsRoute }) {
       if (act.do === "move") go(to.needsYou(all[act.to]), { replace: true });
       else if (act.do === "answer") setPressed((before) => ({ decision: act.decision, n: (before?.n ?? 0) + 1 }));
       else if (open?.kind === "item" || open?.kind === "merge") go(to.item(open.item.id));
-      else if (open) go(to.line(open.line));
+      else if (open) go(to.line(open.line, open.kind === "offer" ? "may" : "about"));
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -216,10 +239,10 @@ export function NeedsYouPage({ route }: { route: NeedsRoute }) {
         <div className="card empty" data-empty>
           <Glyph name="check" s={30} c={C.done} w={2.4} />
           <p className="qq">Nothing needs you.</p>
-          <p className="mute">When a station asks, a line stops, a line can be offered more, or a merge waits to be allowed, it shows here.</p>
+          <p className="mute">There is nothing to do here. When a step asks you something, a line stops, a line can be allowed to do more, or a merge waits to be allowed, it is listed here.</p>
           <div className="row-btns">
             <Link className="btn" to={to.floor()}>
-              Go to the floor
+              Go home
             </Link>
           </div>
         </div>

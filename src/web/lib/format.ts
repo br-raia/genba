@@ -16,7 +16,7 @@ export function moneyShort(usd: number | null | undefined): string {
   return usd >= 100 ? `$${Math.round(usd)}` : money(Math.round(usd * 100) / 100);
 }
 
-/** `3 items`, `1 item`. */
+/** `3 issues`, `1 issue`. */
 export function count(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
@@ -94,21 +94,24 @@ export function moment(iso: string | null | undefined, now: number): string {
 /** The five meanings a colour has on every page. */
 export type Tone = "work" | "ask" | "bad" | "done" | "idle";
 
-/** The word and the colour of a line's state. */
-export function lineTone(state: LineState): { tone: Tone; word: string } {
+/**
+ * The word and the colour of a line's state. A line that takes nothing new
+ * says who made it so: a person paused it, Sensei did, or it stopped itself.
+ */
+export function lineTone(state: LineState, by: "person" | "sensei" | "itself" | null = null): { tone: Tone; word: string } {
   switch (state) {
     case "flowing":
-      return { tone: "work", word: "Flowing" };
+      return { tone: "work", word: "Working" };
     case "needs_person":
       return { tone: "ask", word: "Needs a person" };
     case "stopped":
-      return { tone: "bad", word: "Stopped" };
+      return { tone: "bad", word: by === "person" ? "Paused" : by === "sensei" ? "Paused by Sensei" : by === "itself" ? "Stopped itself" : "Stopped" };
     case "quiet":
-      return { tone: "idle", word: "Quiet" };
+      return { tone: "idle", word: "On" };
     case "off":
       return { tone: "idle", word: "Off" };
     case "not_pushed":
-      return { tone: "idle", word: "Not on Sensei yet" };
+      return { tone: "idle", word: "Not turned on yet" };
   }
 }
 
@@ -116,7 +119,7 @@ export function lampTone(lamp: Lamp): Tone {
   return lamp === "working" ? "work" : lamp === "asks" ? "ask" : lamp === "stopped" ? "bad" : "idle";
 }
 
-/** The colour of an item's box. */
+/** The colour of an issue's box. */
 export function itemTone(state: ItemState): Tone {
   switch (state) {
     case "working":
@@ -135,7 +138,7 @@ export function itemTone(state: ItemState): Tone {
   }
 }
 
-/** The word for an item's state. */
+/** The word for the state of an issue a line works on. */
 export function itemWord(state: ItemState): string {
   switch (state) {
     case "working":
@@ -143,11 +146,11 @@ export function itemWord(state: ItemState): string {
     case "needs_person":
       return "Waits for a person";
     case "out":
-      return "Came out";
+      return "Finished";
     case "failed":
       return "Failed";
     case "sent_back":
-      return "Sent back";
+      return "Stopped";
     case "waiting_to_start":
       return "Waits to start";
     case "cancelled":
@@ -155,7 +158,33 @@ export function itemWord(state: ItemState): string {
   }
 }
 
-/** How a station of an item's journey is drawn, and the word under it. */
+/**
+ * The word at the top of an issue's story. An issue of a try says so, and
+ * one that ended says what came of it in words a newcomer knows.
+ */
+export function storyWord(state: ItemState, isTry: boolean, pull: boolean, draft = false): string {
+  const word = ((): string => {
+    switch (state) {
+      case "working":
+        return "Working";
+      case "needs_person":
+        return "Waits for a person";
+      case "waiting_to_start":
+        return "Waits to start";
+      case "out":
+        return isTry ? "Worked" : pull ? (draft ? "Draft pull request opened" : "Pull request opened") : "Done";
+      case "sent_back":
+        return "Stopped";
+      case "failed":
+        return "Failed";
+      case "cancelled":
+        return "Cancelled";
+    }
+  })();
+  return isTry ? `A try: ${word.charAt(0).toLowerCase()}${word.slice(1)}` : word;
+}
+
+/** How a step of an issue's story is drawn, and the word under it. */
 export function stopTone(state: StationRunState): { tone: Tone; word: string | null; reached: boolean } {
   switch (state) {
     case "passed":
@@ -167,7 +196,7 @@ export function stopTone(state: StationRunState): { tone: Tone; word: string | n
     case "asks":
       return { tone: "ask", word: "asks you", reached: true };
     case "sent_back":
-      return { tone: "ask", word: "sent it back", reached: true };
+      return { tone: "ask", word: "stopped it", reached: true };
     case "failed":
       return { tone: "bad", word: "failed", reached: true };
     case "cancelled":

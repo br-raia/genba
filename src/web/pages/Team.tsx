@@ -11,7 +11,9 @@ import { Link, useAct, useApp, useMay, useRead } from "../ctx.js";
 import { C, Glyph, Pips } from "../draw.js";
 import { count, hostOf, moment } from "../lib/format.js";
 import { to } from "../lib/route.js";
+import { teamSay } from "../lib/settings.js";
 import { Dialog, Help, Loading, PageProblem, ProblemLine } from "../ui.js";
+import { SetSay } from "./parts.js";
 
 /** How tall a person's row and a line's card are, so the links between them can be drawn without measuring. */
 const ROW = 54;
@@ -259,7 +261,7 @@ function AskCard({ line }: { line: AsksView }) {
       <span className="at-st">
         {line.asks.map((ask, at) => (
           <span key={at} className={`pill ${ask.problem ? "bad" : "ask"}`} title={ask.problem ?? `${ask.label ?? ask.said} is asked`}>
-            {ask.station ?? "every station"}
+            {ask.station ?? "every step"}
             {ask.problem ? `: ${ask.said}?` : ""}
           </span>
         ))}
@@ -300,7 +302,7 @@ function WhoIsAsked({ team }: { team: TeamResponse }) {
         <h3>
           Who is asked, and who may do what
           <Help label="How a level is set">
-            What a person may do follows their role on Sensei: an admin changes lines and limits, a developer answers and sends items, anyone else sees. An admin can set a developer to see only here. Nobody gets more here than Sensei gives.
+            What a person may do follows their role on Sensei: an admin changes lines and limits, a developer answers and gives a line an issue, anyone else sees. An admin can set a developer to see only here. Nobody gets more here than Sensei gives.
           </Help>
         </h3>
         <span className="legend">
@@ -308,7 +310,7 @@ function WhoIsAsked({ team }: { team: TeamResponse }) {
             <svg className="glyph" width="22" height="8" aria-hidden="true">
               <path d="M1 4h20" stroke={C.ask} strokeWidth="2" strokeLinecap="round" />
             </svg>{" "}
-            a station asks
+            a step asks
           </span>
           <span>
             <svg className="glyph" width="22" height="8" aria-hidden="true">
@@ -328,7 +330,7 @@ function WhoIsAsked({ team }: { team: TeamResponse }) {
             <li className="asker none" data-no-asks>
               <b>No line names who is asked.</b>
               <span className="mute">
-                Write <code>asks: a name</code> in a line's text, and its questions go to that person.
+                Write <code>asks: a name</code> in a line's file, and its questions go to that person.
               </span>
             </li>
           )}
@@ -364,7 +366,7 @@ function WhoIsAsked({ team }: { team: TeamResponse }) {
             <Pips level="see" /> sees
           </span>
           <span>
-            <Pips level="answer" /> answers and sends items
+            <Pips level="answer" /> answers, and gives a line an issue
           </span>
           <span>
             <Pips level="change" /> changes lines and limits
@@ -408,10 +410,12 @@ export function SignOut() {
 }
 
 export function TeamAndServer() {
+  const may = useMay();
   const team = useRead<TeamResponse>("/api/team", ["team", "settings", "session", "floor"]);
   if (!team.data) return team.problem ? <PageProblem problem={team.problem} retry={team.reload} /> : <Loading what="Reading the team" />;
   return (
     <div className="sets" data-page="team">
+      <SetSay part="team" say={teamSay(may.level)} />
       <Server team={team.data} />
       <WhoIsAsked team={team.data} />
     </div>

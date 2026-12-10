@@ -32,8 +32,8 @@ import {
   whoWord,
 } from "../src/web/lib/format.js";
 import { findPeople, SEARCH_ABOVE } from "../src/shared/ask.js";
-import { commands, fit, search, type PaletteFacts } from "../src/web/lib/palette.js";
-import { href, pageName, parse, title, to, topTab, type Route } from "../src/web/lib/route.js";
+import { commands, fit, isNumber, results, search, workAsk, workCommands, type PaletteFacts } from "../src/web/lib/palette.js";
+import { href, pageName, parse, title, to, topTab, trailOf, type Route } from "../src/web/lib/route.js";
 
 describe("the words for who a waiting item waits for", () => {
   const you = { you: true, name: null, asked_at: null, sentence: null };
@@ -164,6 +164,9 @@ describe("one meaning for each colour", () => {
 
   it("has a word beside every colour", () => {
     for (const state of ["flowing", "needs_person", "stopped", "quiet", "off", "not_pushed"] as const) expect(lineTone(state).word).not.toBe("");
+    // A line that takes nothing new says who made it so. A person who paused it does not read "Stopped".
+    expect([lineTone("stopped", "person"), lineTone("stopped", "sensei"), lineTone("stopped", "itself"), lineTone("stopped")].map((one) => one.word)).toEqual(["Paused", "Paused by Sensei", "Stopped itself", "Stopped"]);
+    expect(lineTone("quiet", "person").word).toBe("On");
     for (const state of ["working", "needs_person", "out", "failed", "sent_back", "waiting_to_start", "cancelled"] as const) expect(itemWord(state)).not.toBe("");
     // A station an item passed needs no word, and one it has not come to has none yet.
     expect(stopTone("passed")).toEqual({ tone: "done", word: null, reached: true });
@@ -178,13 +181,20 @@ describe("the addresses of the pages", () => {
   const routes: Route[] = [
     { page: "floor", state: null, q: "" },
     { page: "floor", state: "needs_person", q: "bugs first" },
+    { page: "work", line: null, ended: null, q: "", tries: false },
+    { page: "work", line: "issues-to-prs", ended: "stopped", q: "471", tries: true },
+    { page: "lines", q: "" },
+    { page: "lines", q: "bugs" },
+    { page: "station", line: "issues-to-prs", station: null, tab: "about" },
     { page: "station", line: "issues-to-prs", station: null, tab: "rules" },
     { page: "station", line: "issues-to-prs", station: null, tab: "history" },
     { page: "station", line: "issues-to-prs", station: "triage", tab: "now" },
     { page: "station", line: "issues-to-prs", station: "read_it", tab: "rules" },
     { page: "item", id: "00000000-0000-4000-8000-0000000000f3", tab: "journey" },
     { page: "item", id: "run 1/2", tab: "change" },
-    { page: "start" },
+    { page: "start", line: null, fresh: false },
+    { page: "start", line: "issues-to-prs", fresh: false },
+    { page: "start", line: null, fresh: true },
     { page: "try", id: "8372d0c7" },
     { page: "needs_you", at: null },
     { page: "needs_you", at: "issues-to-prs" },
@@ -207,66 +217,124 @@ describe("the addresses of the pages", () => {
     expect(routes.map(href)).toEqual([
       "/",
       "/?state=needs_person&q=bugs+first",
+      "/work",
+      "/work?line=issues-to-prs&ended=stopped&q=471&tries=1",
+      "/lines",
+      "/lines?q=bugs",
       "/lines/issues-to-prs",
+      "/lines/issues-to-prs?tab=rules",
       "/lines/issues-to-prs?tab=history",
-      "/lines/issues-to-prs/stations/triage",
-      "/lines/issues-to-prs/stations/read_it?tab=rules",
+      "/lines/issues-to-prs/steps/triage",
+      "/lines/issues-to-prs/steps/read_it?tab=rules",
       "/items/00000000-0000-4000-8000-0000000000f3",
       "/items/run%201%2F2?tab=change",
       "/start",
+      "/start?line=issues-to-prs",
+      "/start?new=1",
       "/tries/8372d0c7",
       "/needs-you",
       "/needs-you?at=issues-to-prs",
       "/numbers",
       "/numbers?days=90&line=bugs",
-      "/sources",
-      "/sources?source=acme%2Fapp",
+      "/settings/repositories",
+      "/settings/repositories?source=acme%2Fapp",
       "/settings",
       "/settings/usage",
     ]);
-    expect([to.line("bugs"), to.station("bugs", "fix"), to.item("r1", "sensei"), to.numbers(7), to.settings("limits")]).toEqual([
+    expect([to.line("bugs"), to.line("bugs", "may"), to.station("bugs", "fix"), to.item("r1", "sensei"), to.numbers(7), to.settings("limits"), to.work({ line: "bugs" }), to.lines()]).toEqual([
       "/lines/bugs",
-      "/lines/bugs/stations/fix",
+      "/lines/bugs?tab=may",
+      "/lines/bugs/steps/fix",
       "/items/r1?tab=sensei",
       "/numbers?days=7",
       "/settings/limits",
+      "/work?line=bugs",
+      "/lines",
     ]);
   });
 
   it("takes what it does not know as the usual, and an address it does not have as not found", () => {
     expect(parse("/numbers", "?days=12")).toEqual({ page: "numbers", days: 30, line: null });
     expect(parse("/items/r1", "?tab=team")).toEqual({ page: "item", id: "r1", tab: "journey" });
-    expect(parse("/lines/bugs/", "")).toEqual({ page: "station", line: "bugs", station: null, tab: "rules" });
-    for (const address of ["/team", "/settings/team", "/lines", "/lines/bugs/stations", "/items/a/b", "/start/now", "/%E0%A4%A"]) {
+    // A line's own page is what its address opens: how it stands, and the one thing to do.
+    expect(parse("/lines/bugs/", "")).toEqual({ page: "station", line: "bugs", station: null, tab: "about" });
+    expect(parse("/lines/bugs", "?tab=zebra")).toEqual({ page: "station", line: "bugs", station: null, tab: "about" });
+    // A step has no page of its own called `about`: it opens on what is at it now.
+    expect(parse("/lines/bugs/steps/fix", "?tab=about")).toEqual({ page: "station", line: "bugs", station: "fix", tab: "now" });
+    expect(parse("/work", "?ended=lost&tries=yes")).toEqual({ page: "work", line: null, ended: null, q: "", tries: false });
+    for (const address of ["/team", "/settings/team", "/lines/bugs/steps", "/lines/bugs/stations", "/lines/bugs/parts/fix", "/items/a/b", "/start/now", "/work/all", "/sources/acme", "/%E0%A4%A"]) {
       expect(parse(address), address).toEqual({ page: "not_found" });
     }
+  });
+
+  it("still opens an address that was kept from before the pages were renamed", () => {
+    // A bookmark to the repositories, to a step by its older word, to the setup, and to a line with a tab.
+    expect(parse("/sources")).toEqual({ page: "sources", source: null });
+    expect(parse("/sources", "?source=acme%2Fapp")).toEqual({ page: "sources", source: "acme/app" });
+    expect(href(parse("/sources", "?source=acme%2Fapp"))).toBe("/settings/repositories?source=acme%2Fapp");
+    expect(parse("/lines/bugs/stations/fix")).toEqual({ page: "station", line: "bugs", station: "fix", tab: "now" });
+    expect(parse("/lines/bugs/stations/fix", "?tab=history")).toEqual({ page: "station", line: "bugs", station: "fix", tab: "history" });
+    expect(href(parse("/lines/bugs/stations/fix"))).toBe("/lines/bugs/steps/fix");
+    expect(parse("/start")).toEqual({ page: "start", line: null, fresh: false });
+    expect(parse("/lines/bugs", "?tab=rules")).toEqual({ page: "station", line: "bugs", station: null, tab: "rules" });
+    expect(parse("/lines/bugs", "?tab=may")).toEqual({ page: "station", line: "bugs", station: null, tab: "may" });
   });
 
   it("says which tab of the top bar a page is under, and the name its view is recorded by", () => {
     expect(routes.map(topTab)).toEqual([
       "floor",
       "floor",
-      "floor",
-      "floor",
-      "floor",
-      "floor",
-      "floor",
-      "floor",
-      "sources",
-      "sources",
+      // Everything that ran is Work: the list, an issue and a try.
+      "work",
+      "work",
+      // A line, a step of it and its setup are under Lines, where a line is made and changed.
+      "lines",
+      "lines",
+      "lines",
+      "lines",
+      "lines",
+      "lines",
+      "lines",
+      "work",
+      "work",
+      "lines",
+      "lines",
+      "lines",
+      "work",
       "needs_you",
       "needs_you",
       "numbers",
       "numbers",
-      "sources",
-      "sources",
+      // Connecting a repository is a setting.
+      "settings",
+      "settings",
       "settings",
       "settings",
     ]);
+    expect(routes.map(pageName)).toEqual(routes.map((route) => route.page));
+    expect(title({ page: "work", line: null, ended: null, q: "", tries: false })).toBe("Work · Genba");
+    expect(title({ page: "lines", q: "" })).toBe("Lines · Genba");
+    expect(title({ page: "station", line: "bugs", station: null, tab: "about" })).toBe("A line · Genba");
+    expect(title({ page: "station", line: "bugs", station: "fix", tab: "now" })).toBe("A step of a line · Genba");
+    expect(title({ page: "sources", source: null })).toBe("Repositories · Genba");
     expect(topTab({ page: "not_found" })).toBeNull();
     expect(pageName({ page: "not_found" })).toBeNull();
     expect(pageName({ page: "needs_you", at: null })).toBe("needs_you");
     expect(title({ page: "numbers", days: 30, line: null })).toBe("Numbers · Genba");
+  });
+
+  it("names the setup by its line, and a new line apart from where the setup was left", () => {
+    expect([to.start(), to.start("bugs"), to.newLine()]).toEqual(["/start", "/start?line=bugs", "/start?new=1"]);
+    // A line named in the address wins over `new`: the setup of a line is never a blank form.
+    expect(parse("/start", "?line=bugs&new=1")).toEqual({ page: "start", line: "bugs", fresh: false });
+    expect(parse("/start", "?new=0")).toEqual({ page: "start", line: null, fresh: false });
+  });
+
+  it("puts how many things wait for the person at the start of the tab's title", () => {
+    expect(title({ page: "floor", state: null, q: "" })).toBe("Home · Genba");
+    expect(title({ page: "floor", state: null, q: "" }, 2)).toBe("(2) Home · Genba");
+    expect(title({ page: "item", id: "r1", tab: "journey" }, 1)).toBe("(1) An issue · Genba");
+    expect(title({ page: "start", line: null, fresh: false }, 0)).toBe("Set up a line · Genba");
   });
 });
 
@@ -283,7 +351,9 @@ describe("the palette", () => {
   const list = commands(facts);
 
   it("lists every page, the main actions and every line", () => {
-    expect(list.filter((one) => one.kind === "Go to").map((one) => one.to)).toEqual(["/", "/needs-you", "/numbers", "/sources", "/settings", "/settings/limits", "/settings/lines", "/settings/usage"]);
+    // The six words of the top bar, in its order, then the parts of Settings.
+    expect(list.filter((one) => one.kind === "Go to").map((one) => one.to)).toEqual(["/", "/needs-you", "/work", "/lines", "/numbers", "/settings", "/settings/repositories", "/settings/limits", "/settings/lines", "/settings/usage"]);
+    expect(list.slice(0, 6).map((one) => one.label)).toEqual(["Home", "Needs you (3)", "Work", "Lines", "Numbers", "Settings"]);
     expect(list.filter((one) => one.kind === "Do").map((one) => one.act)).toEqual(["new_line", "stop_all", "usage_off"]);
     expect(list.filter((one) => one.kind === "Line").map((one) => one.to)).toEqual(["/lines/issues-to-prs", "/lines/bugs-reproduced-first"]);
     expect(list.find((one) => one.id === "go-needs")?.label).toBe("Needs you (3)");
@@ -306,8 +376,12 @@ describe("the palette", () => {
     expect(search(list, "num")[0].id).toBe("go-numbers");
     expect(search(list, "stop")[0].id).toBe("do-stop");
     expect(search(list, "BUGS")[0].id).toBe("line-bugs-reproduced-first");
-    // "lines" is in a page's name and in the hidden words of the floor.
-    expect(search(list, "lines").map((one) => one.id)).toEqual(["go-lines", "do-stop", "go-floor"]);
+    // "lines" is a page's name, is in two other labels, and is in the hidden words of Home.
+    expect(search(list, "lines").map((one) => one.id)).toEqual(["go-lines", "go-files", "do-stop", "go-floor"]);
+    // The older words still find the pages they named.
+    expect(search(list, "sources")[0].id).toBe("go-sources");
+    expect(search(list, "repositories")[0].id).toBe("go-sources");
+    expect(search(list, "history")[0].id).toBe("go-work");
     // A hidden word finds it too: the repository of a line, another word for stopping.
     expect(search(list, "billing").map((one) => one.id)).toEqual(["line-bugs-reproduced-first"]);
     expect(search(list, "pause").map((one) => one.id)).toEqual(["do-stop"]);
@@ -319,6 +393,74 @@ describe("the palette", () => {
     expect(search(list, "settings zebra")).toEqual([]);
     expect(fit(list[0], "zebra")).toBeNull();
     expect(fit(list[0], "")).toBe(0);
+  });
+
+  it("finds a try by its line, and says how it went so two tries of a line can be told apart", () => {
+    const withTries = commands({
+      ...facts,
+      tries: [
+        { id: "t2", line: "issues-to-prs", line_name: "Issues to pull requests", said: "A try is running on 2 issues." },
+        { id: "t1", line: "issues-to-prs", line_name: "Issues to pull requests", said: "Tried on 3 issues: 2 of 3 worked." },
+      ],
+    });
+    const tries = withTries.filter((one) => one.kind === "Try");
+    expect(tries.map((one) => [one.label, one.to])).toEqual([
+      ["A try of Issues to pull requests, running on 2 issues", "/tries/t2"],
+      ["A try of Issues to pull requests, on 3 issues: 2 of 3 worked", "/tries/t1"],
+    ]);
+    expect(search(withTries, "try").map((one) => one.id)).toEqual(["try-t2", "try-t1"]);
+    expect(search(withTries, "tries").map((one) => one.id)).toEqual(["go-work", "try-t2", "try-t1"]);
+    // With no tries kept, none is listed.
+    expect(list.some((one) => one.kind === "Try")).toBe(false);
+  });
+
+  it("asks the server for work by a number at once, and by words only from the third letter", () => {
+    expect([isNumber("12"), isNumber(" #12 "), isNumber("12a"), isNumber("#"), isNumber("")]).toEqual([true, true, false, false, false]);
+    expect([workAsk("7"), workAsk("#471"), workAsk("lo"), workAsk("log"), workAsk("  "), workAsk("x".repeat(200))?.length]).toEqual(["7", "471", null, "log", null, 80]);
+  });
+
+  it("lists an issue the server found by its number and title, marks one of a try, and puts a number's issues first", () => {
+    const long = "A title that goes on and on, far past what one row of the palette can hold in view";
+    const work = workCommands([
+      { item: { id: "i1", ref: "#471", title: "Login fails after a reset", try: false }, line_name: "Issues to pull requests" },
+      { item: { id: "i2", ref: "#471", title: long, try: true }, line_name: "Bugs, reproduced first" },
+      { item: { id: "i3", ref: "run 9", title: null, try: false }, line_name: "Docs" },
+    ]);
+    expect(work.map((one) => [one.id, one.kind, one.to])).toEqual([
+      ["issue-i1", "Issue", "/items/i1"],
+      ["issue-i2", "Issue of a try", "/items/i2"],
+      ["issue-i3", "Issue", "/items/i3"],
+    ]);
+    expect(work[0].label).toBe("#471 Login fails after a reset");
+    expect(work[1].label).toHaveLength("#471 ".length + 60);
+    expect(work[1].label.endsWith("…")).toBe(true);
+    expect(work[2].label).toBe("run 9");
+    // A number is the number of an issue: what was found comes first. Words: the pages first, the issues after.
+    expect(results(list, work, "471").map((one) => one.id)).toEqual(["issue-i1", "issue-i2", "issue-i3"]);
+    expect(results(list, work, "num").map((one) => one.id)).toEqual(["go-numbers", "issue-i1", "issue-i2", "issue-i3"]);
+    // Never more than the list holds, and at most four issues among the rest.
+    const many = workCommands(Array.from({ length: 9 }, (_, at) => ({ item: { id: `m${at}`, ref: `#${at}`, title: "Line", try: false }, line_name: "x" })));
+    expect(results(list, many, "line")).toHaveLength(8);
+    expect(results(list, many, "line").filter((one) => one.kind === "Issue")).toHaveLength(4);
+    expect(results(list, many, "3").filter((one) => one.kind === "Issue")).toHaveLength(4);
+  });
+});
+
+describe("where a page sits", () => {
+  it("leads from the line to the try and the step, in that order, and leaves each out when there is none", () => {
+    const line = { line: "bugs", line_name: "Bugs, reproduced first" };
+    expect(trailOf(line)).toEqual([{ name: "Bugs, reproduced first", to: "/lines/bugs" }]);
+    // An issue of a try: the line, then the try. The issue's own name comes after, and is not a link.
+    expect(trailOf({ ...line, try_id: "t1" })).toEqual([
+      { name: "Bugs, reproduced first", to: "/lines/bugs" },
+      { name: "A try", to: "/tries/t1" },
+    ]);
+    // A step of a line.
+    expect(trailOf({ ...line, step: { id: "fix", name: "Fix" } })).toEqual([
+      { name: "Bugs, reproduced first", to: "/lines/bugs" },
+      { name: "Fix", to: "/lines/bugs/steps/fix" },
+    ]);
+    expect(trailOf({ ...line, try_id: null, step: null })).toHaveLength(1);
   });
 });
 

@@ -315,7 +315,7 @@ function mustHaveSources(ctx: Context): void {
 const SOURCE_ID = /^[\w.:-]{1,80}$/;
 
 function mustSourceId(id: string): string {
-  if (!SOURCE_ID.test(id)) throw notFound("a source of that id");
+  if (!SOURCE_ID.test(id)) throw notFound("a repository of that id");
   return id;
 }
 
@@ -340,8 +340,14 @@ function itemOf(ctx: Context, item: Pick<SenseiItem, keyof SenseiItem>): SourceI
 export async function sourceShape(ctx: Context, id: string): Promise<SourceShape> {
   mustHaveSources(ctx);
   const shape = await ctx.must().sourceShape(mustSourceId(id));
+  // What already starts from a label here, as far as the last round read it. A line that is not made yet cannot take one of these.
+  const where = ctx.lists.sources?.find((source) => source.id === id)?.where.toLowerCase();
+  const starts = (ctx.lists.rules ?? [])
+    .filter((rule) => where !== undefined && rule.source?.kind === "github" && rule.source.where.toLowerCase() === where && typeof rule.when?.label === "string")
+    .map((rule) => ({ label: rule.when.label, by: rule.name ?? "Another line" }));
   return {
     labels: (shape.labels ?? []).map((label) => ({ name: label.name, color: label.color ?? null })),
+    starts,
     columns: shape.columns ?? [],
     assignees: shape.assignees ?? [],
   };

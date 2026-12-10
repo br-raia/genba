@@ -236,6 +236,8 @@ describe("How Genba tells whether Sensei asks by itself", () => {
     expect((await detect(clientFor(fake))).asks_policy).toBe(true);
 
     fake.world.parts.asks_policy = false;
+    // A Sensei from before `asks` is from before `title` too.
+    fake.world.parts.title_policy = false;
     const old = call(fake, "POST", "/v1/agents/check", { definition: { steps: [{ id: "one", agent: "nobody-saved", input: {}, policy: { asks: "00000000-0000-4000-8000-000000000000" } }] } });
     expect(old.body).toMatchObject({ ok: false, error: "steps[0].policy: unknown key 'asks'. Known: draft, closes, branch, pr, approve_before_push, open_pr" });
     expect((await detect(clientFor(fake))).asks_policy).toBe(false);
@@ -307,8 +309,8 @@ describe("A person a line names who cannot be asked", () => {
     engine.ctx.folder.write(LINE, shapeLine({ limits: { at_once: 5 } }).text);
     const cases: [string, RegExp][] = [
       ["Nobody Here", /^`asks` names Nobody Here, and nobody of the project on Sensei is called that\./],
-      ["Noor Haddad", /^`asks` names Noor Haddad, who cannot answer items on Sensei\. Name someone who can\.$/],
-      [noor, /who cannot answer items on Sensei\. Name someone who can\.$/],
+      ["Noor Haddad", /^`asks` names Noor Haddad, who cannot answer a line's questions on Sensei\. Name someone who can\.$/],
+      [noor, /who cannot answer a line's questions on Sensei\. Name someone who can\.$/],
       // A file copied from another account keeps that account's ids. Lee is a person there, and nobody here.
       [lee, /and nobody of the project on Sensei is called that\./],
       [UNKNOWN, /and nobody of the project on Sensei is called that\./],

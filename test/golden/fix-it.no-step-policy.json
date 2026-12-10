@@ -116,8 +116,8 @@
     }
   ],
   "notes": [
-    "This Sensei cannot give a station its own rules yet. Pull requests open ready for review and do not close the issue.",
-    "A person is asked only about items sent by hand, because only a request can ask for it."
+    "This Sensei cannot give a step its own rules yet. Pull requests open ready for review and do not close the issue.",
+    "A person is asked only about issues given by hand, because only a request can ask for it."
   ],
   "digest": "c99df71284a630d1"
 }

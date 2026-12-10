@@ -9,14 +9,15 @@ import type { KnownLine } from "../engine/context.js";
 import type { Engine } from "../engine/engine.js";
 import { count, money } from "../floor/lines.js";
 import { tryView } from "../floor/pages.js";
+import { isLive } from "../floor/store.js";
 import type { Pushed } from "../data/state.js";
 import { baseOf, type Compiled } from "../lines/compile.js";
-import { look, push } from "../lines/plan.js";
+import { look } from "../lines/plan.js";
 import { SHAPES } from "../lines/shapes.js";
 import { notFound, Refusal } from "../refusal.js";
 import { toProblem } from "../sensei/errors.js";
 import { issueInput } from "./items.js";
-import { freshPeople, mustLine } from "./lines.js";
+import { freshPeople, mustLine, sendLine } from "./lines.js";
 
 /** Sensei's own limit for an item when a line sets none. */
 const SENSEI_ITEM_USD = 5;
@@ -29,8 +30,8 @@ function ceiling(items: number, each: number, about: number | null): TryEstimate
     at_most_usd: atMost,
     about_usd: about,
     sentence:
-      `At most ${money(atMost)} for ${count(items, "item")}: Sensei stops each at ${money(each)}.` +
-      (about !== null ? ` Going by this line's last items, about ${money(about)}.` : ""),
+      `At most ${money(atMost)} for ${count(items, "issue")}: Sensei stops each at ${money(each)}.` +
+      (about !== null ? ` Going by this line's last issues, about ${money(about)}.` : ""),
   };
 }
 
@@ -57,13 +58,18 @@ function changed(pushed: Pushed | null | undefined, compiled: Compiled): Refusal
   return new Refusal("line_changed", asksOnly ? "Sensei does not have who this line asks as it is now. Turn it on again or turn it off, then try it." : "The file changed since the line was turned on. Turn it on again or turn it off, then try it.", 409);
 }
 
+/** Why a line that Sensei has from another Genba is not tried from here. */
+export const TRY_ELSEWHERE = "Sensei already has a line of this name, which this Genba did not send. A try would change its steps there. Take the line over first.";
+/** The other way out, where lines are made here: a line made here never shares a name on Sensei with one that is there. */
+export const TRY_ELSEWHERE_OR = `${TRY_ELSEWHERE} Or remove it here and make a new one, which Sensei keeps apart from that one.`;
+
 export async function tryLine(engine: Engine, id: string, request: TryRequest): Promise<TryStarted> {
   const { ctx } = engine;
   const client = ctx.must();
   const line = mustLine(engine, id);
   if (!line.compiled || !line.line) throw new Refusal("line_has_problems", "The line's file has problems. Fix them, then try it.", 422, line.problems);
   if (!line.compiled.takes_issue) {
-    throw new Refusal("nothing_to_try_on", "This line starts on a schedule and takes no issue, so there are no items to try it on.", 409);
+    throw new Refusal("nothing_to_try_on", "This line starts on a schedule and takes no issue, so there is no issue to try it on.", 409);
   }
   const items = Array.isArray(request?.items) ? [...new Set(request.items)] : [];
   if (items.length < 1 || items.length > 5 || !items.every((one) => Number.isInteger(one) && one > 0)) {
@@ -82,7 +88,10 @@ export async function tryLine(engine: Engine, id: string, request: TryRequest): 
   if (line.record.on && line.record.pushed?.digest !== compiled.digest) throw changed(line.record.pushed, compiled);
   const now = ctx.now().toISOString();
   const sensei = await look(client, compiled, ctx.have);
-  const saved = await push(client, compiled, sensei, ctx.have, now, false);
+  // A try saves the stations on Sensei under the line's name. A line of that name which this Genba did not send
+  // may be on and working there: a try would change what it does. Asked of Sensei now, not of the last round.
+  if (!line.record.pushed && sensei.agents.get(compiled.parent)) throw new Refusal("line_elsewhere", ctx.repo ? TRY_ELSEWHERE : TRY_ELSEWHERE_OR, 409);
+  const saved = await sendLine(engine, id, compiled, sensei, now, false);
   if (!line.record.on) ctx.data.setLine(id, { pushed: saved, on: false });
   // The stations are on Sensei now. Read the lists again, or the line would look as if part of it were gone.
   await engine.watcher.refreshLists();
@@ -113,9 +122,26 @@ export async function tryLine(engine: Engine, id: string, request: TryRequest): 
     try_id: record.id,
     sentence:
       started === items.length
-        ? `The line is trying ${count(started, "item")}. Nothing will be opened.`
-        : `The line is trying ${started} of ${items.length} items. The rest did not start: ${stoppedBy}`,
+        ? `The line is trying ${count(started, "issue")}. Nothing will be opened.`
+        : `The line is trying ${started} of ${items.length} issues. The rest did not start: ${stoppedBy}`,
   };
+}
+
+/**
+ * A try as its page shows it, whole the first time. What each step of an
+ * ended issue said is kept for the newest few issues only, and not across
+ * a restart of Genba. An ended issue whose steps Genba does not hold is
+ * read from Sensei before the page is answered, so its card says what was
+ * made and how it was checked, and not only that it ended. A try has five
+ * issues at most. When Sensei cannot be read, the page says what is known.
+ */
+export async function tryWhole(engine: Engine, id: string): Promise<TryView> {
+  const record = engine.ctx.data.try(id);
+  for (const run of Object.values(record?.runs ?? {})) {
+    const item = engine.ctx.store.get(run);
+    if (item && !isLive(item) && !item.detail) await engine.watcher.read(run).catch(() => undefined);
+  }
+  return tryState(engine, id);
 }
 
 /** A try as its page shows it. The first time it is seen finished, that is recorded once. */

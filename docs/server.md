@@ -9,6 +9,8 @@ Two things to know first.
 
 To look at a server without any of this, run `genba --demo=team`. It is made up, and nothing leaves your machine.
 
+A word on words: where this page says item it means an issue a line works on, and a station is a step of a line. The API and a line's file keep those older names.
+
 ## Start it
 
 ```

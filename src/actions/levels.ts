@@ -13,13 +13,13 @@ import type { LevelChange, OfferRecord } from "../data/state.js";
 import type { KnownLine } from "../engine/context.js";
 import type { Engine } from "../engine/engine.js";
 import { does, levelNow, mayOffer, standing } from "../floor/levels.js";
-import { compile, type Compiled } from "../lines/compile.js";
+import { compile, READS, type Compiled } from "../lines/compile.js";
 import { levelOf, levelText } from "../lines/levels.js";
-import { look, plan, push, type OnSensei } from "../lines/plan.js";
+import { look, plan, type OnSensei } from "../lines/plan.js";
 import { parseLine } from "../lines/schema.js";
 import { Refusal } from "../refusal.js";
 import { WITHOUT } from "../sensei/abilities.js";
-import { freshPeople, mustLine, newestOnSensei } from "./lines.js";
+import { freshPeople, mustLine, newestOnSensei, sendLine } from "./lines.js";
 
 const ANSWERED = "This offer was answered already, or taken back. Look at the line again.";
 
@@ -44,7 +44,7 @@ export function considerOffer(engine: Engine, id: string): void {
     if (!broken) return;
     const gone = ctx.data.changeLine(id, (kept) => (kept.offer?.id === open.id ? { offer: null } : null));
     if (!gone) return;
-    ctx.data.note(id, "offer_taken_back", "The offer to let the line do more was taken back: its items no longer came out in a row.", now);
+    ctx.data.note(id, "offer_taken_back", "The offer to let the line do more was taken back: its issues no longer finished in a row without a correction.", now);
     ctx.hub.changed("floor", "needs_you", `line:${id}`);
     return;
   }
@@ -151,7 +151,7 @@ export function changeLevel(engine: Engine, id: string, request: LevelRequest, o
   if (only !== undefined && request?.to !== only) return Promise.reject(new Refusal("bad_level", `This sets a line to ${only} and nothing else.`));
   // One thing is done to a line at a time: of two yeses to one offer, the second finds it answered.
   return ctx.turn(id, async () => {
-    const client = ctx.must();
+    ctx.must();
     // A yes to an offer that is no longer open is told so first, whatever else changed since.
     if (request?.offer !== undefined && mustLine(engine, id).record.offer?.id !== request.offer) throw new Refusal("offer_answered", ANSWERED, 409);
     const ready = await prepare(engine, id, request?.to);
@@ -188,7 +188,7 @@ export function changeLevel(engine: Engine, id: string, request: LevelRequest, o
       ctx.folder.write(id, ready.text);
       // To and from the top step Sensei is told nothing: it has the line as one that opens pull requests already.
       const nothingToSend = (to === "merge" || from === "merge") && ready.plan.steps.every((step) => step.action === "keep");
-      pushed = nothingToSend ? { ...pushed, at: now, digest: ready.compiled.digest } : await push(client, ready.compiled, ready.sensei, ctx.have, now);
+      pushed = nothingToSend ? { ...pushed, at: now, digest: ready.compiled.digest, reads: READS } : await sendLine(engine, id, ready.compiled, ready.sensei, now);
     }
     const after = await newestOnSensei(engine, line);
     const numbers = accepted?.numbers ?? standing(ctx, line).numbers;

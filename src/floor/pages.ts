@@ -11,17 +11,18 @@ import type {
   NumbersResponse,
   StationChart,
   StationDetail,
-  TryItem,
-  TryView,
 } from "../shared/api.js";
-import type { TryRecord } from "../data/state.js";
 import type { Context, KnownLine } from "../engine/context.js";
 import { questionOf } from "./items.js";
 import { levelView, stopView } from "./levels.js";
-import { count, dotsOf, floorLine, lastDays, limitsOf, money, pausedOf, sourceOf } from "./lines.js";
+import { lineNow, startsWords } from "./line.js";
+import { count, dotsOf, elsewhere, floorLine, lastDays, limitsOf, pausedOf, wasOn } from "./lines.js";
+import { setupPathOf } from "./path.js";
+import { triesOf } from "./tries.js";
+import { workRow } from "./work.js";
 import { mergeNeeds, mergeWaits, WHO_CAN_MERGE } from "./merges.js";
 import { forOther, mayAnswer, waitsView, whoWord } from "./people.js";
-import { brief, dayOf, isLive, type Bucket, type Item } from "./store.js";
+import { brief, dayOf, type Bucket, type Item } from "./store.js";
 
 // ---------------------------------------------------------------- needs you
 
@@ -40,7 +41,7 @@ export function needsYou(ctx: Context, limit: number, cursor: number): NeedsYouR
     const question = questionOf(item);
     const line = question && !item.try ? lineOf(item.line) : undefined;
     if (!question || !line) continue;
-    const station = line.stations.find((one) => one.id === item.station)?.name ?? "a station";
+    const station = line.stations.find((one) => one.id === item.station)?.name ?? "a step";
     const waits = waitsView(ctx, item);
     needs.push({
       kind: "item",
@@ -185,6 +186,7 @@ export function numbers(ctx: Context, days: number, lineId: string | null): Numb
   const open = sum(all, "open");
 
   const items = sum(all, "items");
+  const tries = triesOf(ctx, lineId ?? undefined);
   const working = sum(all, "worked_s");
   const person = sum(all, "waited_person_s");
   const other = sum(all, "waited_other_s");
@@ -216,8 +218,8 @@ export function numbers(ctx: Context, days: number, lineId: string | null): Numb
       waiting_to_start_s: other,
       sentence:
         total > 0
-          ? `${share(working)} of an item's time is work, ${share(person)} is waiting for a person.`
-          : "No item has finished in these days yet.",
+          ? `${share(working)} of the time on an issue is work, ${share(person)} is waiting for a person.`
+          : "No issue has finished in these days yet.",
     },
     pull_requests: {
       known: fate,
@@ -238,16 +240,92 @@ export function numbers(ctx: Context, days: number, lineId: string | null): Numb
     },
     built_from: {
       items,
-      sentence: `Built from ${count(items, "item")} that finished in the last ${days} days. Sensei lists the newest 200 items of a line, so older ones are not counted.`,
+      sentence: `Built from ${count(items, "issue")} that finished in the last ${days} days. Sensei lists the newest 200 of a line, so older ones are not counted.`,
     },
+    // A try sends a line's steps to Sensei too, so having been sent is not having been turned on.
+    empty: items > 0 ? null : emptyNumbers(ctx, days, known.filter((line) => wasOn(ctx, line)).length),
+    tries: {
+      count: tries.length,
+      sentence:
+        tries.length === 0
+          ? "A try is a rehearsal, so tries are not counted here. None was run."
+          : `A try is a rehearsal, so tries are not counted here. ${count(tries.length, "try", "tries")} ${tries.length === 1 ? "was" : "were"} run.`,
+      newest: tries.slice(0, NUMBERS_TRIES),
+    },
+  };
+}
+
+/** How many tries Numbers links to. Work lists them all. */
+const NUMBERS_TRIES = 3;
+
+/** Why Numbers has nothing to show, and what fills it. */
+function emptyNumbers(ctx: Context, days: number, turnedOn: number): NonNullable<NumbersResponse["empty"]> {
+  const fills = "Numbers counts the issues a line finished for real: how many, what they cost and what became of their pull requests.";
+  if (ctx.lines().length === 0) {
+    return {
+      headline: "There are no numbers yet, because there is no line yet.",
+      means: fills,
+      action: { label: "Set up a line", does: "You choose a repository and what Sensei does with an issue. Nothing runs until you say so.", do: "go", to: { page: "setup", line: null }, needs: "change" },
+    };
+  }
+  if (turnedOn === 0) {
+    // With one line the next thing is that line's own next step, as Home says it.
+    const only = ctx.lines().length === 1 ? ctx.lines()[0] : null;
+    const step = only ? setupPathOf(ctx, only) : null;
+    if (only && step?.action) {
+      return {
+        headline: `There are no numbers yet, because ${only.name} has not been turned on.`,
+        means: `${fills} They fill in once the line is on and an issue of it ends.`,
+        action: step.action,
+        line: { id: only.id, name: only.name },
+      };
+    }
+    return {
+      headline: "There are no numbers yet, because no line has been turned on.",
+      means: `${fills} They fill in once a line is on and an issue of it ends.`,
+      action: { label: "Open the lines", does: "Opens the list of lines, where one is tried and turned on.", do: "go", to: { page: "lines" }, needs: null },
+    };
+  }
+  return {
+    headline: `No issue finished in the last ${days} days.`,
+    means: `${fills} They fill in when an issue ends: with a pull request, stopped, or failed.`,
+    action: null,
   };
 }
 
 // ---------------------------------------------------------------- a line, a station
 
+/** What will start a line that starts nothing now, as the second half of a sentence. */
+const later = (source: Parameters<typeof startsWords>[0], mayGive: boolean): string => startsWords(source, false, mayGive).replace(/^It starts/, "it starts");
+
+/** How many tries and how many pieces of its own work a line's page lists. Work has the rest. */
+const LINE_TRIES = 3;
+const LINE_RECENT = 6;
+
 export function lineDetail(ctx: Context, line: KnownLine): LineDetail {
+  const view = floorLine(ctx, line);
+  const tries = triesOf(ctx, line.id);
+  const on = line.record.pushed !== null && line.record.on;
+  const give = mayAnswer(ctx);
+  const own = [...ctx.store.live(line.id).flatMap((id) => ctx.store.get(id) ?? []), ...ctx.store.recent(line.id)]
+    .sort((a, b) => (b.finished_at ?? b.started_at).localeCompare(a.finished_at ?? a.started_at))
+    .slice(0, LINE_RECENT);
   return {
-    ...floorLine(ctx, line),
+    ...view,
+    now: lineNow(ctx, line, view),
+    // A line that was never on is not one somebody turned off: the card says "yet" for the first and "off" for the second.
+    // A paused line starts nothing, by a label or by hand, so it does not say an issue can be given from here.
+    // Someone who may only see is not told they can give it one.
+    starts: elsewhere(ctx, line)
+      ? `Nothing starts it from here. Once it is taken over: ${later(view.source, give)}`
+      : !on
+      ? `${view.state === "off" ? "It is off, so nothing starts it." : "Nothing starts it yet."} Once it is on: ${later(view.source, give)}`
+      : view.paused
+        ? `It is paused, so nothing starts it. Once it is resumed: ${later(view.source, give)}`
+        : startsWords(view.source, true, give),
+    tries: tries.slice(0, LINE_TRIES),
+    tried: tries.length,
+    recent: own.map((item) => workRow(ctx, item)),
     definition: line.line,
     level: levelView(ctx, line),
     stops: [...(line.record.stops ?? [])].reverse().map((stop) => stopView(stop)),
@@ -339,55 +417,4 @@ export function stationDetail(ctx: Context, line: KnownLine, stationId: string):
 
 // ---------------------------------------------------------------- a try
 
-function tryItem(ctx: Context, number: number, runId: string, opens: boolean): TryItem {
-  const item = ctx.store.get(runId);
-  const base = { number, item_id: item?.id ?? null, ref: `#${number}`, title: item?.title ?? null, station: item?.station ?? null };
-  if (!item || isLive(item)) return { ...base, result: "working", sentence: "It is still on the line.", change: null, checked: null };
-  const change = item.detail?.change ?? null;
-  const checked = item.detail?.stations.flatMap((station) => station.evidence)[0] ?? null;
-  const station = ctx.line(item.line)?.stations.find((one) => one.id === item.station)?.name ?? "A station";
-  if (item.state === "out") {
-    const size = change ? ` with ${count(change.total_files, "file")} changed` : "";
-    return { ...base, result: "would_open", sentence: opens ? `It would open a pull request${size}.` : "It got through every station.", change, checked };
-  }
-  if (item.state === "sent_back") return { ...base, result: "stopped", sentence: `${station} would send it back.`, change, checked };
-  return { ...base, result: "failed", sentence: item.state === "cancelled" ? "It was cancelled." : `It stopped at ${station}.`, change, checked };
-}
-
-export function tryView(ctx: Context, record: TryRecord): TryView | null {
-  const line = ctx.line(record.line);
-  if (!line) return null;
-  const opens = line.stations.some((station) => station.kind === "repo");
-  const items = Object.entries(record.runs).map(([number, runId]) => tryItem(ctx, Number(number), runId, opens));
-  const kept = Object.values(record.runs).flatMap((id) => ctx.store.get(id) ?? []);
-  const done = items.every((item) => item.result !== "working");
-  const cost = round(kept.reduce((sum, item) => sum + item.cost_usd, 0));
-  const tally = (result: TryItem["result"]): number => items.filter((item) => item.result === result).length;
-  const parts = [
-    tally("would_open") > 0 ? `${tally("would_open")} of ${items.length} ${opens ? "would open a pull request" : "got through every station"}` : "",
-    tally("stopped") > 0 ? `${tally("stopped")} would be sent back` : "",
-    tally("failed") > 0 ? `${tally("failed")} stopped` : "",
-    tally("working") > 0 ? `${tally("working")} still on the line` : "",
-  ].filter(Boolean);
-  const finished = kept.filter((item) => !isLive(item));
-  const view = floorLine(ctx, line);
-  return {
-    id: record.id,
-    line: line.id,
-    line_name: line.name,
-    started_at: record.at,
-    done,
-    estimate: record.estimate,
-    cost_usd: cost,
-    seconds: kept.reduce((sum, item) => sum + item.worked_s, 0),
-    source: sourceOf(ctx, line),
-    stations: view.stations.map((station) => {
-      // On a try's page the stations show the tried items, not the line's own.
-      const on = kept.filter((item) => isLive(item) && item.station === station.id);
-      return { ...station, lamp: on.length > 0 ? "working" : "idle", on: on.length, items: on.map(brief) };
-    }),
-    items,
-    summary: `${parts.join(". ")}. Nothing was opened or changed.`,
-    from_here: finished.length > 0 ? `An item of this line costs about ${money(round(finished.reduce((sum, item) => sum + item.cost_usd, 0) / finished.length))}.` : "What an item costs is known once one has finished.",
-  };
-}
+export { tryView } from "./tries.js";

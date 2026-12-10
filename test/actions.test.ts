@@ -62,7 +62,7 @@ describe("trying a line", () => {
     const calls = fake.seen.length;
     const answer = await tryLine(engine, LINE, { items: [1, 2, 3], estimate_only: true });
     expect(answer).toMatchObject({ try_id: null, estimate: { items: 3, at_most_usd: 12, about_usd: null } });
-    expect(answer.sentence).toBe("At most $12 for 3 items: Sensei stops each at $4.");
+    expect(answer.sentence).toBe("At most $12 for 3 issues: Sensei stops each at $4.");
     expect(fake.seen.length).toBe(calls);
   });
 
@@ -72,20 +72,29 @@ describe("trying a line", () => {
     fake.script("genba-issues-to-prs--triage", { end: "send_back", why: "Not clear." }, 2);
     const started = await tryLine(engine, LINE, { items: [1, 2] });
     expect(started.try_id).toEqual(expect.any(String));
-    expect(started.sentence).toBe("The line is trying 2 items. Nothing will be opened.");
+    expect(started.sentence).toBe("The line is trying 2 issues. Nothing will be opened.");
     expect(tryState(engine, started.try_id!)).toMatchObject({ done: false, items: [{ number: 1, result: "working" }, { number: 2, result: "working" }] });
 
     await pass(fake, engine, 200);
     const view = tryState(engine, started.try_id!);
     expect(view.done).toBe(true);
     expect(view.items).toMatchObject([
-      { number: 1, result: "would_open", sentence: "It would open a pull request with 1 file changed." },
-      { number: 2, result: "stopped", sentence: "Triage would send it back." },
+      { number: 1, result: "would_open", sentence: "Sensei made the change in 1 file. For real, it would open a pull request." },
+      { number: 2, result: "stopped", sentence: "Triage stopped it.", why: "Not clear." },
     ]);
+    // The page of the try says how it went, what a try does not do, and the one thing to do next.
+    expect(view).toMatchObject({
+      headline: "It worked on 1 of 2 issues.",
+      means: "For 1, Sensei made a change that passed the line's checks. 1 was stopped by a step of the line. Its card says why.",
+      did_not: "Nothing changed on GitHub. No pull request was opened and the issues are as they were. A try is a rehearsal.",
+      next: { label: "Turn the line on", do: "turn_on", needs: "change" },
+      line_on: false,
+    });
     expect(fake.world.pulls.size).toBe(0);
     // The line is not on: a try saves its stations and nothing that starts it.
     expect(fake.rules.list()).toEqual([]);
-    expect(line(engine).state).toBe("off");
+    // It was never turned on, so it does not read as a line someone turned off.
+    expect(line(engine).state).toBe("not_pushed");
     expect(line(engine)).toMatchObject({ out_today: 0, on_the_line: 0 });
     expect(kinds(engine).filter((kind) => kind === "line.tried")).toHaveLength(2);
   });
@@ -95,7 +104,7 @@ describe("items", () => {
   it("sends an item by hand", async () => {
     const { fake, engine } = await ready();
     const sent = await sendItem(engine, LINE, 5);
-    expect(sent).toMatchObject({ ok: true, sentence: "#5 is on the line.", item: { ref: "#5", title: "Issue 5", line: LINE, try: false } });
+    expect(sent).toMatchObject({ ok: true, sentence: "#5 is being worked on.", item: { ref: "#5", title: "Issue 5", line: LINE, try: false } });
     expect(line(engine)).toMatchObject({ state: "flowing", on_the_line: 1 });
     await expect(sendItem(engine, LINE, "5; rm -rf /")).rejects.toMatchObject({ code: "bad_issue" });
     await pass(fake, engine, 200);
@@ -121,7 +130,7 @@ describe("items", () => {
     await pass(fake, engine, 200);
     await expect(answerItem(engine, item.id, { decision: "correct" })).rejects.toMatchObject({ code: "missing_text" });
     const answered = await answerItem(engine, item.id, { decision: "correct", text: "Round half up, not down." });
-    expect(answered.sentence).toBe("The station works on it again with what you said.");
+    expect(answered.sentence).toBe("The step works on it again with what you said.");
     await pass(fake, engine, 5);
     expect(engine.ctx.store.get(item.id)).toMatchObject({ state: "working", station: "build" });
     await pass(fake, engine, 200);
@@ -135,22 +144,22 @@ describe("items", () => {
     const { item } = await sendItem(engine, LINE, 1);
     await pass(fake, engine, 200);
     const answered = await answerItem(engine, item.id, { decision: "reject" });
-    expect(answered.sentence).toBe("The item was sent back. Nothing was opened.");
+    expect(answered.sentence).toBe("The issue was stopped. Nothing was opened.");
     await pass(fake, engine, 5);
     expect(itemDetail(engine.ctx, engine.ctx.store.get(item.id)!)).toMatchObject({ state: "sent_back", station: "review", pull_request: null });
     expect(fake.world.pulls.size).toBe(0);
-    await expect(answerItem(engine, item.id, { decision: "approve" })).rejects.toThrow("This item is not waiting for an answer any more.");
+    await expect(answerItem(engine, item.id, { decision: "approve" })).rejects.toThrow("This issue is not waiting for an answer any more.");
   });
 
   it("says something to an item at work, and cancels one", async () => {
     const { fake, engine } = await ready();
     const { item } = await sendItem(engine, LINE, 1);
     await pass(fake, engine, 30);
-    expect((await sayToItem(engine, item.id, "Keep the old name.")).sentence).toBe("The station reads it at its next step.");
+    expect((await sayToItem(engine, item.id, "Keep the old name.")).sentence).toBe("The step reads it as soon as it can.");
     await expect(sayToItem(engine, item.id, "  ")).rejects.toMatchObject({ code: "missing_text" });
     const cancelled = await cancelItem(engine, item.id);
-    expect(cancelled).toMatchObject({ sentence: "The item was cancelled.", item: { state: "cancelled" } });
-    await expect(sayToItem(engine, item.id, "Still there?")).rejects.toThrow("This item has finished, so it cannot hear you.");
+    expect(cancelled).toMatchObject({ sentence: "The work on it was cancelled.", item: { state: "cancelled" } });
+    await expect(sayToItem(engine, item.id, "Still there?")).rejects.toThrow("The work on this issue has finished, so it cannot hear you.");
     await expect(cancelItem(engine, "not-an-id")).rejects.toMatchObject({ code: "not_found", status: 404 });
   });
 
@@ -172,11 +181,11 @@ describe("items", () => {
     const { item } = await sendItem(engine, LINE, 1);
     await pass(fake, engine, 30);
     const stopping = await cancelItem(engine, item.id);
-    expect(stopping.sentence).toBe("Sensei is stopping the item.");
+    expect(stopping.sentence).toBe("Sensei is stopping the work on it.");
     expect(engine.ctx.store.get(item.id)?.state).not.toBe("cancelled");
     // Its next step: Sensei has stopped it.
     held = false;
-    expect(await cancelItem(engine, item.id)).toMatchObject({ sentence: "The item was cancelled.", item: { state: "cancelled" } });
+    expect(await cancelItem(engine, item.id)).toMatchObject({ sentence: "The work on it was cancelled.", item: { state: "cancelled" } });
   });
 
   it("lets a person say how a pull request turned out only when Sensei cannot", async () => {
@@ -206,7 +215,7 @@ describe("items", () => {
     const { fake, engine } = await ready({ line: { starts_when: { by_hand: true }, limits: { at_once: 1 } } });
     expect(line(engine).limits.at_once).toMatchObject({ value: 1, kept_by: "genba" });
     await sendItem(engine, LINE, 1);
-    await expect(sendItem(engine, LINE, 2)).rejects.toMatchObject({ code: "line_is_full", message: "This line already has 1 item at work, which is its limit. Wait for one to finish." });
+    await expect(sendItem(engine, LINE, 2)).rejects.toMatchObject({ code: "line_is_full", message: "This line is already working on 1 issue, which is its limit. Wait for one to finish." });
     expect((await pauseLine(engine, LINE)).sentence).toBe("The line is paused here. It starts by hand, so Genba sends it nothing until you resume it.");
     await pass(fake, engine, 400);
     await expect(sendItem(engine, LINE, 3)).rejects.toMatchObject({ code: "line_is_paused" });
@@ -217,7 +226,7 @@ describe("pausing", () => {
   it("pauses and resumes a line on Sensei", async () => {
     const { fake, engine } = await ready();
     const paused = await pauseLine(engine, LINE);
-    expect(paused.sentence).toBe("The line is paused on Sensei. It stays paused when Genba is closed. Items already at work finish.");
+    expect(paused.sentence).toBe("The line is paused on Sensei. It stays paused when Genba is closed. Issues being worked on finish.");
     expect(fake.rules.list()[0].paused).toBe(true);
     expect(line(engine)).toMatchObject({ state: "stopped", paused: { by: "person" }, needs: null });
     expect(fake.label("acme/app", 1, "genba")).toBe("refused");
@@ -262,7 +271,7 @@ describe("pausing", () => {
     expect(result.paused.map((one) => one.line).sort()).toEqual(["alpha", "by-hand", "gamma"]);
     expect(result.could_not).toEqual([{ line: "beta", name: "beta", sentence: "Sensei had a problem. Try again in a moment." }]);
     expect(result.still_working).toBe(1);
-    expect(result.sentence).toBe("3 lines were paused, and 1 could not be paused. 1 item already at work finishes.");
+    expect(result.sentence).toBe("3 lines were paused, and 1 could not be paused. The 1 issue being worked on finishes.");
     expect(fake.rules.list().map((rule) => [rule.name, rule.paused])).toEqual([["alpha", true], ["beta", false], ["gamma", true]]);
 
     // A second time pauses what was left and nothing else.

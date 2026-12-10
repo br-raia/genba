@@ -12,6 +12,13 @@ that commit.
 Two words, for two things. **Take it back** is for an allowance that still
 waits. **Revert this change** is for a change that was merged.
 
+**The words here.** This page was written before the pages changed their
+words. What it calls an item is an issue a line works on, a station is a
+step of a line, the floor is Home, and an item's journey is the issue's
+story. What it calls a step of what a line may do is a level on the pages
+("the top level"). The sentences in quotes and in the tables are the ones
+the pages say now.
+
 None of it
 has run against a real Sensei: Sensei's side is built beside this one, and
 every test here runs against the fake in `src/fake/`. The fake is lined up
@@ -268,7 +275,7 @@ Sensei's code, and `502` for what Sensei answers 502 or 503
 | `key_cannot_merge` | Sensei takes a merge only from a key a person made for themselves, and this key is not one. Sign in to Sensei as yourself, then try again. |
 | `role_cannot_merge` | Your role on Sensei cannot allow a merge, or you are no longer on the account. An admin or a developer can. |
 | `repository_does_not_allow_merging` | No admin has allowed merging into this repository. An admin allows it in Sensei, under Runs, Connections. |
-| `no_pull_request` | This item has no pull request to merge. |
+| `no_pull_request` | This issue has no pull request to merge. |
 | `not_open` | The pull request is not open any more. It was merged or closed on GitHub. |
 | `conflicts` | The pull request has conflicts with its base branch. Resolve them on GitHub, then allow the merge again. |
 | `connection_cannot_merge` | Sensei cannot merge through its connection to this repository: it is connected with a token or a runner, the GitHub App was removed, or the repository is no longer connected. Connect it with Sensei's GitHub App, under Runs, Connections. |
@@ -276,7 +283,7 @@ Sensei's code, and `502` for what Sensei answers 502 or 503
 | `merge_queue` | The base branch has a merge queue on GitHub, and Sensei does not merge into a queue. Add the pull request to the queue on GitHub. |
 | `auto_merge_is_off` | The repository does not allow auto-merge on GitHub. Turn on "Allow auto-merge" in its settings on GitHub, then allow the merge again. |
 | `head_moved` | The pull request got a new commit since you looked at it, so nothing was allowed. Look at the new commit, then allow the merge. |
-| `invalid_sha` | Sensei could not read the commit Genba sent, so nothing was allowed. Look at the item again, then allow the merge. |
+| `invalid_sha` | Sensei could not read the commit Genba sent, so nothing was allowed. Look at the issue's page again, then allow the merge. |
 | `github_did_not_answer` | GitHub did not answer Sensei, so nothing was allowed. Try again in a moment. |
 | `merging_unavailable` | Merging is not ready on this Sensei yet, so nothing was done. Try again in a moment. |
 | `role_not_read` | Sensei could not read who your key belongs to, so nothing was done. Try again in a moment. |
@@ -298,7 +305,7 @@ The same code can ask for something else, by what was asked. Then it reads:
 | `github_did_not_answer` | Reverting | GitHub did not answer Sensei, so Genba does not know whether the pull request that reverts the change was opened. If it was, it shows here within a few minutes. |
 | `role_cannot_merge` | Reverting | Your role on Sensei cannot revert a change, or you are no longer on the account. An admin or a developer can. |
 | `key_cannot_merge` | Reverting | Sensei takes a revert only from a key a person made for themselves, and this key is not one. Sign in to Sensei as yourself, then try again. |
-| `no_pull_request` | Allowing the pull request that reverts a change | No pull request that reverts this change is open any more. Revert the change again from its item. |
+| `no_pull_request` | Allowing the pull request that reverts a change | No pull request that reverts this change is open any more. Revert the change again from its issue's page. |
 | `not_open` | Allowing the pull request that reverts a change | The pull request that reverts this change is not open any more. It was merged or closed on GitHub. |
 
 With `revert_refused` the dialog also shows what Sensei said, which holds

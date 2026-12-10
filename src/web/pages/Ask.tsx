@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { AskDone, AskOptions, AskPerson, WaitsFor } from "../../shared/api.js";
 import { cleanNote, findPeople, NOTE_MAX, noteLength, SEARCH_ABOVE } from "../../shared/ask.js";
-import { useAct, useApp, useRead } from "../ctx.js";
+import { useAct, useApp, useMay, useRead } from "../ctx.js";
 import { askedLine, count, noteCount } from "../lib/format.js";
 import { Dialog, Help, Loading, ProblemLine } from "../ui.js";
 
@@ -111,7 +111,7 @@ export function AskDialog({ id, name, onClose }: { id: string; name: string; onC
                 <span className="field-head">
                   <span id="ask-who">Who to ask</span>
                   <Help label="Who is in this list?">
-                    Only people who can answer items on Sensei are listed.
+                    Only people who can answer a line's questions on Sensei are listed.
                     {found.cannot_answer > 0 ? ` ${count(found.cannot_answer, "person", "people")} on this account cannot.` : ""}
                   </Help>
                   {typed.trim() !== "" && <em className="mute">{`${shown.length} of ${found.people.length}`}</em>}
@@ -186,12 +186,13 @@ export function AskButton({ id, name, className = "lnk" }: { id: string; name: s
 /** That the question was handed on, and when. Nothing when nobody handed it on. */
 export function AskedLine({ waits }: { waits: WaitsFor | null | undefined }) {
   const { now } = useApp();
+  const may = useMay();
   const line = askedLine(waits, now);
   if (!line) return null;
   return (
     <p className="why asked" data-asked>
       {line}
-      {waits && !waits.you ? " You can still answer it." : ""}
+      {waits && !waits.you && may.answer ? " You can still answer it." : ""}
     </p>
   );
 }

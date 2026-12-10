@@ -343,7 +343,7 @@ describe("who a drafted line asks", () => {
   it("is nobody when the person cannot answer items", () => {
     const line = drafted(asking("Noor"), { person: "Noor" }, SERVER);
     expect(line.asks).toBeNull();
-    expect(notesOf(line, "asks")).toEqual(["Noor Haddad cannot answer items on Sensei. Pick someone who can."]);
+    expect(notesOf(line, "asks")).toEqual(["Noor Haddad cannot answer a line's questions on Sensei. Pick someone who can."]);
   });
 
   it("is nobody, with nothing said, when the model names someone the sentence does not", () => {

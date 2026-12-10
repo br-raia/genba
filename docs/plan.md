@@ -12,7 +12,7 @@ todos:
     content: "Stage 0: prove one line as one saved agent with steps on dev, started by hand, by a schedule and by a label, with nothing listening while it runs; list every gap in the public API; measure cost per item"
     status: pending
   - id: stage1
-    content: "Stage 1: the smallest thing worth running: npx genba, sign-in found or made, starting points with a try on real history, the Floor, line, Needs you and item pages, lines as files pushed to Sensei, pause and stop all"
+    content: "Stage 1: the smallest thing worth running: npx @senselab-ai/genba, sign-in found or made, starting points with a try on real history, the Floor, line, Needs you and item pages, lines as files pushed to Sensei, pause and stop all"
     status: pending
   - id: stage2
     content: "Stage 2: for a team: the container, sign-in with Sensei, roles, lines from a git repository, who is asked"
@@ -26,9 +26,13 @@ todos:
 
 Genba (現場) is the place where the work is really done, and where a manager goes to see it. That is what this is: the floor of standing lines that run on Sensei, and the one place to see them.
 
+**The words here.** This plan was written before the pages changed their words. What it calls an item is an issue a line works on, a station is a step of a line, and the floor is Home. The API and a line's file keep the older names. `docs/first-use.md` has the old words beside the new.
+
+**The words here.** This plan was written before the pages changed their words. What it calls an item is an issue a line works on, a station is a step of a line, and the floor is Home. The API and a line's file keep the older names. `docs/first-use.md` has the old words beside the new.
+
 ## What it is
 
-- **Open source, Apache 2.0, and free.** A person runs `npx genba` on their own machine. A team runs one container on a server. Sensei is the only service it connects to.
+- **Open source, Apache 2.0, and free.** A person runs `npx @senselab-ai/genba` on their own machine. A team runs one container on a server. Sensei is the only service it connects to.
 - **Sensei is the engine.** It runs every station in a sandbox, runs the tests, opens the pull request, asks the person, charges the run and learns from how it turned out.
 - **Genba is the floor.** It writes the lines, shows where every item is, collects what needs a person, keeps the numbers of each line, and decides how much a line may do by itself.
 
@@ -160,7 +164,7 @@ What makes it good to use, beyond the pages:
 
 | | On this machine, only you | On a server, for the team |
 | --- | --- | --- |
-| Start | `npx genba` | One container, one volume, one secret |
+| Start | `npx @senselab-ai/genba` | One container, one volume, one secret |
 | Sign-in | The `sensei` command's sign-in is found; without it, a sign-in in the browser | Each person signs in with Sensei. Nobody has a password in Genba |
 | Who it listens to | This machine only. It refuses any other address | Its address, over HTTPS, signed-in people only |
 | Lines run as | You | A key of the project, not a person |
@@ -307,7 +311,7 @@ Checked today in their documentation: Linear's agents (assign and mention, `acto
 
 **Stage 1. The smallest thing worth running, for one person.**
 
-- `npx genba`, the sign-in found or made, the Start page with what it found.
+- `npx @senselab-ai/genba`, the sign-in found or made, the Start page with what it found.
 - Start where the work is: GitHub Issues first (it needs the first part of Sources), then Linear. Three shapes of line to pick from: fix it, reproduce it first, only sort it. Each with a try on real issues.
 - Lines as files, pushed to Sensei.
 - The floor as a picture, a station opened, an item's journey, Needs you.

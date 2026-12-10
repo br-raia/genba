@@ -11,7 +11,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { FetchLike, FetchResponse } from "@senselab-ai/sensei";
 import type { Agent, Definition, Repo } from "../sensei/types.js";
-import { check, kept, type CheckFor } from "./definitions.js";
+import { check, givenBack, kept, type CheckFor } from "./definitions.js";
 import { Merging } from "./merge.js";
 import { OAuth, WRITER_ROLES } from "./oauth.js";
 import { publicName, Refused, Runs } from "./runs.js";
@@ -362,7 +362,7 @@ export class FakeSensei {
       updated_at: latest.created_at,
       ...(withDefinition
         ? {
-            definition: latest.definition,
+            definition: givenBack(latest.definition),
             versions: saved.versions.map(({ version, source, created_at }) => ({ version, source, created_at })),
             kept: [],
           }
@@ -373,7 +373,7 @@ export class FakeSensei {
   /** What the check of a definition needs to know of this Sensei. */
   #checkFor(): CheckFor {
     const { parts } = this;
-    return { stepPolicy: parts.step_policy, asks: parts.step_policy && parts.asks_policy, cannotAnswer: (id) => this.world.cannotAnswer(id) };
+    return { stepPolicy: parts.step_policy, asks: parts.step_policy && parts.asks_policy, title: parts.title_policy, cannotAnswer: (id) => this.world.cannotAnswer(id) };
   }
 
   #saveAgent(name: string, body: unknown): Answer {

@@ -52,7 +52,7 @@ function listen(address: string): { text: () => string; stop: () => void } {
 
 describe.each<[string, Partial<Parts>]>([
   ["a Sensei with every part", {}],
-  ["Sensei as built today, with parts A and B", { me: false, pull_request: false, client_events: false, people: false }],
+  ["Sensei as built today, with parts A and B", { me: false, pull_request: false, client_events: false, people: false, title_policy: false }],
 ])("Genba from end to end on %s", (_name, parts) => {
   it("makes a line, turns it on, sends items, answers one, pauses, and stops all lines", async () => {
     const printed: string[] = [];
@@ -99,7 +99,7 @@ describe.each<[string, Partial<Parts>]>([
     expect(shapes.map((shape: { id: string }) => shape.id)).toEqual(["fix-it", "reproduce-first", "only-sort"]);
     const made = await ok("POST", "/api/lines", { shape: "fix-it", name: "Issues to pull requests", repo: "acme/app", starts_when: { issue_labeled: "genba" } });
     expect(made.id).toBe(LINE);
-    expect(await line()).toMatchObject({ id: LINE, state: "not_pushed", file: `lines/${LINE}.yaml`, sync: { state: "not_pushed" }, sentence: "This line is not on Sensei yet. Try it on a few items, then turn it on." });
+    expect(await line()).toMatchObject({ id: LINE, state: "not_pushed", file: `lines/${LINE}.yaml`, sync: { state: "not_pushed" }, sentence: "This line has not been turned on yet. Try it on a few issues, then turn it on." });
     expect(fake.world.agents.size).toBe(0);
 
     // ---- the plan, the estimate of a try, then on
@@ -114,13 +114,13 @@ describe.each<[string, Partial<Parts>]>([
     fake.script(`genba-${LINE}--build`, { files: [{ path: PRIVATE.file, added: 4, removed: 1 }] });
     // ---- a try on one real item: it works through the stations and opens nothing
     const started = await ok("POST", `/api/lines/${LINE}/try`, { items: [484] });
-    expect(started.sentence).toBe("The line is trying 1 item. Nothing will be opened.");
+    expect(started.sentence).toBe("The line is trying 1 issue. Nothing will be opened.");
     await pass(240);
     const tried = await ok("GET", `/api/tries/${started.try_id}`);
     expect(tried).toMatchObject({ done: true, items: [{ number: 484, ref: "#484", result: "would_open" }] });
     expect(fake.world.pulls.size).toBe(0);
     expect(fake.rules.list()).toEqual([]);
-    expect(await line()).toMatchObject({ state: "off", on_the_line: 0, out_today: 0 });
+    expect(await line()).toMatchObject({ state: "not_pushed", on_the_line: 0, out_today: 0 });
     expect((await ok("GET", `/api/lines/${LINE}/items`)).total).toBe(0);
     expect((await ok("GET", `/api/lines/${LINE}/items?tries=1`)).total).toBe(1);
 
@@ -142,15 +142,15 @@ describe.each<[string, Partial<Parts>]>([
     expect(fake.label("acme/app", 481, "genba")).toBe("started");
     expect(fake.label("acme/app", 482, "genba")).toBe("started");
     const sent = await ok("POST", `/api/lines/${LINE}/send`, { issue: 483 });
-    expect(sent.sentence).toBe("#483 is on the line.");
+    expect(sent.sentence).toBe("#483 is being worked on.");
     await pass(5);
-    expect(await line()).toMatchObject({ state: "flowing", on_the_line: 3, sentence: "3 items on the line." });
+    expect(await line()).toMatchObject({ state: "flowing", on_the_line: 3, sentence: "3 issues are being worked on." });
     const working = (await ok("GET", `/api/lines/${LINE}/items`)).items as { id: string; ref: string; state: string }[];
     expect(working.map((one) => one.ref).sort()).toEqual(["#481", "#482", "#483"]);
     const idOf = (ref: string): string => working.find((one) => one.ref === ref)!.id;
 
     // ---- one says something to an item at work
-    expect((await ok("POST", `/api/items/${idOf("#481")}/say`, { text: PRIVATE.said })).sentence).toBe("The station reads it at its next step.");
+    expect((await ok("POST", `/api/items/${idOf("#481")}/say`, { text: PRIVATE.said })).sentence).toBe("The step reads it as soon as it can.");
 
     // ---- the stations work: two wait for a person, one was sent back
     await pass(240);
@@ -159,7 +159,7 @@ describe.each<[string, Partial<Parts>]>([
     expect(waiting.sentence).toMatch(/^#48[13] waits for you at Review, and 1 more waits\.$/);
     expect(waiting.stations.map((station) => [station.id, station.on, station.lamp])).toEqual([["triage", 0, "idle"], ["build", 0, "idle"], ["review", 2, "asks"]]);
     const back = await item(idOf("#482"));
-    expect(back).toMatchObject({ state: "sent_back", station: "triage", sentence: "Triage sent it back." });
+    expect(back).toMatchObject({ state: "sent_back", station: "triage", sentence: "Triage stopped it." });
     expect(back.stations[0]).toMatchObject({ id: "triage", why: "Not clear what is wrong." });
     const needs = (await ok("GET", "/api/needs-you")) as { items: Need[]; total: number };
     expect(needs.total).toBe(2);
@@ -191,7 +191,7 @@ describe.each<[string, Partial<Parts>]>([
       // A Sensei without the routes: the action is not offered, and asking for it is one sentence.
       expect(first.can.ask).toBe(false);
       expect(needs.items.every((need) => need.kind === "item" && !need.can_ask && need.waits_for.you)).toBe(true);
-      const no = { code: "no_ask", sentence: "This Sensei cannot hand a waiting item's question to someone else yet." };
+      const no = { code: "no_ask", sentence: "This Sensei cannot hand a question that waits to someone else yet." };
       expect((await api("GET", askPath)).json.error).toEqual(no);
       const refused = await api("POST", askPath, { person: dara });
       expect(refused.status).toBe(409);
@@ -205,14 +205,17 @@ describe.each<[string, Partial<Parts>]>([
     const out = await item(idOf("#481"));
     expect(out.state).toBe("out");
     expect(out.pull_request).toMatchObject(full ? { state: "open", number: 485 } : { state: "not_known" });
-    expect([...fake.world.pulls.values()]).toMatchObject([{ where: "acme/app", draft: true, closes: 481 }]);
+    expect([...fake.world.pulls.values()]).toMatchObject([{ where: "acme/app", draft: false, closes: 481 }]);
+    // It is called what the issue is called, where Sensei takes a title. A Sensei from before gives it its own, and the line works as it did.
+    expect([...fake.world.pulls.values()][0].title).toBe(parts.title_policy === false ? null : `${PRIVATE.title} 481`);
+    expect(engine.ctx.noTitle).toBe(parts.title_policy === false);
     expect(await line()).toMatchObject({ state: "needs_person", on_the_line: 1, out_today: 1, sentence: full ? "#483 waits for Dara Okafor at Review." : "#483 waits for you at Review." });
     expect((await ok("GET", "/api/session")).needs_you).toBe(full ? 0 : 1);
     expect((await line()).week.at(-1)).toBe(1);
 
     // ---- the other is told what to change, and goes round again (a person can still answer what they handed on)
     const corrected = await ok("POST", `/api/items/${idOf("#483")}/answer`, { decision: "correct", text: PRIVATE.guidance });
-    expect(corrected.sentence).toBe("The station works on it again with what you said.");
+    expect(corrected.sentence).toBe("The step works on it again with what you said.");
     await pass(5);
     expect(await line()).toMatchObject({ state: "flowing", on_the_line: 1, needs: null });
     expect((await ok("GET", "/api/needs-you")).total).toBe(0);
@@ -228,18 +231,18 @@ describe.each<[string, Partial<Parts>]>([
 
     // ---- pause: on Sensei, so it holds when Genba is closed
     const paused = await ok("POST", `/api/lines/${LINE}/pause`);
-    expect(paused.sentence).toBe("The line is paused on Sensei. It stays paused when Genba is closed. Items already at work finish.");
+    expect(paused.sentence).toBe("The line is paused on Sensei. It stays paused when Genba is closed. Issues being worked on finish.");
     expect(fake.rules.list()[0]).toMatchObject({ paused: true, paused_why: "by a person" });
     expect(await line()).toMatchObject({ state: "stopped", paused: { by: "person" }, on_the_line: 1, sentence: "This line is paused. Resume it when you are ready." });
     expect(fake.label("acme/app", 484, "genba")).toBe("refused");
-    expect((await api("POST", `/api/lines/${LINE}/send`, { issue: 484 })).json.error).toEqual({ code: "line_is_paused", sentence: "This line is paused. Resume it, then send it an item." });
+    expect((await api("POST", `/api/lines/${LINE}/send`, { issue: 484 })).json.error).toEqual({ code: "line_is_paused", sentence: "This line is paused. Resume it, then give it an issue." });
     await ok("POST", `/api/lines/${LINE}/resume`);
     expect(fake.rules.list()[0].paused).toBe(false);
     expect(await line()).toMatchObject({ state: "flowing", paused: null });
 
     // ---- stop all lines
     const stopped = await ok("POST", "/api/stop-all");
-    expect(stopped).toMatchObject({ paused: [{ line: LINE, name: "Issues to pull requests" }], could_not: [], still_working: 1, sentence: "1 line was paused. 1 item already at work finishes." });
+    expect(stopped).toMatchObject({ paused: [{ line: LINE, name: "Issues to pull requests" }], could_not: [], still_working: 1, sentence: "1 line was paused. The 1 issue being worked on finishes." });
     expect(fake.rules.list()[0].paused).toBe(true);
     expect(await floor()).toMatchObject({ counts: { all: 1, stopped: 1, flowing: 0 }, items: [{ state: "stopped", on_the_line: 1 }] });
     // What was at work finishes: it comes back to the person, and the line stays stopped.

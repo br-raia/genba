@@ -261,7 +261,7 @@ describe("allowing, and what comes of it", () => {
     // For the pull request that reverts a change the same code says what to do there.
     expect(await refusal(allowMerge(stage.engine, open.id, { of: "revert" }))).toEqual({
       code: "no_pull_request",
-      sentence: "No pull request that reverts this change is open any more. Revert the change again from its item.",
+      sentence: "No pull request that reverts this change is open any more. Revert the change again from its issue's page.",
       status: 409,
     });
     const [merged] = await mergedByHand(stage, 2);
@@ -269,7 +269,7 @@ describe("allowing, and what comes of it", () => {
     expect(await refusal(askRevert(stage.engine, merged.id))).toEqual({ code: "already_reverted", sentence: "This change was reverted already.", status: 409 });
     // A commit Sensei cannot read: Genba refuses what is no commit itself, and has a sentence should Sensei still say so.
     expect(await refusal(allowMerge(stage.engine, open.id, { sha: "abc1234" }))).toEqual({ code: "bad_request", sentence: "Say sha as the commit the page showed, in full, or leave it out.", status: 400 });
-    expect(MERGE_REFUSALS.invalid_sha).toBe("Sensei could not read the commit Genba sent, so nothing was allowed. Look at the item again, then allow the merge.");
+    expect(MERGE_REFUSALS.invalid_sha).toBe("Sensei could not read the commit Genba sent, so nothing was allowed. Look at the issue's page again, then allow the merge.");
     // Nineteen codes, nineteen different sentences.
     expect(Object.keys(MERGE_REFUSALS)).toHaveLength(19);
     expect(new Set(Object.values(MERGE_REFUSALS)).size).toBe(19);
@@ -291,7 +291,7 @@ describe("allowing, and what comes of it", () => {
       can: { allow: true, take_back: false },
     });
     expect(mergeNeeds(stage)).toMatchObject([{ id: `merge:${item.id}`, merge: { state: "lapsed", because: "head_moved" } }]);
-    expect(mergeNeeds(stage)[0].sentence).toBe(`#1 came out as pull request #${item.pull?.number}. It waits for a person to allow its merge. It got a new commit after it was last allowed.`);
+    expect(mergeNeeds(stage)[0].sentence).toBe(`Pull request #${item.pull?.number} was opened for #1. It waits for a person to allow its merge. It got a new commit after it was last allowed.`);
     expect(badge(stage)).toBe(1);
     expect(events(stage.engine, "merge.lapsed").map((event) => event.data)).toEqual([{ of: "change", because: "head_moved" }]);
 
@@ -577,7 +577,7 @@ describe("why an allowance ended", () => {
       expect(mergeNeeds(stage)).toEqual([]);
     } else {
       expect(mergeNeeds(stage)).toMatchObject([{ id: `merge:${item.id}`, merge: { because } }]);
-      expect(mergeNeeds(stage)[0].sentence).toBe(`#1 came out as pull request #${item.pull?.number}. It waits for a person to allow its merge.${last}`);
+      expect(mergeNeeds(stage)[0].sentence).toBe(`Pull request #${item.pull?.number} was opened for #1. It waits for a person to allow its merge.${last}`);
     }
     if (because === "github") expect(events(stage.engine, "merge.refused").map((event) => event.data)).toEqual([{ of: "change" }]);
     else expect(events(stage.engine, "merge.lapsed").map((event) => event.data)).toEqual([{ of: "change", because }]);
@@ -1088,7 +1088,7 @@ describe("at size, and when Sensei fails", () => {
     const from = stage.fake.seen.length;
     const refused = await refusal(allowMerge(stage.engine, item.id, {}));
     expect(refused).toMatchObject(said);
-    expect(refused?.sentence).toMatch(/Genba does not know whether Sensei took it, so nothing is shown as allowed\. The item is read again\.$/);
+    expect(refused?.sentence).toMatch(/Genba does not know whether Sensei took it, so nothing is shown as allowed\. Genba reads it again\.$/);
     if (status !== 0) expect(mergeCalls(stage.fake, from)).toHaveLength(1);
     expect(detail(stage, item.id).merge).toMatchObject({ state: "none", allowed_by: null, can: { allow: true } });
     expect(events(stage.engine, "merge.allowed")).toEqual([]);
@@ -1124,7 +1124,7 @@ describe("at size, and when Sensei fails", () => {
     stage.fake.merging.allow = () => ({ status: 202, body: { pull_request: null, merge: { state: 7 } } }) as never;
     expect(await refusal(allowMerge(stage.engine, item.id, {}))).toEqual({
       code: "sensei_unclear",
-      sentence: "Sensei answered, but did not say what became of it. Nothing is shown as allowed until Sensei says so. Look at the item again in a moment.",
+      sentence: "Sensei answered, but did not say what became of it. Nothing is shown as allowed until Sensei says so. Look at the issue's page again in a moment.",
       status: 502,
     });
     expect(detail(stage, item.id).merge).toMatchObject({ state: "none", allowed_by: null });

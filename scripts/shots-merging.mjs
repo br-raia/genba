@@ -471,7 +471,7 @@ async function teamPages(browser, size) {
     const open = items.find((item) => item.pull?.state === "open" && !item.merge && item.pull.checks === "passed");
     const waiting = items.find((item) => item.merge?.state === "waiting");
     const merged = items.find((item) => item.pull?.state === "merged" && !item.reverted);
-    if (!open || !waiting || !merged) throw new Error("The demo of a server lacks an item for a picture.");
+    if (!open || !waiting || !merged) throw new Error("The demo of a server lacks an issue for a picture.");
 
     // Sam Reed was lowered to seeing only: the state and who can, and no button.
     const viewer = await openPage(browser, size, { timeout: 30_000 });

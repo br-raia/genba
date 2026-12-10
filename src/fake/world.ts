@@ -39,6 +39,8 @@ export interface Parts {
   merge_because: boolean;
   /** `asks` in a run's policy, on a rule and on a step: Sensei asks that person itself when the run waits. */
   asks_policy: boolean;
+  /** `title` in a step's policy: the title of the pull request and its commit. Off: a Sensei from before that key, which refuses a definition that has it. */
+  title_policy: boolean;
 }
 
 export const ALL_PARTS: Parts = {
@@ -52,6 +54,7 @@ export const ALL_PARTS: Parts = {
   merge: true,
   merge_because: true,
   asks_policy: true,
+  title_policy: true,
 };
 
 export interface ScriptFile {
@@ -89,8 +92,16 @@ export interface StepScript {
    * check of what comes back is tested too.
    */
   unchecked?: boolean;
+  /** What it checked and what it is not sure of. Only of a step that does not change a repository: Sensei gives a change its check instead. */
   evidence?: string[];
   not_sure?: string[];
+  /**
+   * For a change to a repository: what Sensei says of its check, as the
+   * run's `verification` carries it. `level` is how far a verified check
+   * goes: `proven` when a test shows the new code works, `existing_only`
+   * when the tests that were there pass and nothing checks the new code.
+   */
+  check?: { summary?: string; level?: "proven" | "existing_only"; label?: string };
   files?: ScriptFile[];
   patch?: string;
   ask?: { tool: string; action: string; arguments?: Record<string, unknown>; why?: string };

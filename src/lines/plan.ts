@@ -12,7 +12,7 @@ import type { Have } from "../sensei/abilities.js";
 import type { SenseiClient } from "../sensei/client.js";
 import type { Agent, Definition, Rule, RuleSpec, Source } from "../sensei/types.js";
 import { Refusal } from "../refusal.js";
-import { baseOf, type Compiled } from "./compile.js";
+import { baseOf, READS, type Compiled } from "./compile.js";
 
 /** What Sensei has of one line, as far as it was read. */
 export interface OnSensei {
@@ -65,13 +65,13 @@ export function plan(compiled: Compiled, sensei: OnSensei, have: Have): Plan {
 
   for (const definition of compiled.agents) {
     const name = definition.agent as string;
-    const what = name === compiled.parent ? "the line" : `the station ${stationOf(compiled, name)}`;
+    const what = name === compiled.parent ? "the line" : `the step ${stationOf(compiled, name)}`;
     const saved = sensei.agents.get(name);
     if (!saved) {
       steps.push({ on: "agent", name, action: "create", sentence: `Sensei will save ${what} as ${name}.`, changes: [] });
       continue;
     }
-    const changes = differences(saved.definition ?? {}, definition);
+    const changes = definitionDifferences(saved.definition ?? {}, definition);
     steps.push(
       changes.length === 0
         ? { on: "agent", name, action: "keep", sentence: `Sensei already has ${what} as the file says it.`, changes }
@@ -91,7 +91,7 @@ export function plan(compiled: Compiled, sensei: OnSensei, have: Have): Plan {
       blockers.push(sensei.source.why ?? `Sensei cannot start work from ${start.repo}. Connect it through Sensei's GitHub App.`);
     }
     if (compiled.request.approve_before_push) {
-      blockers.push("This Sensei cannot ask a person about an item a label started. Remove the person station, or start the line by hand.");
+      blockers.push("This Sensei cannot ask a person about an issue a label started. Remove the step where a person decides, or start the line by hand.");
     }
     const label = start.rule.when.label;
     if (sensei.label_taken_by) {
@@ -130,7 +130,7 @@ export function plan(compiled: Compiled, sensei: OnSensei, have: Have): Plan {
 
   if (start.kind === "schedule") {
     if (compiled.request.approve_before_push) {
-      blockers.push("This Sensei cannot ask a person about an item a schedule started. Remove the person station, or start the line by hand.");
+      blockers.push("This Sensei cannot ask a person about work a schedule started. Remove the step where a person decides, or start the line by hand.");
     }
     const wanted = start.schedule;
     if (!sensei.schedule) {
@@ -187,6 +187,31 @@ function summary(steps: PlanStep[]): string {
   if (parts.length === 0) return "Sensei already has this line as the file says it. Turning it on changes nothing there.";
   const last = parts.pop() as string;
   return `Turning this line on ${parts.length > 0 ? `${parts.join(", ")} and ${last}` : last} on Sensei.`;
+}
+
+/**
+ * What Sensei fills in by itself when it saves a definition, so that it is
+ * there when the definition is read back although the file never said it:
+ * the order its fields were written in, the computer every run gets unless
+ * told otherwise, and empty lists and groups (no tools, nothing asked
+ * first, no limit, no output). A value that says something is not one:
+ * tools that are there when the file names none were taken out of the file.
+ */
+function filledIn(key: string, value: unknown): boolean {
+  if (key === "order") return true;
+  if (key === "computer") return value === "plain";
+  return value === null || (isList(value) && value.length === 0) || (isGroup(value) && Object.keys(value).length === 0);
+}
+
+/**
+ * Where a definition Sensei has differs from the one the file comes to.
+ * What Sensei filled in itself is no difference: saving the same definition
+ * again would give the same thing back.
+ */
+export function definitionDifferences(saved: object, wanted: object): ReturnType<typeof differences> {
+  const has = saved as Record<string, unknown>;
+  const says = wanted as Record<string, unknown>;
+  return differences(saved, wanted).filter((one) => !(says[one.what] === undefined && one.what in has && filledIn(one.what, has[one.what])));
 }
 
 /** Every place two values differ, as a path and the two sides. Long text is cut. */
@@ -280,6 +305,7 @@ export async function push(
     request: compiled.request,
     takes_issue: compiled.takes_issue,
     ...(compiled.asks ? { asks: compiled.asks, base: baseOf(compiled) } : {}),
+    reads: READS,
   };
 }
 

@@ -1,0 +1,15 @@
+// A made-up page for test/words-everywhere.test.ts: it holds older words in each
+// place a sentence can be, and keys and addresses that are not sentences.
+// It is kept as text so that nothing else reads it as code.
+export function Sample({ n, state }: { n: number; state: string }) {
+  const said = "Nothing is on the line.";
+  const counted = `${n} items came out today`;
+  const key = state === "item" ? "/api/items" : "floor";
+  const many = count(n, "journey");
+  return (
+    <div className="row item" data-state="station" aria-label="Open the station">
+      <b>Floor</b>
+      {said} {counted} {key} {many}
+    </div>
+  );
+}

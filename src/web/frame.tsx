@@ -4,14 +4,15 @@
  * be reached, the palette, and the mark that says a demo is a demo.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { FloorResponse, SignInState, StopAllResult, TelemetryResponse, TelemetryState } from "../shared/api.js";
+import type { FloorResponse, SignInState, StopAllResult, TelemetryResponse, TelemetryState, TriesResponse, WorkResponse } from "../shared/api.js";
 import { withQuery } from "./api.js";
 import { Link, useAct, useApp, useMay, useRead } from "./ctx.js";
 import { C, Glyph, Pips } from "./draw.js";
-import { hostOf, moneyShort, count } from "./lib/format.js";
+import { hostOf, moneyShort } from "./lib/format.js";
 import { isTyping, listKey, opensPalette, paletteKeyName } from "./lib/keys.js";
-import { commands, search, type Command } from "./lib/palette.js";
+import { commands, results, workAsk, workCommands, type Command } from "./lib/palette.js";
 import { to, topTab, type TopTab } from "./lib/route.js";
+import { NextStrip } from "./pages/path.js";
 import { Dialog, ProblemLine } from "./ui.js";
 
 export interface Toast {
@@ -47,7 +48,7 @@ function Bar({ signedOut, unreached, onStop }: { signedOut: boolean; unreached: 
   const host = hostOf(session.where.address);
   return (
     <header className="bar">
-      <Link className="brand" to="/" aria-label="Genba, the floor">
+      <Link className="brand" to="/" aria-label="Genba, home">
         <span className="logo" aria-hidden="true">
           現
         </span>
@@ -55,7 +56,7 @@ function Bar({ signedOut, unreached, onStop }: { signedOut: boolean; unreached: 
       </Link>
       {!signedOut && (
         <nav className="tabs" aria-label="Pages">
-          {tab("floor", "Floor", to.floor())}
+          {tab("floor", "Home", to.floor())}
           {tab(
             "needs_you",
             "Needs you",
@@ -67,8 +68,9 @@ function Bar({ signedOut, unreached, onStop }: { signedOut: boolean; unreached: 
               </i>
             ) : null,
           )}
+          {tab("work", "Work", to.work())}
+          {tab("lines", "Lines", to.lines())}
           {tab("numbers", "Numbers", to.numbers())}
-          {tab("sources", "Sources", to.sources())}
           {tab("settings", "Settings", to.settings())}
         </nav>
       )}
@@ -136,7 +138,8 @@ function StopAll({ onClose }: { onClose(): void }) {
             </li>
           ))}
         </ul>
-        {result.still_working > 0 && <p className="mute">{count(result.still_working, "item")} already at work will finish.</p>}
+        {/* The sentence above already says how many issues that are being worked on finish. It is said once. */}
+        <p className="mute">Resume each line on its page when you are ready.</p>
       </Dialog>
     );
   }
@@ -167,7 +170,7 @@ function StopAll({ onClose }: { onClose(): void }) {
       }
     >
       <p className="say">Every line is paused on Sensei, so nothing new starts.</p>
-      <p className="mute">Items already at work finish. Resume each line when you are ready.</p>
+      <p className="mute">Issues that are being worked on finish. Resume each line on its page when you are ready.</p>
       <ProblemLine problem={act.problem} />
     </Dialog>
   );
@@ -179,29 +182,34 @@ function Palette({ onClose, onStop }: { onClose(): void; onStop(): void }) {
   const may = useMay();
   const lines = useRead<FloorResponse>(withQuery("/api/floor", { limit: 200 }), []);
   const usage = useRead<TelemetryResponse>("/api/telemetry?limit=1", []);
+  const tries = useRead<TriesResponse>("/api/tries", []);
   const act = useAct();
   const [typed, setTyped] = useState("");
   const [at, setAt] = useState(0);
   const input = useRef<HTMLInputElement | null>(null);
+  // Work is thousands of rows, so the server searches it: by the number of an issue, or by words of its title.
+  const asked = workAsk(typed);
+  const work = useRead<WorkResponse>(asked === null ? null : withQuery("/api/work", { q: asked, limit: 4 }), []);
   const all = useMemo(
     () =>
       commands({
         lines: (lines.data?.items ?? []).map((line) => ({ id: line.id, name: line.name, repo: line.repo })),
+        tries: tries.data?.tries ?? [],
         needsYou: session.needs_you,
         usageOn: usage.data?.state.on ?? session.telemetry.on,
         usageCanSwitch: usage.data?.state.can_switch ?? false,
         ...(may.server ? { mayChange: may.change, mayWrite: may.writes, server: true } : {}),
       }),
-    [lines.data, usage.data, session.needs_you, session.telemetry.on, may],
+    [lines.data, tries.data, usage.data, session.needs_you, session.telemetry.on, may],
   );
-  const found = useMemo(() => search(all, typed), [all, typed]);
+  const found = useMemo(() => results(all, asked === null ? [] : workCommands(work.data?.items ?? []), typed), [all, work.data, asked, typed]);
   const here = Math.min(at, Math.max(0, found.length - 1));
   useEffect(() => input.current?.focus(), []);
 
   const pick = async (command: Command | undefined): Promise<void> => {
     if (!command) return;
     if (command.to) go(command.to);
-    else if (command.act === "new_line") go(to.start());
+    else if (command.act === "new_line") go(to.newLine());
     else if (command.act === "stop_all") return onStop();
     else if (command.act === "usage_on" || command.act === "usage_off") {
       const state = await act.run<TelemetryState>("PUT", "/api/telemetry", { on: command.act === "usage_on" });
@@ -217,8 +225,8 @@ function Palette({ onClose, onStop }: { onClose(): void; onStop(): void }) {
         <input
           ref={input}
           value={typed}
-          placeholder="Go to a page or a line, or do something"
-          aria-label="Go to a page or a line, or do something"
+          placeholder="A page, a line, a try, or the number of an issue"
+          aria-label="Go to a page, a line, a try or an issue, or do something"
           role="combobox"
           aria-expanded="true"
           aria-controls="palette-list"
@@ -246,7 +254,7 @@ function Palette({ onClose, onStop }: { onClose(): void; onStop(): void }) {
             ))}
           </ul>
         ) : (
-          <p className="none">Nothing fits that. Try the name of a page or a line.</p>
+          <p className="none">Nothing fits that. Try the name of a page or a line, or the number of an issue.</p>
         )}
       </div>
     </div>
@@ -308,6 +316,7 @@ export function Frame({
     <div className="app">
       <Bar signedOut={signedOut} unreached={stale !== null} onStop={() => setOpen("stop")} />
       <Banner lost={lost} stale={stale} />
+      {!signedOut && <NextStrip />}
       <main>{children}</main>
       <footer className="foot">
         {session.demo && (

@@ -1,6 +1,8 @@
 /**
- * Numbers, as pictures: what came out each day, what was spent, where items
- * go and where they fall out, what a pull request costs, where the time goes.
+ * Numbers, as pictures: the issues that ended each day, what was spent, how
+ * far issues get and where they stop, what a pull request costs, where the
+ * time goes. Each chart has one sentence that says what it shows. With
+ * nothing to count the page says why, and what fills it.
  */
 import type { ReactNode } from "react";
 import type { NumbersResponse } from "../../shared/api.js";
@@ -8,18 +10,20 @@ import { withQuery } from "../api.js";
 import { Link, useApp, useLacks, useRead, useWidth } from "../ctx.js";
 import { C } from "../draw.js";
 import { areaText, ceiling, funnel, labelled, linePoints, pointsText, ringParts, stackedBars } from "../lib/charts.js";
-import { count, cut, dayLabel, duration, money, percent } from "../lib/format.js";
+import { count, cut, dayLabel, duration, moment, money, percent } from "../lib/format.js";
 import { lettersIn } from "../lib/layout.js";
+import { costSentence, endedSentence, farSentence, spendSentence } from "../lib/numbers.js";
 import { to, type Days, type Route } from "../lib/route.js";
 import { Help, Lacks, Loading, PageProblem, Seg } from "../ui.js";
 import { Head } from "./parts.js";
+import { NextAction, useSaysNext } from "./path.js";
 
 type NumbersRoute = Extract<Route, { page: "numbers" }>;
 
 const H = 150;
 
-/** A card that holds one chart, drawn at the width the card has. */
-function ChartCard({ title, right, small = false, name, children, foot }: { title: string; right?: ReactNode; small?: boolean; name: string; children(width: number): ReactNode; foot?: ReactNode }) {
+/** A card that holds one chart, drawn at the width the card has, with the sentence that says what it shows. */
+function ChartCard({ title, right, small = false, name, children, foot, says }: { title: string; right?: ReactNode; small?: boolean; name: string; children(width: number): ReactNode; foot?: ReactNode; says: string }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   return (
     <div className={`card${small ? " small" : ""}`} data-chart={name}>
@@ -30,6 +34,9 @@ function ChartCard({ title, right, small = false, name, children, foot }: { titl
       <div className="chart" ref={ref}>
         {width > 0 && children(width)}
       </div>
+      <p className="csays" data-says>
+        {says}
+      </p>
       {foot}
     </div>
   );
@@ -70,13 +77,14 @@ function OutEachDay({ numbers }: { numbers: NumbersResponse }) {
   return (
     <ChartCard
       name="out"
-      title="Out each day"
+      title="Issues that ended each day"
+      says={endedSentence(days, numbers.days)}
       right={
         <Legend
           parts={[
-            { c: C.done, word: "came out" },
-            { c: C.ask, word: "sent back" },
-            { c: C.bad, word: "stopped" },
+            { c: C.done, word: "finished" },
+            { c: C.ask, word: "stopped" },
+            { c: C.bad, word: "failed" },
           ]}
         />
       }
@@ -88,16 +96,16 @@ function OutEachDay({ numbers }: { numbers: NumbersResponse }) {
           H,
         );
         return (
-          <svg width={width} height={H + 24} viewBox={`0 0 ${width} ${H + 24}`} role="img" aria-label={`${count(total, "item")} came out in ${numbers.days} days${knowsMerged ? `, ${days.reduce((sum, day) => sum + (day.merged ?? 0), 0)} of them merged` : ""}`}>
+          <svg width={width} height={H + 24} viewBox={`0 0 ${width} ${H + 24}`} role="img" aria-label={`${count(total, "issue")} finished in ${numbers.days} days${knowsMerged ? `, ${days.reduce((sum, day) => sum + (day.merged ?? 0), 0)} of them merged` : ""}`}>
             <path d={`M0 ${H + 1}H${width}`} stroke="#e6e6ee" strokeWidth="1.5" />
             {total === 0 && (
               <text x={width / 2} y={H / 2} textAnchor="middle" className="t12m">
-                Nothing came out in these days.
+                No issue finished in these days.
               </text>
             )}
             {drawn.map((bar, day) => (
               <g key={day}>
-                <title>{`${dayLabel(days[day].day)}: ${days[day].out} out, ${days[day].sent_back} sent back, ${days[day].stopped} stopped`}</title>
+                <title>{`${dayLabel(days[day].day)}: ${days[day].out} finished, ${days[day].sent_back} stopped, ${days[day].stopped} failed`}</title>
                 {bar.parts.map((part) => (
                   <rect key={part.at} x={bar.x} y={part.y} width={bar.w} height={part.h} rx={Math.min(4, bar.w / 3)} fill={colors[part.at]} />
                 ))}
@@ -141,20 +149,21 @@ function LineChart({ values, days, width, c, word }: { values: (number | null)[]
 
 function WhereItemsGo({ numbers }: { numbers: NumbersResponse }) {
   const go = numbers.where_items_go;
-  // Stations are counted by name. Across several lines the same name is not the same station, so they are shown for one line only.
+  // Steps are counted by name. Across several lines the same name is not the same step, so they are shown for one line only.
   const oneLine = numbers.line !== null || numbers.lines.length <= 1;
   const stations = oneLine ? go.stations : [];
   const stopped = go.stations.reduce((sum, station) => sum + station.stopped_here, 0);
   const stages = [
-    { name: "Came in", reached: go.came_in, lost: 0 },
+    { name: "Started", reached: go.came_in, lost: 0 },
     ...stations.map((station) => ({ name: station.name, reached: station.reached, lost: station.stopped_here })),
-    { name: "Came out", reached: go.came_out, lost: 0 },
+    { name: "Finished", reached: go.came_out, lost: 0 },
     ...(go.merged !== null ? [{ name: "Merged", reached: go.merged, lost: 0 }] : []),
   ];
   return (
     <ChartCard
       name="where"
-      title="Where items go"
+      title="How far issues get"
+      says={farSentence(go, oneLine)}
       right={
         <Legend
           parts={[
@@ -163,7 +172,7 @@ function WhereItemsGo({ numbers }: { numbers: NumbersResponse }) {
           ]}
         />
       }
-      foot={!oneLine && go.came_in > 0 ? <p className="built">{count(stopped, "item")} stopped at a station. Pick a line to see at which.</p> : undefined}
+      foot={!oneLine && go.came_in > 0 && stopped > 0 ? <p className="built">{count(stopped, "issue")} stopped at a step. Pick a line above to see at which.</p> : undefined}
     >
       {(width) => {
         const column = Math.max(18, Math.min(34, width / stages.length - 26));
@@ -171,10 +180,10 @@ function WhereItemsGo({ numbers }: { numbers: NumbersResponse }) {
         const base = H - 4;
         const letters = lettersIn((width - column) / Math.max(1, stages.length - 1) - 4, 6.6);
         return (
-          <svg width={width} height={H + 24} viewBox={`0 0 ${width} ${H + 24}`} role="img" aria-label={`Where items go: ${stages.map((stage) => `${stage.name} ${stage.reached}${stage.lost ? `, ${stage.lost} stopped there` : ""}`).join("; ")}`}>
+          <svg width={width} height={H + 24} viewBox={`0 0 ${width} ${H + 24}`} role="img" aria-label={`How far issues get: ${stages.map((stage) => `${stage.name} ${stage.reached}${stage.lost ? `, ${stage.lost} stopped there` : ""}`).join("; ")}`}>
             {go.came_in === 0 && (
               <text x={width / 2} y={H / 2} textAnchor="middle" className="t12m">
-                No item finished in these days.
+                No issue ended in these days.
               </text>
             )}
             {go.came_in > 0 &&
@@ -249,7 +258,9 @@ function WhereTheTimeGoes({ numbers }: { numbers: NumbersResponse }) {
           ))}
         </div>
       </div>
-      <p className="built">{time.sentence}</p>
+      <p className="csays" data-says>
+        {time.sentence}
+      </p>
     </div>
   );
 }
@@ -291,14 +302,19 @@ function PullRequests({ numbers, days }: { numbers: NumbersResponse; days: Days 
     <div className="card small" data-chart="fates">
       <h4>
         Pull requests
-        <Help label="How this is counted">{fates.sentence} A pull request is counted on the day its item finished.</Help>
+        <Help label="How this is counted">A pull request is counted on the day its issue finished.</Help>
         {fates.known && fates.opened > 0 && <em>{fates.opened}</em>}
       </h4>
       {!fates.known || fates.opened === 0 ? (
-        <p className="nothing">{fates.sentence}</p>
+        <p className="nothing" data-says>
+          {fates.sentence}
+        </p>
       ) : (
         <>
           <FateBar fates={fates} />
+          <p className="csays" data-says>
+            {fates.sentence}
+          </p>
           <div className="fw">
             {rows.map((row) => (
               <span key={row.id} data-fate={row.id}>
@@ -331,20 +347,40 @@ function PullRequests({ numbers, days }: { numbers: NumbersResponse; days: Days 
   );
 }
 
+/** Tries are not counted. This says so, says how many were run, and links to the newest. */
+function TriesLine({ tries }: { tries: NumbersResponse["tries"] }) {
+  const { now } = useApp();
+  return (
+    <p className="ntries" data-tries={tries.count}>
+      <span>{tries.sentence}</span>
+      {tries.newest.map((one) => (
+        <Link key={one.id} className="lnk" to={to.try(one.id)} title={one.said}>
+          The try of {one.line_name}, {moment(one.at, now)}
+        </Link>
+      ))}
+      {tries.count > tries.newest.length && (
+        <Link className="lnk" to={to.work({ tries: true })}>
+          All tries in Work
+        </Link>
+      )}
+    </p>
+  );
+}
+
 export function NumbersPage({ route }: { route: NumbersRoute }) {
   const { go } = useApp();
   const numbers = useRead<NumbersResponse>(withQuery("/api/numbers", { days: route.days, line: route.line }), ["numbers"]);
-  const noFate = useLacks("pull_request_fate");
   const found = numbers.data;
-  if (!found) return numbers.problem ? <PageProblem problem={numbers.problem} retry={numbers.reload} /> : <Loading what="Counting" />;
-  const cost = found.cost_of_a_pull_request;
-  const spent = found.spend_each_day.reduce((sum, day) => sum + day.usd, 0);
+  // An empty page offers the next step as its own button, so the strip under the top bar stays away.
+  // With several lines the button opens their list, which is not the next step, so the strip stays.
+  useSaysNext(Boolean(found?.empty?.action && (found.lines.length === 0 || found.empty.line)));
+  if (!found) return numbers.problem ? <PageProblem problem={numbers.problem} retry={numbers.reload} back={{ label: "The numbers of all lines", to: to.numbers(route.days) }} /> : <Loading what="Counting" />;
   const picks: { id: string | null; name: string }[] = [{ id: null, name: "All lines" }, ...found.lines];
   const day = (days: Days): string => to.numbers(days, route.line);
 
   return (
     <>
-      <Head title="Numbers">
+      <Head title="Numbers" sub={found.empty ? null : "What the lines finished for real, what it cost, and what became of it."}>
         <Seg
           label="How many days to count"
           on={String(route.days)}
@@ -354,7 +390,7 @@ export function NumbersPage({ route }: { route: NumbersRoute }) {
             { id: "90", name: "90 days", to: day(90) },
           ]}
         />
-        <div className="pick end" role="group" aria-label="Which line to count">
+        <div className="pick end" role="group" aria-label="Which line to count" hidden={found.lines.length < 2}>
           {picks.slice(0, 5).map((pick) => (
             <Link key={pick.id ?? "all"} className={`chipp${route.line === pick.id ? " on" : ""}`} aria-current={route.line === pick.id ? "true" : undefined} to={to.numbers(route.days, pick.id)}>
               {pick.name}
@@ -378,10 +414,44 @@ export function NumbersPage({ route }: { route: NumbersRoute }) {
           )}
         </div>
       </Head>
+      {found.empty ? (
+        <div className="card empty" data-empty="numbers">
+          <p className="qq" data-headline>
+            {found.empty.headline}
+          </p>
+          <p>{found.empty.means}</p>
+          {found.empty.action ? (
+            <>
+              <div className="row-btns">
+                <NextAction action={found.empty.action} line={found.empty.line?.id ?? null} name={found.empty.line?.name ?? null} />
+              </div>
+              <p className="does">{found.empty.action.does}</p>
+            </>
+          ) : (
+            <p className="does" data-nothing-needed>
+              There is nothing to do here. The charts come back when an issue ends.
+            </p>
+          )}
+          <TriesLine tries={found.tries} />
+        </div>
+      ) : (
+        <Charts found={found} days={route.days} />
+      )}
+    </>
+  );
+}
+
+function Charts({ found, days }: { found: NumbersResponse; days: Days }) {
+  const noFate = useLacks("pull_request_fate");
+  const cost = found.cost_of_a_pull_request;
+  const spent = found.spend_each_day.reduce((sum, day) => sum + day.usd, 0);
+  return (
+    <>
+      <TriesLine tries={found.tries} />
       <div className="grid nums-grid" data-days={found.days}>
         <OutEachDay numbers={found} />
         <WhereItemsGo numbers={found} />
-        <ChartCard name="spend" small title="Spend each day" right={<em>{money(Math.round(spent * 100) / 100)}</em>}>
+        <ChartCard name="spend" small title="Spend each day" says={spendSentence(found.spend_each_day, found.days)} right={<em>{money(Math.round(spent * 100) / 100)}</em>}>
           {(width) => (
             <LineChart
               width={width}
@@ -396,6 +466,7 @@ export function NumbersPage({ route }: { route: NumbersRoute }) {
           name="cost"
           small
           title={cost.counts === "merged" ? "Cost of a merged pull request" : "Cost of a pull request"}
+          says={costSentence(cost)}
           right={
             <>
               <Help label="How this is counted">{cost.sentence}</Help>
@@ -414,7 +485,7 @@ export function NumbersPage({ route }: { route: NumbersRoute }) {
             />
           )}
         </ChartCard>
-        <PullRequests numbers={found} days={route.days} />
+        <PullRequests numbers={found} days={days} />
         <WhereTheTimeGoes numbers={found} />
       </div>
       <p className="built">{found.built_from.sentence}</p>

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { planLine, turnOff, turnOn } from "../src/actions/lines.js";
 import type { Engine } from "../src/engine/engine.js";
 import { floorLine } from "../src/floor/lines.js";
+import { definitionDifferences } from "../src/lines/plan.js";
 import type { Definition } from "../src/sensei/types.js";
 import { clientFor, engineFor, fakeWith, shapeLine } from "./help.js";
 
@@ -139,5 +140,52 @@ describe("plan before push", () => {
     expect(fake.schedules.list()).toMatchObject([{ agent: "genba-issues-to-prs", enabled: true }]);
     await turnOff(engine, LINE);
     expect(fake.schedules.list()).toEqual([]);
+  });
+});
+
+describe("what Sensei fills in by itself", () => {
+  // Found on 10 December 2026: Sensei gives a definition back with the order of its fields, an empty limit,
+  // no tools, nothing asked first, the plain computer and an empty output. Genba read each as taken away,
+  // so the plan of a line that was just sent said it would change every part of it.
+  it("is given back by the fake as Sensei gives it", async () => {
+    const { fake, engine } = await ready();
+    await on(engine);
+    const client = clientFor(fake);
+    const triage = (await client.agent("genba-issues-to-prs--triage"))?.definition as Record<string, unknown>;
+    expect(triage).toMatchObject({ limit: {}, tools: [], ask_first: [], computer: "plain", order: { input: expect.any(Array), output: expect.any(Array) } });
+    const build = (await client.agent("genba-issues-to-prs--build"))?.definition as Record<string, unknown>;
+    expect(build).toMatchObject({ limit: {}, tools: [], ask_first: [], computer: "plain", output: {} });
+    const parent = (await client.agent("genba-issues-to-prs"))?.definition as Record<string, unknown>;
+    expect(parent).toMatchObject({ output: {}, order: { input: expect.any(Array) } });
+    expect(parent).not.toHaveProperty("computer");
+    // None of it is what the file compiles to.
+    const compiled = engine.ctx.line(LINE)!.compiled!;
+    for (const definition of compiled.agents) expect(definition).not.toHaveProperty("order");
+  });
+
+  it("is no change: the plan of a line that was just sent keeps every part of it", async () => {
+    const { engine } = await ready();
+    await on(engine);
+    const plan = await planLine(engine, LINE);
+    expect(plan.steps.map((step) => [step.name, step.action, step.changes])).toEqual([
+      ["genba-issues-to-prs--triage", "keep", []],
+      ["genba-issues-to-prs--build", "keep", []],
+      ["genba-issues-to-prs", "keep", []],
+      ["Issues to pull requests", "keep", []],
+    ]);
+    expect(plan.summary).toBe("Sensei already has this line as the file says it. Turning it on changes nothing there.");
+  });
+
+  it("still says what was taken out of the file, and what was put in", () => {
+    const saved = { agent: "a", instructions: "Do it.", limit: {}, tools: [], ask_first: [], computer: "plain", output: {}, order: { input: ["issue"] }, input: { issue: "text" } };
+    expect(definitionDifferences(saved, { agent: "a", instructions: "Do it.", input: { issue: "text" } })).toEqual([]);
+    // What says something on Sensei and is not in the file was taken out of the file.
+    expect(definitionDifferences({ ...saved, tools: ["github"], computer: "browser", limit: { usd: 2 }, check: "npm test" }, { agent: "a", instructions: "Do it.", input: { issue: "text" } }).map((one) => one.what).sort()).toEqual(
+      ["check", "computer", "limit", "tools"],
+    );
+    // What the file says and Sensei does not have is a change, also when Sensei has its own empty there.
+    expect(definitionDifferences(saved, { agent: "a", instructions: "Do it.", input: { issue: "text" }, tools: ["github"], computer: "browser" }).map((one) => one.what).sort()).toEqual(["computer", "tools"]);
+    // And a changed instruction is one, as before.
+    expect(definitionDifferences(saved, { agent: "a", instructions: "Do it well.", input: { issue: "text" } }).map((one) => one.what)).toEqual(["instructions"]);
   });
 });

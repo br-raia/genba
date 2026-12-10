@@ -73,8 +73,16 @@ const body = draftRun("Fix issues labelled bug in acme/app and ask Ana before a 
 } as never);
 if (process.env.UPDATE_GOLDEN === "1" || !existsSync(BODY)) writeFileSync(BODY, `${JSON.stringify(body, null, 1)}\n`);
 
-/** The line "Issues to pull requests" naming who is asked, as Genba compiles it for a Sensei that asks, and the three definitions Genba asks Sensei to check. */
-const asking = compile(parseLine(askingLine("Dara Okafor"), "issues-to-prs", "lines/issues-to-prs.yaml").line!, { step_policy: true, asks: { build: PERSON.toLowerCase() } });
+/**
+ * The line "Issues to pull requests" naming who is asked, as Genba compiles it for a Sensei that asks, and the three definitions Genba asks Sensei to check.
+ * Its file says `draft: true`: that is the line Sensei's code was asked about, and a file that leaves `draft` out beside a person now opens ready for review.
+ */
+const asking = compile(parseLine(askingLine("Dara Okafor").replace("    changes_repo: true\n", "    changes_repo: true\n    draft: true\n"), "issues-to-prs", "lines/issues-to-prs.yaml").line!, {
+  step_policy: true,
+  asks: { build: PERSON.toLowerCase() },
+  // The Sensei that was asked is from before `title` was a key of a step's policy.
+  title: false,
+});
 const sent = { parent: asking.parent, agents: asking.agents, probes: [probe(false), probe(true), probe({ asks: PERSON })] };
 if (process.env.UPDATE_GOLDEN === "1" || !existsSync(LINE)) writeFileSync(LINE, `${JSON.stringify(sent, null, 1)}\n`);
 
@@ -90,7 +98,7 @@ function said<T>(call: () => T): Said<T> {
   }
 }
 const short = (value: unknown): string => JSON.stringify(value)?.slice(0, 70) ?? "nothing";
-const everyone = { stepPolicy: true, asks: true };
+const everyone = { stepPolicy: true, asks: true, title: false };
 
 describe("what Sensei's code was asked", () => {
   it("was asked about the request Genba sends for a draft today, and says which Sensei answered", () => {
@@ -232,7 +240,7 @@ describe("a step's policy, as Sensei checks and keeps it", () => {
   });
 
   it("knows no asks on a Sensei that has none: the key is refused, and the refusal names the keys there are", () => {
-    const before = check(parent({ agent: "fixer", policy: { asks: "3f2b8c1e-7a4d-4e6f-9b1a-2c3d4e5f6a7b" } }), find, { stepPolicy: true, asks: false });
+    const before = check(parent({ agent: "fixer", policy: { asks: "3f2b8c1e-7a4d-4e6f-9b1a-2c3d4e5f6a7b" } }), find, { stepPolicy: true, asks: false, title: false });
     expect(before.error).toBe("steps[0].policy: unknown key 'asks'. Known: draft, closes, branch, pr, approve_before_push, open_pr");
   });
 });
@@ -268,6 +276,6 @@ describe("what Genba sends for a line that names who is asked, as Sensei reads i
       expect((kept(one).steps as { policy?: unknown }[])[0].policy ?? null, String(at)).toEqual(held.probes[at].is?.steps[0].policy);
     }
     // A Sensei from before refuses the third, and names the words it knows: that is how Genba tells.
-    expect(check(sent.probes[2], () => undefined, { stepPolicy: true, asks: false }).error).toBe("steps[0].policy: unknown key 'asks'. Known: draft, closes, branch, pr, approve_before_push, open_pr");
+    expect(check(sent.probes[2], () => undefined, { stepPolicy: true, asks: false, title: false }).error).toBe("steps[0].policy: unknown key 'asks'. Known: draft, closes, branch, pr, approve_before_push, open_pr");
   });
 });

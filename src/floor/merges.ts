@@ -333,8 +333,8 @@ export function mergeNeeds(ctx: Context, lineOf: (id: string) => { id: string; n
       line: line.id,
       line_name: line.name,
       since: revert ? (item.reverted?.at ?? item.finished_at) : item.finished_at,
-      sentence: revert ? `Pull request${number} reverts ${ref}. It waits for a person to allow its merge.${again}` : `${ref} came out as pull request${number}. It waits for a person to allow its merge.${again}`,
-      // Its item went through every station. What waits is after the line: the merge.
+      sentence: revert ? `Pull request${number} reverts ${ref}. It waits for a person to allow its merge.${again}` : `Pull request${number} was opened for ${ref}. It waits for a person to allow its merge.${again}`,
+      // Its issue went through every step. What waits is after the line: the merge.
       dots: [...line.dots.map((): Dot => "done"), view.state === "refused" ? "stopped" : "asks"],
       item: brief(item),
       merge: view,

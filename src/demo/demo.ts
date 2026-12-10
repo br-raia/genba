@@ -58,6 +58,8 @@ export interface Demo {
   fake: FakeSensei;
   /** The folder the demo's lines and data are in. It is removed on `stop`. */
   dir: string;
+  /** What the demo does every few seconds while it runs: gives each line that has room a made-up issue. */
+  feed(): void;
   stop(): void;
   /** In the demo of a server: answers the made-up Sensei's own page, which a person picks who they are on. */
   senseiPage?: (method: string, path: string, query: URLSearchParams) => { status: number; html?: string; location?: string } | null;
@@ -267,8 +269,7 @@ class Driver {
       seconds: known ? WORK_KNOWN_S - 45 : Math.round(quick ? this.#between(14, 22) : live ? this.#between(240, 480) : this.#between(120, 400)),
       usd: Math.round(this.#between(40, 140)) / 100,
       summary: this.#pick(SUMMARIES),
-      evidence: [`${tests} tests pass`, "The new test failed before the change"],
-      not_sure: this.#random() < 0.3 ? ["Whether the same mistake is in the older export."] : [],
+      check: checkSaid(tests, this.#random() >= 0.3),
       files,
       doing: ["Reading the code", "Writing the change", "Running the tests"],
     };
@@ -544,6 +545,7 @@ async function demoIn(dir: string, options: DemoOptions): Promise<Demo> {
     engine,
     fake,
     dir,
+    feed: () => feed(scene, engine, fake, driver),
     ...(server
       ? {
           senseiPage: (method: string, path: string, query: URLSearchParams) => {
@@ -604,6 +606,16 @@ function handing(scene: Scene, fake: FakeSensei, now: number, asking: Map<string
   };
 }
 
+/**
+ * The check of a change, in the words Sensei says it in. Most are proven by a
+ * new test. Some only show that the tests that were there still pass.
+ */
+function checkSaid(tests: number, proven: boolean): NonNullable<StepScript["check"]> {
+  return proven
+    ? { summary: `${tests} existing tests pass. 1 new test passes, and fails without the change.`, level: "proven", label: "Verified" }
+    : { summary: `${tests} existing tests pass. 1 new test passes, but it passes without the change too, so it does not check it.`, level: "existing_only", label: "Existing tests pass" };
+}
+
 /** What a station does in the demo when the scene says nothing about it: a few seconds of work that passes. */
 function unscripted(kind: "agent" | "repo" | "steps", issue: number): StepScript {
   if (kind !== "repo") {
@@ -618,8 +630,7 @@ function unscripted(kind: "agent" | "repo" | "steps", issue: number): StepScript
     seconds: 9 + (issue % 4) * 2,
     usd: 0.52 + (issue % 7) * 0.09,
     summary: SUMMARIES[issue % SUMMARIES.length],
-    evidence: [`${180 + (issue % 9) * 14} tests pass`, "The new test failed before the change"],
-    not_sure: issue % 3 === 0 ? ["Whether the same mistake is in the older export."] : [],
+    check: checkSaid(180 + (issue % 9) * 14, issue % 3 !== 0),
     files: [0, 1].map((offset) => ({ path: FILES[(issue * 2 + offset) % FILES.length], added: 6 + ((issue * 7 + offset * 5) % 30), removed: (issue + offset * 3) % 9 })),
     doing: ["Reading the code", "Writing the change", "Running the tests"],
   };
@@ -642,6 +653,12 @@ function madeLine(known: KnownLine | undefined, repo: string, label: string): Sc
   };
 }
 
+/** Whether a line ever had an issue of its own. A try is not one. */
+export function hadAnIssue(engine: Engine, line: string): boolean {
+  const store = engine.ctx.store;
+  return store.live(line).length > 0 || store.recent(line).length > 0 || store.totals(line).items > 0;
+}
+
 /** How many issues the demo gave each line a person made in it. */
 const fed = new WeakMap<Engine, Map<string, number>>();
 
@@ -658,6 +675,8 @@ function feedMade(scene: Scene, engine: Engine, fake: FakeSensei, driver: Driver
     const line = madeLine(engine.ctx.line(id), rule.source.where, rule.when.label);
     const given = counts.get(id) ?? 0;
     if (!line || rule.today.live + rule.today.waiting >= Math.min(2, rule.at_once)) continue;
+    // The first issue of a line is the person's to give: the demo adds its own only once the line has had one.
+    if (given === 0 && !hadAnIssue(engine, id)) continue;
     counts.set(id, given + 1);
     // Every third waits for the person in front of the demo. The others are answered for them.
     driver.start({ at: Date.now(), line, end: given % 3 === 0 ? "waits" : "out" }, true, given < 2);

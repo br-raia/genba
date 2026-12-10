@@ -1,34 +1,35 @@
 /**
- * The floor. While the lines are few each is drawn in full: where its work
- * comes in, the belt, its stations with what is on each, and where the work
- * goes out. With more lines than fit, they are sorted by what needs someone.
+ * The lines as Home and Lines draw them. While they are few each is drawn
+ * in full: where its work comes in, the belt, its steps with what is at
+ * each, and where the work goes out. With more lines than fit, they are
+ * sorted by what needs someone.
  */
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { FloorLine, FloorResponse, FloorStation, ItemBrief, LineState } from "../../shared/api.js";
-import { withQuery } from "../api.js";
-import { Link, useApp, useMay, useOpen, useRead, useWidth } from "../ctx.js";
-import { C, Crate, CrateSvg, Glyph, LinePicture, MarkSvg, Spark, toneColor } from "../draw.js";
+import { Link, useApp, useMay, useOpen, useWidth } from "../ctx.js";
+import { C, Crate, CrateSvg, LinePicture, MarkSvg, Spark, toneColor } from "../draw.js";
 import { count, itemTone, lineTone, since } from "../lib/format.js";
-import { drawnInFull, laneLayout, moves, moveX, queueSpots, type LaneLayout, type Places } from "../lib/layout.js";
+import { laneLayout, moves, moveX, queueSpots, type LaneLayout, type Places } from "../lib/layout.js";
 import { href, to, type Route } from "../lib/route.js";
 import { tell, type TellDo } from "../lib/tell.js";
-import { Lacks, Loading, PageProblem, Pager, Unable } from "../ui.js";
+import { Pager } from "../ui.js";
 import { ResumeButton } from "./May.js";
-import { Head, PlanDialog, Strip } from "./parts.js";
+import { PlanDialog, Strip } from "./parts.js";
 
 type FloorRoute = Extract<Route, { page: "floor" }>;
 
-const PAGE = 60;
+export const PAGE = 60;
 
-function TellButton({ line, button, small = true, onPlan }: { line: FloorLine; button: TellDo; small?: boolean; onPlan(): void }) {
+function TellButton({ line, button, small = true, quiet = false, onPlan }: { line: FloorLine; button: TellDo; small?: boolean; quiet?: boolean; onPlan(): void }) {
   const size = small ? "btn small" : "btn";
   const may = useMay();
   if (button === "answer") {
     // What waits for someone else is not yours to do: the way to it is there, and it is not the main thing.
-    const yours = line.needs?.for_you !== false;
+    // Nor is it the main thing when the page already has one: `quiet`.
+    const yours = line.needs?.for_you !== false && !quiet;
     return (
       <Link className={yours ? `${size} primary` : size} to={to.needsYou(line.needs?.item?.id ?? null)}>
-        {yours ? "Answer" : "Open it"}
+        {line.needs?.for_you !== false ? "Answer" : "Open it"}
       </Link>
     );
   }
@@ -41,7 +42,7 @@ function TellButton({ line, button, small = true, onPlan }: { line: FloorLine; b
             Look at {last.ref}
           </Link>
         )}
-        {may.change && <ResumeButton line={line.id} size={small ? "small" : ""} />}
+        {may.change && <ResumeButton line={line.id} size={small ? "small" : ""} quiet={quiet} />}
       </>
     );
   }
@@ -53,10 +54,10 @@ function TellButton({ line, button, small = true, onPlan }: { line: FloorLine; b
     );
   }
   if (button === "merge") {
-    const yours = line.merges?.for_other === undefined;
+    const yours = line.merges?.for_other === undefined && !quiet;
     return (
       <Link className={yours ? `${size} primary` : size} to={to.needsYou(line.merges?.first ?? null)}>
-        {yours ? (line.merges?.to_allow === 1 ? "See the merge" : "See the merges") : "Open it"}
+        {line.merges?.for_other === undefined ? (line.merges?.to_allow === 1 ? "See the merge" : "See the merges") : "Open it"}
       </Link>
     );
   }
@@ -77,8 +78,8 @@ function TellButton({ line, button, small = true, onPlan }: { line: FloorLine; b
   if (button === "fix") {
     if (!may.writes) return null;
     return (
-      <Link className={size} to={to.line(line.id)}>
-        Fix its text
+      <Link className={size} to={to.line(line.id, "rules")}>
+        Fix its file
       </Link>
     );
   }
@@ -131,15 +132,19 @@ function useTravellers(line: FloorLine, layout: LaneLayout | null): Traveller[] 
   return travellers;
 }
 
-/** One line, drawn in full. */
-function Lane({ line }: { line: FloorLine }) {
+/**
+ * One line, drawn in full. `quiet`: the page has its one main button
+ * already, so the lane's is drawn as a plain one. `bare`: the page says the
+ * line's state itself, so the lane is the picture only.
+ */
+export function Lane({ line, quiet = false, bare = false }: { line: FloorLine; quiet?: boolean; bare?: boolean }) {
   const { now } = useApp();
   const open = useOpen();
   const [ref, width] = useWidth<HTMLDivElement>();
   const [plan, setPlan] = useState(false);
   const layout = useMemo(() => (width > 0 ? laneLayout(width, line.stations.length) : null), [width, line.stations.length]);
   const travellers = useTravellers(line, layout);
-  const state = lineTone(line.state);
+  const state = lineTone(line.state, line.paused?.by ?? null);
   const said = tell(line);
   const off = line.state === "stopped" || line.state === "off" || line.state === "not_pushed";
   const waited = said?.button === "answer" || said?.button === "why" || said?.button === "resume" ? since(line.needs?.since ?? line.paused?.since, now) : null;
@@ -147,7 +152,7 @@ function Lane({ line }: { line: FloorLine }) {
   const stoppedAt = line.stopped && layout ? layout.stations[line.stations.findIndex((station) => station.id === line.stopped?.station)] : undefined;
 
   const link = (station: FloorStation, drawn: ReactNode) => (
-    <a href={to.station(line.id, station.id)} onClick={open(to.station(line.id, station.id))} aria-label={`Open the station ${station.name} of ${line.name}`}>
+    <a href={to.station(line.id, station.id)} onClick={open(to.station(line.id, station.id))} aria-label={`Open the step ${station.name} of ${line.name}`}>
       {drawn}
     </a>
   );
@@ -160,16 +165,21 @@ function Lane({ line }: { line: FloorLine }) {
   }
 
   return (
-    <section className={`lane${off ? " off" : ""}`} data-line={line.id} data-state={line.state} aria-label={line.name}>
+    <section className={`lane${off ? " off" : ""}${bare ? " bare" : ""}`} data-line={line.id} data-state={line.state} aria-label={bare ? `What ${line.name} does` : line.name}>
       <div className="who">
-        <Link className="nm" to={to.line(line.id)}>
-          {line.name}
-        </Link>
-        <div className={`pill ${state.tone}`}>{state.word}</div>
+        {bare ? (
+          <span className="nm">What it does</span>
+        ) : (
+          <Link className="nm" to={to.line(line.id)}>
+            {line.name}
+          </Link>
+        )}
+        {/* On the line's own page the headline says how it stands, so the picture does not say it again. */}
+        {!bare && <div className={`pill ${state.tone}`}>{state.word}</div>}
         <div className="sp">
-          <Spark values={line.week} tone={line.state === "stopped" ? "bad" : "done"} label={`Out on each of the last seven days: ${line.week.join(", ")}`} />
+          <Spark values={line.week} tone={line.state === "stopped" ? "bad" : "done"} label={`Done on each of the last seven days: ${line.week.join(", ")}`} />
           <span>
-            <b>{line.out_today}</b> out today
+            <b>{line.out_today}</b> done today
           </span>
         </div>
       </div>
@@ -181,7 +191,7 @@ function Lane({ line }: { line: FloorLine }) {
             stations={line.stations}
             atOnce={line.limits.at_once.value ?? 3}
             out={line.out_today}
-            outWord="out today"
+            outWord="done today"
             off={off}
             link={link}
             label={`${line.name}: ${line.sentence}`}
@@ -199,15 +209,16 @@ function Lane({ line }: { line: FloorLine }) {
             ))}
           </LinePicture>
         )}
-        <div className={`tell${stoppedAt ? " pointed" : ""}`} style={stoppedAt ? ({ "--x": `${stoppedAt.cx}px` } as CSSProperties) : undefined} data-stopped={line.stopped ? (line.stopped.station ?? "") : undefined}>
-          {said && (
+        <div className={`tell${stoppedAt && !bare ? " pointed" : ""}`} style={stoppedAt && !bare ? ({ "--x": `${stoppedAt.cx}px` } as CSSProperties) : undefined} data-stopped={line.stopped ? (line.stopped.station ?? "") : undefined}>
+          {bare && <span className="mute">Each box is a step. Open one to see what it does and what is at it.</span>}
+          {said && !bare && (
             <>
               <i className="dot" style={{ background: C[said.tone] }} />
               <span>
                 {said.sentence}
                 {waited && waited !== "now" && <em className="mute"> {waited}</em>}
               </span>
-              <TellButton line={line} button={said.button} onPlan={() => setPlan(true)} />
+              <TellButton line={line} button={said.button} quiet={quiet} onPlan={() => setPlan(true)} />
             </>
           )}
         </div>
@@ -221,7 +232,7 @@ function Lane({ line }: { line: FloorLine }) {
 function AttentionCard({ line }: { line: FloorLine }) {
   const { now } = useApp();
   const [plan, setPlan] = useState(false);
-  const state = lineTone(line.state);
+  const state = lineTone(line.state, line.paused?.by ?? null);
   const said = tell(line) ?? { sentence: line.sentence, tone: "idle" as const, button: null };
   const waited = since(line.needs?.since ?? line.paused?.since, now);
   return (
@@ -258,7 +269,7 @@ function Tile({ line }: { line: FloorLine }) {
     station.items.slice(0, 3).forEach((item, n) => boxes.push({ id: item.id, x: mid - 7 + n * 16 - (Math.min(3, station.items.length) - 1) * 8, c: toneColor(itemTone(item.state)) }));
   });
   return (
-    <Link className="tile" to={to.line(line.id, "now")} data-line={line.id} data-state={line.state} aria-label={`${line.name}: ${count(line.on_the_line, "item")} on the line, ${line.out_today} out today`}>
+    <Link className="tile" to={to.line(line.id)} data-line={line.id} data-state={line.state} aria-label={`${line.name}: ${count(line.on_the_line, "issue")} being worked on, ${line.out_today} done today`}>
       <MarkSvg kind={line.source.kind} s={24} />
       <div className="tn">
         <b>{line.name}</b>
@@ -266,7 +277,7 @@ function Tile({ line }: { line: FloorLine }) {
       </div>
       <div className="to">
         <b>{line.out_today}</b>
-        <em>out today</em>
+        <em>done today</em>
       </div>
       <svg className="tb" width="150" height="24" viewBox="0 0 150 24" aria-hidden="true">
         <path d="M4 17H146" stroke="#dcdce6" strokeWidth="6" strokeLinecap="round" />
@@ -283,7 +294,7 @@ function Tile({ line }: { line: FloorLine }) {
           {line.merges.to_allow === 1 ? "1 merge to allow" : `${line.merges.to_allow} merges to allow`}
         </span>
       ) : (
-        <span className="ton">{line.on_the_line} on the line</span>
+        <span className="ton">{line.on_the_line} being worked on</span>
       )}
     </Link>
   );
@@ -291,14 +302,13 @@ function Tile({ line }: { line: FloorLine }) {
 
 const SECTIONS: { id: string; title: string; tone: "ask" | "work" | "idle"; states: LineState[] }[] = [
   { id: "attention", title: "Waiting for someone", tone: "ask", states: ["needs_person", "stopped"] },
-  { id: "flowing", title: "Flowing", tone: "work", states: ["flowing"] },
-  { id: "quiet", title: "Quiet", tone: "idle", states: ["quiet"] },
-  { id: "off", title: "Not running", tone: "idle", states: ["off", "not_pushed"] },
+  { id: "flowing", title: "Working", tone: "work", states: ["flowing"] },
+  { id: "quiet", title: "On, nothing to work on", tone: "idle", states: ["quiet"] },
+  { id: "off", title: "Off", tone: "idle", states: ["off", "not_pushed"] },
 ];
 
-function ManyLines({ floor, route }: { floor: FloorResponse; route: FloorRoute }) {
+export function ManyLines({ floor, route }: { floor: FloorResponse; route: FloorRoute }) {
   const { go } = useApp();
-  const may = useMay();
   const [typed, setTyped] = useState(route.q);
   useEffect(() => setTyped(route.q), [route.q]);
   // What is typed becomes the search a moment after the last key.
@@ -312,15 +322,15 @@ function ManyLines({ floor, route }: { floor: FloorResponse; route: FloorRoute }
     { state: null, name: "All", n: floor.counts.all },
     { state: "needs_person", name: "Needs a person", n: floor.counts.needs_person },
     { state: "stopped", name: "Stopped", n: floor.counts.stopped },
-    { state: "flowing", name: "Flowing", n: floor.counts.flowing },
-    { state: "quiet", name: "Quiet", n: floor.counts.quiet },
+    { state: "flowing", name: "Working", n: floor.counts.flowing },
+    { state: "quiet", name: "On", n: floor.counts.quiet },
     { state: "off", name: "Off", n: floor.counts.off },
-    { state: "not_pushed", name: "Not on Sensei yet", n: floor.counts.not_pushed },
+    { state: "not_pushed", name: "Not turned on yet", n: floor.counts.not_pushed },
   ].filter((chip) => chip.state === null || chip.n > 0 || chip.state === route.state);
 
   return (
     <>
-      <Head title="The floor">
+      <div className="head">
         <div className="pick" role="group" aria-label="Which lines to show">
           {chips.map((chip) => (
             <Link key={chip.name} className={`chipp${route.state === chip.state ? " on" : ""}`} aria-current={route.state === chip.state ? "true" : undefined} to={href({ ...route, state: chip.state })}>
@@ -329,14 +339,7 @@ function ManyLines({ floor, route }: { floor: FloorResponse; route: FloorRoute }
           ))}
         </div>
         <input className="find" type="search" placeholder="Find a line" aria-label="Find a line" value={typed} onChange={(event) => setTyped(event.target.value)} />
-        {may.writes && (
-          <div className="end">
-            <Link className="btn primary" to={to.start()}>
-              <Glyph name="plus" s={14} c="#fff" w={2.2} /> New line
-            </Link>
-          </div>
-        )}
-      </Head>
+      </div>
       {floor.items.length === 0 && (
         <div className="card empty">
           <p className="qq">No line fits that.</p>
@@ -358,7 +361,7 @@ function ManyLines({ floor, route }: { floor: FloorResponse; route: FloorRoute }
               {section.title} <em>{route.q ? lines.length : total}</em>
               {section.id === "flowing" && (
                 <span className="key">
-                  <CrateSvg c={C.work} /> one item on the line now
+                  <CrateSvg c={C.work} /> one issue being worked on
                 </span>
               )}
               {section.id === "quiet" && (
@@ -394,103 +397,8 @@ function ManyLines({ floor, route }: { floor: FloorResponse; route: FloorRoute }
   );
 }
 
-export function FloorPage({ route }: { route: FloorRoute }) {
-  const { go, abilities } = useApp();
-  const may = useMay();
-  // The cursor of the page shown: kept here, and dropped when the search changes.
-  const [cursor, setCursor] = useState<string[]>([]);
-  useEffect(() => setCursor([]), [route.state, route.q]);
-  const floor = useRead<FloorResponse>(withQuery("/api/floor", { limit: PAGE, state: route.state, q: route.q, cursor: cursor[cursor.length - 1] }), ["floor"]);
-  const data = floor.data;
-  const none = data !== undefined && data.counts.all === 0;
-  useEffect(() => {
-    // No lines yet: the first thing to do is start one.
-    if (none && may.writes) go(to.start(), { replace: true });
-  }, [none, go, may.writes]);
-
-  if (!data) return floor.problem ? <PageProblem problem={floor.problem} retry={floor.reload} /> : <Loading what="Reading the floor" />;
-  if (none && may.writes) return null;
-  if (none) {
-    // Someone who does not make lines here is told there is none, and who can make one.
-    return (
-      <>
-        <Head title="The floor" />
-        <div className="card empty" data-empty>
-          <p className="qq">There is no line yet.</p>
-          <Unable needs="change" text />
-        </div>
-      </>
-    );
-  }
-
-  const rules = abilities.find((one) => one.id === "rules");
-  const few = drawnInFull(data.counts.all) && !route.state && !route.q;
-  if (!few) {
-    return (
-      <>
-        <ManyLines floor={data} route={route} />
-        <CursorKeeper next={data.next} cursor={cursor} setCursor={setCursor} total={data.total} shown={data.items.length} />
-      </>
-    );
-  }
-  return (
-    <>
-      <Head title="The floor">
-        <div className="legend" aria-label="What the colours mean">
-          <span>
-            <b style={{ background: C.work }} />
-            working
-          </span>
-          <span>
-            <b style={{ background: C.ask }} />
-            needs you
-          </span>
-          <span>
-            <b style={{ background: C.bad }} />
-            stopped
-          </span>
-          <span>
-            <b style={{ background: C.done }} />
-            done
-          </span>
-          <span>
-            <b style={{ background: C.idle }} />
-            waiting
-          </span>
-        </div>
-        {may.writes && (
-          <Link className="btn primary" to={to.start()}>
-            <Glyph name="plus" s={14} c="#fff" w={2.2} /> New line
-          </Link>
-        )}
-      </Head>
-      {rules?.have === false && <Lacks sentence={rules.sentence} />}
-      <div className="floor">
-        {data.items.map((line) => (
-          <Lane key={line.id} line={line} />
-        ))}
-        {may.writes && <section className="lane ghost" aria-label="Start another line">
-          <div className="who" />
-          <div>
-            <Link className="new" to={to.start()}>
-              <Glyph name="plus" s={22} c={C.work} />
-              <span>Start a line from</span>
-              <MarkSvg kind="github" s={28} />
-              <span className="later" title="Linear and Jira come later.">
-                <MarkSvg kind="linear" s={22} />
-                <MarkSvg kind="jira" s={22} />
-                later
-              </span>
-            </Link>
-          </div>
-        </section>}
-      </div>
-    </>
-  );
-}
-
 /** The pager of the many-lines view. It is its own part so the list above stays a plain function of the page read. */
-function CursorKeeper({ next, cursor, setCursor, total, shown }: { next: string | null; cursor: string[]; setCursor(next: string[]): void; total: number; shown: number }) {
+export function CursorKeeper({ next, cursor, setCursor, total, shown }: { next: string | null; cursor: string[]; setCursor(next: string[]): void; total: number; shown: number }) {
   if (cursor.length === 0 && !next) return null;
   return (
     <Pager

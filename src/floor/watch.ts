@@ -38,6 +38,8 @@ export interface WatchOptions {
   offer?: (line: string) => void;
   /** On a server: hands the question of a waiting item to the person its line names. */
   hand?: () => Promise<void>;
+  /** Sends a line again that is on and that this Genba reads differently than the one that sent it. It never throws. */
+  reread?: () => Promise<unknown>;
   /**
    * Looks at an item whose change Sensei says was reverted: counts it,
    * and lowers its line when the line may merge. Called each time such an
@@ -78,9 +80,12 @@ const REPOS_EVERY = 10;
  */
 const ASKED_EVERY = 10;
 
+/** How many working items a round reads again while a page is open, so what a station says it is doing is not old. */
+const WORKING_A_ROUND = 2;
+
 export class Watcher {
   readonly #ctx: Context;
-  readonly #options: Required<Omit<WatchOptions, "judge" | "offer" | "hand" | "reverted">> & Pick<WatchOptions, "judge" | "offer" | "hand" | "reverted">;
+  readonly #options: Required<Omit<WatchOptions, "judge" | "offer" | "hand" | "reread" | "reverted">> & Pick<WatchOptions, "judge" | "offer" | "hand" | "reread" | "reverted">;
   #timer: NodeJS.Timeout | undefined;
   #running = false;
   #stopped = true;
@@ -128,6 +133,7 @@ export class Watcher {
       judge: options.judge,
       offer: options.offer,
       hand: options.hand,
+      reread: options.reread,
       reverted: options.reverted,
     };
   }
@@ -177,6 +183,8 @@ export class Watcher {
       this.#thereAtOpening ??= new Set(ctx.lines().flatMap((line) => (line.record.pushed ? line.id : [])));
       const opening = this.#round === 1;
       await this.#lists();
+      // With the lists in hand, and before anything is shown: a line reads as changed for no longer than this.
+      await this.#options.reread?.();
       const runs = await client.runs({ limit: 200 });
       if (ctx.have.pull_request_fate === null) {
         ctx.have.pull_request_fate = fateFrom(runs);
@@ -197,6 +205,7 @@ export class Watcher {
       }
       await this.#backfill();
       this.#wantUnseen(seen);
+      this.#wantWorking();
       this.#wantOlder();
       await this.#readWanted();
       await this.#readFate(seen);
@@ -434,6 +443,24 @@ export class Watcher {
       .filter((item) => !seen.has(item.id) && !this.#wanted.has(item.id))
       .sort((a, b) => (this.#readIn.get(a.id) ?? 0) - (this.#readIn.get(b.id) ?? 0));
     for (const item of unseen.slice(0, 3)) this.#wanted.add(item.id);
+  }
+
+  /**
+   * What a station says it is doing changes with nothing else about the
+   * item changing, so the list does not tell. While a page is open, the
+   * working items read least lately are read again: two a round at most,
+   * and only in the room the round has left. Of two read equally long
+   * ago a try's comes first, since someone is watching it.
+   */
+  #wantWorking(): void {
+    if (this.#ctx.hub.listening === 0) return;
+    const room = Math.min(WORKING_A_ROUND, this.#options.details - this.#wanted.size);
+    if (room <= 0) return;
+    const working = this.#ctx.store
+      .allLive()
+      .filter((item) => item.state === "working" && !this.#wanted.has(item.id))
+      .sort((a, b) => (this.#readIn.get(a.id) ?? 0) - (this.#readIn.get(b.id) ?? 0) || Number(b.try) - Number(a.try));
+    for (const item of working.slice(0, room)) this.#wanted.add(item.id);
   }
 
   /**

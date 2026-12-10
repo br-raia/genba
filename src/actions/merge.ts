@@ -30,7 +30,7 @@ import { mustItem } from "./items.js";
 
 const noMerging = (): Refusal => new Refusal("no_merge", WITHOUT.merge, 409);
 
-const UNCLEAR = "Sensei answered, but did not say what became of it. Nothing is shown as allowed until Sensei says so. Look at the item again in a moment.";
+const UNCLEAR = "Sensei answered, but did not say what became of it. Nothing is shown as allowed until Sensei says so. Look at the issue's page again in a moment.";
 
 /** The codes that say something about the repository, after which what Sensei says of it is read again. */
 const ABOUT_THE_REPOSITORY = new Set(["repository_does_not_allow_merging", "connection_cannot_merge"]);
@@ -131,7 +131,7 @@ export async function lookAtMerge(engine: Engine, id: string, asked: string | un
   await mustItem(engine, id);
   const item = ctx.store.get(id);
   const line = item ? ctx.line(item.line) : undefined;
-  if (!item || !line) throw new Refusal("not_found", "Genba does not have an item of that id.", 404);
+  if (!item || !line) throw new Refusal("not_found", "Genba does not have an issue of that id.", 404);
   const view = (now: Looked["now"] | null = null): MergeLooked => {
     const held = ctx.store.get(id) ?? item;
     if (of === "revert") return { merge: held.reverted?.state === "proposed" ? mergeView(ctx, held, "revert", ctx.have.merge === true, now) : null };
@@ -195,7 +195,7 @@ export async function allowMerge(engine: Engine, id: string, request: MergeReque
     if (ctx.have.merge === false) throw noMerging();
     const item = ctx.store.get(id);
     const line = item ? ctx.line(item.line) : undefined;
-    if (!item || !line) throw new Refusal("not_found", "Genba does not have an item of that id.", 404);
+    if (!item || !line) throw new Refusal("not_found", "Genba does not have an issue of that id.", 404);
     // The merge of a line's own pull request is offered only while the line may merge. A change is reverted whatever the line may do.
     const level = levelNow(line);
     if (of === "change" && level !== "merge") {
@@ -209,7 +209,7 @@ export async function allowMerge(engine: Engine, id: string, request: MergeReque
     try {
       answer = await ctx.write((client) => client.allowMerge(id, of, sha?.toLowerCase() ?? null, method));
     } catch (thrown) {
-      throw refused(engine, id, thrown, "Genba does not know whether Sensei took it, so nothing is shown as allowed. The item is read again.", "allow", of);
+      throw refused(engine, id, thrown, "Genba does not know whether Sensei took it, so nothing is shown as allowed. Genba reads it again.", "allow", of);
     }
     forget(engine, id);
     const merge = mergeOf({ merge: answer?.merge } as never);
@@ -258,13 +258,13 @@ export async function takeBackMerge(engine: Engine, id: string): Promise<MergeDo
     if (ctx.have.merge === false) throw noMerging();
     const item = ctx.store.get(id);
     const line = item ? ctx.line(item.line) : undefined;
-    if (!item || !line) throw new Refusal("not_found", "Genba does not have an item of that id.", 404);
+    if (!item || !line) throw new Refusal("not_found", "Genba does not have an issue of that id.", 404);
     const before = item.merge;
     let answer;
     try {
       answer = await ctx.write((client) => client.takeBackMerge(id));
     } catch (thrown) {
-      throw refused(engine, id, thrown, "Genba does not know whether Sensei took it. The item is read again.", "take_back", before?.of ?? "change");
+      throw refused(engine, id, thrown, "Genba does not know whether Sensei took it. Genba reads it again.", "take_back", before?.of ?? "change");
     }
     forget(engine, id);
     const merge = mergeOf({ merge: answer?.merge } as never);
@@ -292,13 +292,13 @@ export async function askRevert(engine: Engine, id: string): Promise<MergeDone> 
     if (ctx.have.merge === false) throw noMerging();
     const item = ctx.store.get(id);
     const line = item ? ctx.line(item.line) : undefined;
-    if (!item || !line) throw new Refusal("not_found", "Genba does not have an item of that id.", 404);
+    if (!item || !line) throw new Refusal("not_found", "Genba does not have an issue of that id.", 404);
     const before = item.reverted;
     let answer;
     try {
       answer = await ctx.write((client) => client.askRevert(id));
     } catch (thrown) {
-      throw refused(engine, id, thrown, "Genba does not know whether Sensei opened the pull request. The item is read again.", "revert");
+      throw refused(engine, id, thrown, "Genba does not know whether Sensei opened the pull request. Genba reads it again.", "revert");
     }
     forget(engine, id);
     const reverted = revertedOf({ reverted: answer?.reverted } as never);

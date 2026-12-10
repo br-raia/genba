@@ -21,16 +21,20 @@ import {
 } from "../actions/lines.js";
 import { changeLevel, changeRules, declineOffer, planLevel, planMerge } from "../actions/levels.js";
 import { allowMerge, askRevert, lookAtMerge, takeBackMerge } from "../actions/merge.js";
-import { shapeEstimate, tryLine, tryState } from "../actions/try.js";
+import { shapeEstimate, tryLine, tryWhole } from "../actions/try.js";
 import { itemDetail, itemsPage } from "../floor/items.js";
+import { home } from "../floor/home.js";
 import { floor } from "../floor/lines.js";
 import { lineDetail, needsYou, numbers, stationDetail } from "../floor/pages.js";
+import { path, pathOfLine } from "../floor/path.js";
+import { triesOf } from "../floor/tries.js";
+import { WORK_ENDED, workPage } from "../floor/work.js";
 import { SHAPES } from "../lines/shapes.js";
 import { notFound, Refusal } from "../refusal.js";
 import type { PersonLevel } from "../shared/team.js";
 import type { Seat } from "../team/team.js";
 import { PAGES, type PageName } from "../shared/telemetry.js";
-import type { ChangeText, Done, LineFileText, SeenRequest, SignedIn } from "../shared/api.js";
+import type { ChangeText, Done, LineFileText, PathResponse, SeenRequest, SignedIn, TriesResponse, WorkEnded } from "../shared/api.js";
 import { abilities, lineFile, session, settings, sourceItem, sourceItems, sources, sourceShape, teamView, type Nobody } from "./views.js";
 
 export interface Call {
@@ -90,6 +94,8 @@ function mustTeam(engine: Engine) {
 
 const DEFAULT_PAGE = 50;
 const LARGEST_PAGE = 200;
+/** The tries a list gives at most. Genba keeps few of each line. */
+const MOST_TRIES = 200;
 
 function limitOf(query: URLSearchParams, most = LARGEST_PAGE): number {
   const limit = Number(query.get("limit") ?? DEFAULT_PAGE);
@@ -116,11 +122,11 @@ async function changeOf(engine: Engine, id: string): Promise<ChangeText> {
   // The change is read from Sensei each time it is asked for: a patch can be large, so Genba does not hold it.
   const read = (await engine.watcher.read(id).catch(() => undefined)) ?? item;
   const runId = read.detail?.patch_run;
-  if (!runId) return { patch: null, sentence: "This item has no change to show." };
+  if (!runId) return { patch: null, sentence: "This issue has no change to show." };
   const run = await engine.ctx.must().run(runId);
   const patch = (run.result as { patch?: unknown } | null | undefined)?.patch;
   return typeof patch === "string" && patch
-    ? { patch, sentence: "This is the change as the station made it." }
+    ? { patch, sentence: "This is the change as the step made it." }
     : { patch: null, sentence: "Sensei did not keep the text of this change." };
 }
 
@@ -171,6 +177,12 @@ export const ROUTES: Route[] = [
   }),
 
   route("GET", "/api/floor", "see", ({ engine, query }) => floor(engine.ctx, { ...page(query), state: text(query, "state"), q: text(query, "q") })),
+  route("GET", "/api/home", "see", ({ engine }) => home(engine.ctx)),
+  // With `line`, the path of that one line, whether or not the path still follows it: the setup page asks so.
+  route("GET", "/api/path", "see", ({ engine, query }): PathResponse => {
+    const line = text(query, "line");
+    return line ? { path: pathOfLine(engine.ctx, mustLine(engine, line)), others: [], more: 0 } : path(engine.ctx);
+  }),
   // A line drafted from a sentence. Only who may make a line has one drafted, and a draft is shown to nobody else.
   route("GET", "/api/drafts", "change", ({ engine }) => draftsView(engine)),
   route("POST", "/api/drafts", "change", ({ engine, body }) => startDraft(engine, body as never)),
@@ -188,7 +200,7 @@ export const ROUTES: Route[] = [
   }),
   route("GET", "/api/lines/:line/stations/:station", "see", ({ engine, params }) => {
     const found = stationDetail(engine.ctx, mustLine(engine, params[0]), params[1]);
-    if (!found) throw notFound("a station of that name on this line");
+    if (!found) throw notFound("a step of that name on this line");
     return found;
   }),
   route("GET", "/api/lines/:line/items", "see", ({ engine, params, query }) =>
@@ -216,7 +228,18 @@ export const ROUTES: Route[] = [
   route("GET", "/api/lines/:line/merge-level/plan", "answer", ({ engine, params }) => planMerge(engine, params[0])),
   route("POST", "/api/lines/:line/merge-level", "answer", ({ engine, params, body }) => changeLevel(engine, params[0], { ...(body as object), to: "merge" } as never, "merge")),
   route("POST", "/api/lines/:line/merge-level/decline", "answer", ({ engine, params, body }) => declineOffer(engine, params[0], body as never, "merge")),
-  route("GET", "/api/tries/:id", "see", ({ engine, params }) => tryState(engine, params[0])),
+  // The tries Genba keeps, newest first. With `line`, those of one line.
+  route("GET", "/api/tries", "see", ({ engine, query }): TriesResponse => {
+    const line = text(query, "line");
+    return { tries: triesOf(engine.ctx, line ? mustLine(engine, line).id : undefined).slice(0, MOST_TRIES) };
+  }),
+  route("GET", "/api/tries/:id", "see", ({ engine, params }) => tryWhole(engine, params[0])),
+  // Everything that ran, across lines, newest first: the lines' own work and the issues of tries.
+  route("GET", "/api/work", "see", ({ engine, query }) => {
+    const ended = text(query, "ended");
+    if (ended && !WORK_ENDED.includes(ended as WorkEnded)) throw new Refusal("bad_ended", `ended is one of: ${WORK_ENDED.join(", ")}.`);
+    return workPage(engine.ctx, { ...page(query), line: text(query, "line"), ended, q: text(query, "q"), tries: query.get("tries") === "true" });
+  }),
   route("POST", "/api/stop-all", "change", ({ engine }) => stopAll(engine)),
 
   route("GET", "/api/items", "see", ({ engine, query }) =>

@@ -177,7 +177,7 @@ describe("a line that stops itself", () => {
     expect(paused(fake)).toBe(true);
     const line = shown(engine);
     expect(line.state).toBe("stopped");
-    expect(line.sentence).toBe("This line stopped itself: Build failed the same way three times (tests_failed). Look at the last item, then resume the line.");
+    expect(line.sentence).toBe("This line stopped itself: Build failed the same way three times (tests_failed). Look at the last issue, then resume the line.");
     expect(line.stopped).toMatchObject({ station: "build", sentence: "Build failed the same way three times (tests_failed).", count: 3, code: "tests_failed", late: false });
     expect(line.stopped?.items.map((one) => one.ref)).toEqual(["#3", "#2", "#1"]);
     expect(line.stations.map((station) => station.lamp)).toEqual(["idle", "stopped", "idle"]);

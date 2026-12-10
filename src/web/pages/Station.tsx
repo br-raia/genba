@@ -1,21 +1,26 @@
 /**
- * A station, opened: what it does, what is on it now, what passed today,
- * its small charts, and the controls of the station and of its line. The
- * line's text is edited here too, and saving shows the plan first.
+ * A line and its steps, opened. The line's own page is in Lines.tsx; here
+ * are its other parts: its issues, what it may do by itself, and its file,
+ * which is edited here and shows the plan before anything changes. A step,
+ * opened, shows what it does, what is at it now, what passed today, and
+ * its small charts.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { Done, ItemBrief, ItemDone, ItemState, LimitsRequest, LineDetail, LineFileText, Page, StationChart, StationDetail } from "../../shared/api.js";
+import type { Done, ItemBrief, ItemState, LineDetail, LineFileText, Page, StationChart, StationDetail } from "../../shared/api.js";
 import type { Problem } from "../../shared/lines.js";
-import { withQuery } from "../api.js";
+import { ApiProblem, withQuery } from "../api.js";
 import { Link, useAct, useApp, useLacks, useMay, useOpen, useRead, useWidth } from "../ctx.js";
 import { C, Crate, Glyph, Icon, MiniLine, Ring, Spark, toneColor } from "../draw.js";
 import { bars } from "../lib/charts.js";
 import { count, cut, itemTone, itemWord, lampTone, lineTone, moment, money, percent, since } from "../lib/format.js";
+import { STEP_EMPTY } from "../lib/work.js";
 import { lettersIn } from "../lib/layout.js";
-import { to, type Route, type StationTab } from "../lib/route.js";
-import { Cannot, Chips, Dialog, Help, Lacks, Loading, PageProblem, Pager, ProblemLine, Seg, Switch } from "../ui.js";
+import { to, trailOf, type Route } from "../lib/route.js";
+import { Cannot, Chips, Dialog, Help, Lacks, Loading, PageProblem, Pager, ProblemLine, Seg } from "../ui.js";
+import { LineAbout } from "./Lines.js";
 import { MayTab } from "./May.js";
 import { PlanDialog } from "./parts.js";
+import { Crumbs } from "./path.js";
 
 type StationRoute = Extract<Route, { page: "station" }>;
 
@@ -70,7 +75,7 @@ function BenchCard({ x, w, item, asks }: { x: number; w: number; item: Bench; as
         </g>
       )}
       <text x={mid} y="206" className="t12" textAnchor="middle">
-        {cut(asks ? "Waits for a person" : (item.doing ?? "Working"), letters + 2)}
+        {cut(asks ? "Waiting for a person" : (item.doing ?? "Working"), letters + 2)}
       </text>
       <Icon name="clock" x={x + 22} y={224} s={16} c={C.mute} />
       <text x={x + 42} y="236" className="t12m">
@@ -94,7 +99,7 @@ function Machine({ detail }: { detail: StationDetail }) {
   const right = 112;
   const room = Math.max(120, width - left - right - 56);
   const shown = detail.on_the_bench.slice(0, room >= 660 ? 3 : room >= 420 ? 2 : 1);
-  // An item that asked a person a question waits beside the station until it is answered.
+  // An issue that asked a person a question waits beside the step until it is answered.
   // The one that waits for you comes before one that waits for someone else.
   const asking = detail.waiting.find((item) => item.state === "needs_person" && !item.waits_for?.name) ?? detail.waiting.find((item) => item.state === "needs_person");
   const askingWho = asking?.waits_for?.name ?? null;
@@ -116,7 +121,7 @@ function Machine({ detail }: { detail: StationDetail }) {
         </p>
       </div>
       {width > 0 && (
-        <svg width={width} height="280" viewBox={`0 0 ${width} 280`} role="group" aria-label={`${station.name}: ${detail.waiting.length} waiting, ${detail.on_the_bench.length} on it, ${detail.passed.today} passed today`}>
+        <svg width={width} height="280" viewBox={`0 0 ${width} 280`} role="group" aria-label={`${station.name}: ${detail.waiting.length} waiting, ${detail.on_the_bench.length} being worked on, ${detail.passed.today} passed today`}>
           <text x="24" y="52" className="t11">
             WAITING
           </text>
@@ -147,7 +152,7 @@ function Machine({ detail }: { detail: StationDetail }) {
             <>
               <rect x={start} y="64" width={w} height="200" rx="16" fill="#fff" stroke={C.idle} strokeWidth="1.5" strokeDasharray="5 5" />
               <text x={start + w / 2} y="168" className="t12m" textAnchor="middle">
-                Nothing is on it now.
+                Nothing is here now.
               </text>
             </>
           )}
@@ -167,7 +172,7 @@ function Machine({ detail }: { detail: StationDetail }) {
           )}
           {detail.on_the_bench.length > shown.length && (
             <text x={start + many * (w + 12) - 12} y="278" className="t11" textAnchor="end">
-              +{detail.on_the_bench.length - shown.length} more on it
+              +{detail.on_the_bench.length - shown.length} more here
             </text>
           )}
           {arrow(width - right - 26)}
@@ -181,7 +186,7 @@ function Machine({ detail }: { detail: StationDetail }) {
             {detail.passed.today > 9 ? `${detail.passed.today} in all` : detail.passed.today === 0 ? "none" : `${detail.passed.today}`}
           </text>
           <text x={passedX} y="186" className="t11">
-            SENT BACK
+            STOPPED HERE
           </text>
           {Array.from({ length: Math.min(detail.sent_back.today, 3) }, (_, at) => (
             <Crate key={at} x={passedX + at * 24} y={198} c={C.ask} s={18} />
@@ -195,200 +200,43 @@ function Machine({ detail }: { detail: StationDetail }) {
   );
 }
 
-// ------------------------------------------------------------------ controls
+// ------------------------------------------------------------------ beside a step
 
-/** A sum of money a person can change: empty means no limit. */
-function MoneyField({ value, label, save, busy }: { value: number | null; label: string; save(value: number | null): void; busy: boolean }) {
-  const [text, setText] = useState(value === null ? "" : String(value));
-  useEffect(() => setText(value === null ? "" : String(value)), [value]);
-  const commit = (): void => {
-    const trimmed = text.trim();
-    const next = trimmed === "" ? null : Number(trimmed);
-    if (next !== null && (!Number.isFinite(next) || next <= 0)) return setText(value === null ? "" : String(value));
-    if (next !== value) save(next);
-  };
-  return (
-    <span className="money-in">
-      $
-      <input
-        inputMode="decimal"
-        aria-label={label}
-        value={text}
-        placeholder="none"
-        disabled={busy}
-        onChange={(event) => setText(event.target.value.replace(/[^0-9.]/g, ""))}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") (event.target as HTMLInputElement).blur();
-        }}
-      />
-    </span>
-  );
-}
-
-function SendDialog({ line, issues, onClose }: { line: string; issues: boolean; onClose(): void }) {
-  const { say } = useApp();
-  const act = useAct();
-  const [number, setNumber] = useState("");
-  const lacks = useLacks("sources");
-  const send = async (): Promise<void> => {
-    const done = await act.run<ItemDone>("POST", `/api/lines/${enc(line)}/send`, issues ? { issue: Number(number) } : {});
-    if (!done) return;
-    say(done.sentence);
-    onClose();
-  };
-  return (
-    <Dialog
-      title="Send an item by hand"
-      name="send"
-      onClose={onClose}
-      buttons={
-        <>
-          <button type="button" className="btn" onClick={onClose}>
-            Not now
-          </button>
-          <button type="submit" form="send-form" className="btn primary" disabled={act.busy || (issues && !/^\d+$/.test(number))}>
-            Send it
-          </button>
-        </>
-      }
-    >
-      <form
-        id="send-form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void send();
-        }}
-      >
-        {issues ? (
-          <label className="field">
-            <span>The number of the issue</span>
-            <input data-first inputMode="numeric" value={number} placeholder="482" onChange={(event) => setNumber(event.target.value.replace(/\D/g, ""))} />
-          </label>
-        ) : (
-          <p className="say">The line starts one item now.</p>
-        )}
-        <Lacks sentence={lacks} />
-        <ProblemLine problem={act.problem} />
-      </form>
-    </Dialog>
-  );
-}
-
-const MAY_WORDS: Record<string, string> = {
-  open_pull_requests: "It may open pull requests.",
-  propose_only: "It only proposes. It opens nothing.",
-};
-
-function Controls({ line, detail }: { line: LineDetail; detail: StationDetail }) {
-  const { say } = useApp();
-  const may = useMay();
-  // The limits are part of the line's text, so they are changed where the text is kept.
-  const limitsHere = may.change && !may.keptIn;
-  const act = useAct();
-  const [dialog, setDialog] = useState<"send" | "plan" | null>(null);
+/** Beside a step: what holds for it, and the way to the line, where the switch and the limits are. */
+function StepSide({ line, detail }: { line: LineDetail; detail: StationDetail }) {
   const lacks = useLacks("step_policy");
-  const { limits } = detail.controls;
-  const onSensei = line.state !== "off" && line.state !== "not_pushed";
-
-  const change = async (limit: LimitsRequest): Promise<void> => {
-    const done = await act.run<Done>("PATCH", `/api/lines/${enc(line.id)}/limits`, limit);
-    if (done) say(done.sentence);
-  };
-  const run = async (on: boolean): Promise<void> => {
-    const done = await act.run<Done>("POST", `/api/lines/${enc(line.id)}/${on ? "resume" : "pause"}`);
-    if (done) say(done.sentence);
-  };
-  const atOnce = limits.at_once.value ?? 1;
-  const keepers = [limits.at_once, limits.an_item, limits.a_day, limits.a_month];
-  const kept = keepers.every((limit) => limit.kept_by === "sensei" || limit.value === null) ? "Limits are kept by Sensei." : "Some limits are kept by Genba, only while it runs.";
-
+  const state = lineTone(line.state, line.paused?.by ?? null);
   return (
-    <aside className="ctl" aria-label="Controls">
-      <h3>Controls</h3>
-      {onSensei ? (
-        <div className="row">
-          <span>Running</span>
-          {may.change ? <Switch on={detail.controls.running} label="The line is running" disabled={act.busy} change={(on) => void run(on)} /> : <em>{detail.controls.running ? "Yes" : "No"}</em>}
-        </div>
-      ) : (
-        <div className="row">
-          <span>{lineTone(line.state).word}</span>
-          {may.change && (
-            <button type="button" className="btn small primary" onClick={() => setDialog("plan")}>
-              Turn it on
-            </button>
-          )}
-        </div>
-      )}
-      <div className="row">
-        <span>At once</span>
-        {limitsHere ? (
-          <span className="step">
-            <button type="button" aria-label="One fewer at once" disabled={act.busy || atOnce <= 1} onClick={() => void change({ at_once: atOnce - 1 })}>
-              −
-            </button>
-            <b aria-label={`${atOnce} at once`}>{atOnce}</b>
-            <button type="button" aria-label="One more at once" disabled={act.busy || atOnce >= 20} onClick={() => void change({ at_once: atOnce + 1 })}>
-              +
-            </button>
-          </span>
-        ) : (
-          <em>{atOnce}</em>
-        )}
-      </div>
-      <div className="row">
-        <span>Most an item may cost</span>
-        {limitsHere ? (
-          <MoneyField label="Most an item may cost, in dollars" value={limits.an_item.value} busy={act.busy} save={(value) => void change({ an_item: value })} />
-        ) : (
-          <em>{limits.an_item.value === null ? "none" : money(limits.an_item.value)}</em>
-        )}
-      </div>
-      <div className="row">
-        <span>
-          Most in a day
-          {limits.a_day.spent_usd !== null && <span className="of"> · {money(limits.a_day.spent_usd)} spent</span>}
-        </span>
-        {limitsHere ? (
-          <MoneyField label="Most the line may spend in a day, in dollars" value={limits.a_day.value} busy={act.busy} save={(value) => void change({ a_day: value })} />
-        ) : (
-          <em>{limits.a_day.value === null ? "none" : money(limits.a_day.value)}</em>
-        )}
-      </div>
+    <aside className="ctl" aria-label="About this step">
+      <h3>This step</h3>
       <div className="row">
         <span>A person is asked first</span>
         <em>{detail.controls.asks_a_person ? "Yes" : "No"}</em>
       </div>
-      {may.answer && (
-        <button type="button" className="btn wide" disabled={!onSensei} onClick={() => setDialog("send")}>
-          <Glyph name="plus" s={14} w={2} /> Send an item by hand
-        </button>
-      )}
-      <p className="kept">
-        <Glyph name="lock" s={13} c={C.mute} /> {kept}
-        <span className="help left">
-          <Help label="How each limit is kept">
-            {keepers.map((limit) => (
-              <span key={limit.sentence} style={{ display: "block", marginBottom: 4 }}>
-                {limit.sentence}
-              </span>
-            ))}
-            {line.may && <span style={{ display: "block" }}>{MAY_WORDS[line.may]}</span>}
-          </Help>
-        </span>
-      </p>
+      <div className="row">
+        <span>Waiting here</span>
+        <em>{detail.waiting.length}</em>
+      </div>
+      <div className="row">
+        <span>Being worked on here</span>
+        <em>{detail.on_the_bench.length}</em>
+      </div>
+      <div className="row">
+        <span>The line</span>
+        <span className={`pill ${state.tone}`}>{state.word}</span>
+      </div>
       <Lacks sentence={lacks} />
-      {may.change && may.keptIn && (
-        <p className="lacks" data-kept-in>
-          <Glyph name="lock" c="var(--mute)" />
-          <span>The limits are in the line's text, kept in {may.keptIn}. Change them with a pull request there.</span>
-        </p>
-      )}
-      <Cannot words={may.cannot(may.answer ? "change" : "answer")} needs={may.answer ? "change" : "answer"} />
-      <ProblemLine problem={act.problem} />
-      {dialog === "send" && <SendDialog line={line.id} issues={line.source.kind === "github"} onClose={() => setDialog(null)} />}
-      {dialog === "plan" && <PlanDialog line={line.id} name={line.name} onClose={() => setDialog(null)} />}
+      <p className="stepnote">
+        The switch of the line and its limits are on{" "}
+        <Link className="lnk" to={to.line(line.id)}>
+          the line's page
+        </Link>
+        . What this step is told to do is in{" "}
+        <Link className="lnk" to={to.line(line.id, "rules")}>
+          the line's file
+        </Link>
+        .
+      </p>
     </aside>
   );
 }
@@ -406,7 +254,7 @@ function Charts({ detail }: { detail: StationDetail }) {
         <div className="card">
           <h4>Passes</h4>
           {known(charts.passes) ? (
-            <svg width="250" height="92" viewBox="0 0 250 92" role="img" aria-label={`${percent(charts.passes.typical)} of items pass`}>
+            <svg width="250" height="92" viewBox="0 0 250 92" role="img" aria-label={`${percent(charts.passes.typical)} of issues pass`}>
               <Ring cx={46} cy={46} r={32} share={charts.passes.typical ?? 0} c={C.done} w={9} />
               <text x="46" y="52" textAnchor="middle" className="t18b">
                 {percent(charts.passes.typical)}
@@ -421,10 +269,10 @@ function Charts({ detail }: { detail: StationDetail }) {
         </div>
         <div className="card">
           <h4>
-            Time for an item {charts.minutes_for_an_item.typical !== null && <em>{Math.round(charts.minutes_for_an_item.typical)} min</em>}
+            Time for an issue {charts.minutes_for_an_item.typical !== null && <em>{Math.round(charts.minutes_for_an_item.typical)} min</em>}
           </h4>
           {known(charts.minutes_for_an_item) ? (
-            <svg width="250" height="92" viewBox="0 0 250 92" role="img" aria-label="Minutes for an item on each of the last seven days">
+            <svg width="250" height="92" viewBox="0 0 250 92" role="img" aria-label="Minutes for an issue on each of the last seven days">
               <g transform="translate(6 26)">
                 {bars(charts.minutes_for_an_item.series, 236, 58).map((bar) => (
                   <rect key={bar.at} x={bar.x} y={bar.y} width={bar.w} height={bar.h} rx="3" fill={C.work} opacity={bar.at === charts.minutes_for_an_item.series.length - 1 ? 1 : 0.45} />
@@ -436,11 +284,11 @@ function Charts({ detail }: { detail: StationDetail }) {
           )}
         </div>
         <div className="card">
-          <h4>Cost of an item {charts.cost_of_an_item.typical !== null && <em>{money(Math.round(charts.cost_of_an_item.typical * 100) / 100)}</em>}</h4>
+          <h4>Cost of an issue {charts.cost_of_an_item.typical !== null && <em>{money(Math.round(charts.cost_of_an_item.typical * 100) / 100)}</em>}</h4>
           {known(charts.cost_of_an_item) ? (
-            <svg width="250" height="92" viewBox="0 0 250 92" role="img" aria-label="Cost of an item on each of the last seven days">
+            <svg width="250" height="92" viewBox="0 0 250 92" role="img" aria-label="Cost of an issue on each of the last seven days">
               <g transform="translate(6 22)">
-                <Spark values={charts.cost_of_an_item.series} tone="work" w={236} h={62} label="The cost of an item on each of the last seven days" />
+                <Spark values={charts.cost_of_an_item.series} tone="work" w={236} h={62} label="The cost of an issue on each of the last seven days" />
               </g>
             </svg>
           ) : (
@@ -448,8 +296,8 @@ function Charts({ detail }: { detail: StationDetail }) {
           )}
         </div>
         <div className="card">
-          <h4>Why it sends back</h4>
-          {charts.why_it_sends_back.length === 0 && <p className="nothing">It sent nothing back.</p>}
+          <h4>Why it stops an issue</h4>
+          {charts.why_it_sends_back.length === 0 && <p className="nothing">It stopped none.</p>}
           {charts.why_it_sends_back.slice(0, 3).map((one) => (
             <div className="hb" key={one.why} title={`${one.why}: ${one.count}`}>
               <span>{one.why}</span>
@@ -458,24 +306,23 @@ function Charts({ detail }: { detail: StationDetail }) {
           ))}
         </div>
       </div>
-      <p className="built">Built from the {count(charts.built_from, "item")} Genba has read. Each chart shows the last seven days.</p>
+      <p className="built">Built from the {count(charts.built_from, "issue")} Genba has read. Each chart shows the last seven days.</p>
     </>
   );
 }
 
-// ------------------------------------------------------------------ history: the items
+// ------------------------------------------------------------------ the issues of a line, or of a step
 
 const STATES: { id: "all" | ItemState; name: string }[] = [
   { id: "all", name: "All" },
-  { id: "working", name: "Working" },
-  { id: "needs_person", name: "Wait for a person" },
-  { id: "out", name: "Came out" },
-  { id: "sent_back", name: "Sent back" },
+  { id: "working", name: "Being worked on" },
+  { id: "needs_person", name: "Waiting for a person" },
+  { id: "out", name: "Finished" },
+  { id: "sent_back", name: "Stopped" },
   { id: "failed", name: "Failed" },
 ];
 
 const PAGE = 20;
-
 function History({ line, station }: { line: LineDetail; station: string | null }) {
   const { now } = useApp();
   const [state, setState] = useState<"all" | ItemState>("all");
@@ -495,11 +342,23 @@ function History({ line, station }: { line: LineDetail; station: string | null }
   return (
     <div className="list">
       <div className="list-tools">
-        <Chips<"all" | ItemState> label="Which items to show" choices={STATES} on={state} pick={setState} />
-        <input className="find" type="search" placeholder="Find an item" aria-label="Find an item by its number or its title" value={typed} onChange={(event) => setTyped(event.target.value)} />
+        <Chips<"all" | ItemState> label="Which issues to show" choices={STATES} on={state} pick={setState} />
+        <input className="find" type="search" placeholder="Find an issue" aria-label="Find an issue by its number or its title" value={typed} onChange={(event) => setTyped(event.target.value)} />
       </div>
       <ProblemLine problem={items.problem} retry={items.reload} />
-      {items.data && items.data.items.length === 0 && <p className="nothing" style={{ padding: "18px" }}>No item fits that.</p>}
+      {items.data && items.data.items.length === 0 && (
+        <p className="nothing" style={{ padding: "18px" }} data-empty="issues">
+          {state === "all" && q === "" ? (station ? STEP_EMPTY : "This line has worked on no issue yet. Its issues are listed here once it is tried or given one.") : "No issue fits that."}
+          {station && state === "all" && q === "" && (
+            <>
+              {" "}
+              <Link className="lnk" to={to.line(line.id, "history")}>
+                All the issues of the line
+              </Link>
+            </>
+          )}
+        </p>
+      )}
       <ul className="rows">
         {(items.data?.items ?? []).map((item) => (
           <li key={item.id} style={{ gridTemplateColumns: "64px minmax(0, 1fr) 150px 90px 64px 96px" }}>
@@ -521,7 +380,7 @@ function History({ line, station }: { line: LineDetail; station: string | null }
           from={cursors.length * PAGE}
           shown={items.data.items.length}
           total={items.data.total}
-          unit="items"
+          unit="issues"
           back={cursors.length > 0 ? () => setCursors(cursors.slice(0, -1)) : null}
           next={items.data.next ? () => setCursors([...cursors, items.data?.next as string]) : null}
         />
@@ -530,7 +389,7 @@ function History({ line, station }: { line: LineDetail; station: string | null }
   );
 }
 
-// ------------------------------------------------------------------ rules: the line's text
+// ------------------------------------------------------------------ the line's file
 
 function Editor({ line }: { line: LineDetail }) {
   const { say, go, now } = useApp();
@@ -581,7 +440,7 @@ function Editor({ line }: { line: LineDetail }) {
 
   const onSensei = line.state !== "off" && line.state !== "not_pushed";
   const keptIn = file.data?.kept_in ?? null;
-  // The text is changed here only by someone who changes lines, and only when it is kept here.
+  // The file is changed here only by someone who changes lines, and only when it is kept here.
   const writes = may.change && keptIn === null;
   const notes = file.data?.notes ?? [];
   const asks = file.data?.asks ?? [];
@@ -590,7 +449,7 @@ function Editor({ line }: { line: LineDetail }) {
   return (
     <div className="editor">
       <div>
-        {!file.data && file.loading && <Loading what="Reading the line's text" />}
+        {!file.data && file.loading && <Loading what="Reading the line's file" />}
         <ProblemLine problem={file.problem} retry={file.reload} />
         {file.data && (
           <div className="code">
@@ -603,7 +462,7 @@ function Editor({ line }: { line: LineDetail }) {
             </div>
             <textarea
               ref={area}
-              aria-label={`The text of ${line.name}`}
+              aria-label={`The file of ${line.name}`}
               spellCheck={false}
               value={shown}
               readOnly={!writes}
@@ -624,20 +483,20 @@ function Editor({ line }: { line: LineDetail }) {
       <div className="side">
         <div className="card">
           <h3>
-            The line's text
+            The line's file
             <Help>
               {keptIn
-                ? "The line is this text. Genba reads it from the repository every minute, and a line that is on follows it by itself. A line that is new is turned on here once."
-                : "The line is this text. Saving it changes nothing on Sensei: Genba shows the plan first, and you turn it on from there. Genba reads the text again when it changes on disk."}
+                ? "The line is this file: its steps, what each is told, what starts it and its limits. Genba reads it from the repository every minute, and a line that is on follows it by itself. A line that is new is turned on here once."
+                : "The line is this file: its steps, what each is told, what starts it and its limits. Saving it changes nothing on Sensei: Genba shows what would change first, and you say yes from there. Genba reads the file again when it changes on disk."}
             </Help>
           </h3>
           {problems.length > 0 ? (
-            <ul className="probs" aria-label="What is wrong in the text">
+            <ul className="probs" aria-label="What is wrong in the file">
               {problems.map((problem, at) => (
                 <li key={at}>
                   {problem.line !== null ? (
                     <button type="button" onClick={() => jump(problem.line)}>
-                      Line {problem.line}
+                      Row {problem.line}
                     </button>
                   ) : (
                     <span>All of it</span>
@@ -652,12 +511,12 @@ function Editor({ line }: { line: LineDetail }) {
             </p>
           )}
           {notes.length > 0 && (
-            <ul className="notes" data-notes aria-label="What to know about the text">
+            <ul className="notes" data-notes aria-label="What to know about the file">
               {notes.map((note, at) => (
                 <li key={at}>
                   {note.line !== null && (
                     <button type="button" className="lnk" onClick={() => jump(note.line)}>
-                      Line {note.line}
+                      Row {note.line}
                     </button>
                   )}{" "}
                   {note.sentence}
@@ -677,7 +536,7 @@ function Editor({ line }: { line: LineDetail }) {
             <div className="row-btns" style={{ justifyContent: "flex-start" }}>
               {writes && (
                 <button type="button" className="btn primary" disabled={!dirty || save.busy} onClick={() => void store()}>
-                  Save and see the plan
+                  Save and see what changes
                 </button>
               )}
               {dirty && (
@@ -687,7 +546,7 @@ function Editor({ line }: { line: LineDetail }) {
               )}
               {!dirty && (
                 <button type="button" className={writes ? "btn" : "btn primary"} onClick={() => setDialog("plan")}>
-                  {onSensei ? "See the plan" : "Turn it on"}
+                  {onSensei ? "See what would change" : "Turn it on"}
                 </button>
               )}
             </div>
@@ -770,7 +629,7 @@ function Editor({ line }: { line: LineDetail }) {
                   const done = await act.run<Done>("DELETE", `/api/lines/${enc(line.id)}`);
                   if (!done) return;
                   say(done.sentence);
-                  go(to.floor());
+                  go(to.lines());
                 }}
               >
                 Remove it
@@ -778,8 +637,8 @@ function Editor({ line }: { line: LineDetail }) {
             </>
           }
         >
-          <p className="say">Its text ({line.file}) is removed from this folder.</p>
-          <p className="mute">What it made on Sensei stays there, so its items can still be read.</p>
+          <p className="say">Its file ({line.file}) is removed from this folder.</p>
+          <p className="mute">What it made on Sensei stays there, so its issues can still be read.</p>
           <ProblemLine problem={act.problem} />
         </Dialog>
       )}
@@ -797,95 +656,103 @@ export function StationPage({ route }: { route: StationRoute }) {
   const station = route.station ?? (route.tab === "now" ? first : null);
   const detail = useRead<StationDetail>(station && route.tab === "now" ? `/api/lines/${enc(route.line)}/stations/${enc(station)}` : null, [`line:${route.line}`]);
   const [crumbs, width] = useWidth<HTMLDivElement>();
+  // What a line may do and its file are the line's, not a step's: an older link to them under a step opens them on the line.
+  const ofLine = route.station !== null && (route.tab === "may" || route.tab === "rules");
 
   useEffect(() => {
-    // A line opened on "now" with no station named shows its first one.
+    // A line opened on "now" with no step named shows its first one.
     if (route.station === null && route.tab === "now" && first) go(to.station(route.line, first), { replace: true });
-  }, [route.station, route.tab, route.line, first, go]);
+    if (ofLine) go(to.line(route.line, route.tab), { replace: true });
+  }, [route.station, route.tab, route.line, first, go, ofLine]);
 
-  if (!line.data) return line.problem ? <PageProblem problem={line.problem} retry={line.reload} /> : <Loading what="Reading the line" />;
+  if (!line.data) return line.problem ? <PageProblem problem={line.problem} retry={line.reload} back={{ label: "See the lines", to: to.lines() }} /> : <Loading what="Reading the line" />;
   const found = line.data;
   const here = found.stations.find((one) => one.id === station) ?? null;
-  const tabTo = (tab: StationTab): string => (station ? to.station(route.line, station, tab) : tab === "now" && first ? to.station(route.line, first) : to.line(route.line, tab));
-  const miniW = Math.max(0, Math.min(560, width - 590));
-  const lineDrawn = miniW >= 260;
+  const onStep = station !== null && !ofLine;
+  const gone = onStep && here === null;
+  const miniW = Math.max(0, Math.min(520, width - 560));
+  const lineDrawn = onStep && miniW >= 260;
+  const tab = route.tab;
 
   return (
     <>
-      <div className="crumbs" ref={crumbs}>
-        <Link to={to.floor()}>Floor</Link>
-        <b>›</b>
-        {here ? <Link to={to.line(found.id)}>{found.name}</Link> : <span>{found.name}</span>}
-        {here && (
-          <>
-            <b>›</b>
-            <span>{here.name}</span>
-          </>
-        )}
-        {lineDrawn && (
-          <div className="mini">
-            <MiniLine
-              width={miniW}
-              stations={found.stations}
-              kind={found.source.kind}
-              selected={station}
-              tones={found.stations.map((one) => (one.lamp === "idle" ? null : lampTone(one.lamp)))}
-              link={(at, drawn) => {
-                const one = found.stations[at];
-                const where = to.station(found.id, one.id, route.tab);
-                return (
-                  <a href={where} onClick={open(where)} aria-current={one.id === station ? "page" : undefined} aria-label={`${one.name}: ${one.on > 0 ? `${one.on} on it` : "nothing on it"}`}>
-                    {drawn}
-                  </a>
-                );
-              }}
+      <div ref={crumbs}>
+        <Crumbs trail={onStep ? trailOf({ line: found.id, line_name: found.name }) : []} here={onStep ? (here?.name ?? "A step") : found.name}>
+          {lineDrawn && (
+            <div className="mini">
+              <MiniLine
+                width={miniW}
+                stations={found.stations}
+                kind={found.source.kind}
+                selected={station}
+                tones={found.stations.map((one) => (one.lamp === "idle" ? null : lampTone(one.lamp)))}
+                link={(at, drawn) => {
+                  const one = found.stations[at];
+                  const where = to.station(found.id, one.id, tab);
+                  return (
+                    <a href={where} onClick={open(where)} aria-current={one.id === station ? "page" : undefined} aria-label={`The step ${one.name}: ${one.on > 0 ? `${one.on} here` : "nothing here"}`}>
+                      {drawn}
+                    </a>
+                  );
+                }}
+              />
+            </div>
+          )}
+          {onStep && station ? (
+            <Seg
+              label="What to show of this step"
+              on={tab}
+              tabs={[
+                { id: "now", name: "Now", to: to.station(found.id, station, "now") },
+                { id: "history", name: "Issues at this step", to: to.station(found.id, station, "history") },
+              ]}
             />
-          </div>
-        )}
-        <Seg
-          label="What to show of this station"
-          on={route.tab}
-          tabs={[
-            { id: "now", name: "Now", to: tabTo("now") },
-            { id: "history", name: "History", to: tabTo("history") },
-            { id: "may", name: "May do", to: tabTo("may") },
-            { id: "rules", name: "Rules", to: tabTo("rules") },
-          ]}
-        />
+          ) : (
+            <Seg
+              label="What to show of this line"
+              on={tab}
+              tabs={[
+                { id: "about", name: "Overview", to: to.line(found.id) },
+                { id: "history", name: "Issues", to: to.line(found.id, "history") },
+                { id: "may", name: "What it may do", to: to.line(found.id, "may") },
+                { id: "rules", name: "Its file", to: to.line(found.id, "rules") },
+              ]}
+            />
+          )}
+        </Crumbs>
       </div>
-      {found.stations.length > 1 && route.tab !== "rules" && route.tab !== "may" && (!lineDrawn || route.tab === "history") && (
-        <nav className="pick" aria-label="The stations of this line" style={{ marginBottom: 12 }}>
-          {/* With room for it the line itself is drawn above, and its stations are the way to the others. */}
-          {(lineDrawn ? [] : found.stations).map((one) => (
-            <Link key={one.id} className={`chipp${one.id === station ? " on" : ""}`} aria-current={one.id === station ? "page" : undefined} to={to.station(found.id, one.id, route.tab)}>
+      {onStep && found.stations.length > 1 && !lineDrawn && (
+        <nav className="pick" aria-label="The steps of this line" style={{ marginBottom: 12 }}>
+          {/* With room for it the line itself is drawn above, and its steps are the way to the others. */}
+          {found.stations.map((one) => (
+            <Link key={one.id} className={`chipp${one.id === station ? " on" : ""}`} aria-current={one.id === station ? "page" : undefined} to={to.station(found.id, one.id, tab)}>
               <StationDot c={toneColor(lampTone(one.lamp))} /> {one.name}
               {one.on > 0 ? ` ${one.on}` : ""}
             </Link>
           ))}
-          {route.tab === "history" && station && (
-            <Link className="chipp" to={to.line(found.id, "history")}>
-              Every station
-            </Link>
-          )}
         </nav>
       )}
-      {route.tab === "now" &&
+      {/* An address of a step the line no longer has: it says so once, whatever the tab, and leads to the line. */}
+      {gone && <PageProblem problem={new ApiProblem("not_found", "Genba does not have a step of that name on this line.")} retry={line.reload} back={{ label: "Open the line", to: to.line(found.id) }} />}
+      {tab === "about" && <LineAbout line={found} />}
+      {tab === "now" &&
+        !gone &&
         (detail.data ? (
           <>
             <div className="open">
               <Machine detail={detail.data} />
-              <Controls line={found} detail={detail.data} />
+              <StepSide line={found} detail={detail.data} />
             </div>
             <Charts detail={detail.data} />
           </>
         ) : detail.problem ? (
-          <PageProblem problem={detail.problem} retry={detail.reload} />
+          <PageProblem problem={detail.problem} retry={detail.reload} back={{ label: "Open the line", to: to.line(found.id) }} />
         ) : (
-          <Loading what="Reading the station" />
+          <Loading what="Reading the step" />
         ))}
-      {route.tab === "history" && <History line={found} station={station} />}
-      {route.tab === "may" && <MayTab line={found} />}
-      {route.tab === "rules" && <Editor line={found} />}
+      {tab === "history" && !gone && <History line={found} station={station} />}
+      {tab === "may" && <MayTab line={found} />}
+      {tab === "rules" && <Editor line={found} />}
     </>
   );
 }

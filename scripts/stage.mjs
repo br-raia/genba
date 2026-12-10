@@ -57,16 +57,18 @@ async function freePort(from) {
  * Answers with its address, the demo itself (its fake Sensei is `demo.fake`)
  * and `stop()`. With `readAll` it first looks at its Sensei until nothing is
  * left to read, so a picture shows the charts as they are after a few minutes.
+ * With `feed: false` no made-up issue arrives by itself: only what the walk
+ * starts runs.
  * The demo of a server ("team") signs people in through its own address, so
  * its port is found first; with `kept: "git"` its lines are in a repository.
  */
-export async function startDemo(scene, port = 4811, { readAll = false, kept = "folder" } = {}) {
+export async function startDemo(scene, port = 4811, { readAll = false, kept = "folder", feed = true } = {}) {
   if (!existsSync(join(ROOT, "dist", "web", "index.html"))) throw new Error("There is no build. Run npm run build first.");
   emptyHome();
   const { startDemo: start } = await part("demo/demo.js");
   const { GenbaServer } = await part("server/server.js");
   const team = scene === "team" ? await freePort(port) : null;
-  const demo = await start({ scene, version: VERSION, env: {}, ...(team === null ? {} : { address: `http://127.0.0.1:${team}`, kept }) });
+  const demo = await start({ scene, version: VERSION, env: {}, feed, ...(team === null ? {} : { address: `http://127.0.0.1:${team}`, kept }) });
   const server = new GenbaServer(demo.engine, { webDir: join(ROOT, "dist", "web"), docsDir: join(ROOT, "docs"), demoSensei: demo.senseiPage });
   let from = team ?? port;
   while (NOT_THESE.has(from)) from++;

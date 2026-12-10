@@ -65,11 +65,11 @@ export function NumberChips({ numbers, about }: { numbers: LevelNumbers; about?:
       {about && <b className="about">{about}</b>}
       <span>
         <b>
-          The last {numbers.looked_at} {numbers.looked_at === 1 ? "item" : "items"}
+          The last {numbers.looked_at} {numbers.looked_at === 1 ? "issue" : "issues"}
         </b>
         <span>
           <i style={{ background: C.done }} />
-          <em>{numbers.out}</em> came out
+          <em>{numbers.out}</em> finished
         </span>
         <span>
           <i style={{ background: C.ask }} />
@@ -104,14 +104,15 @@ export function NumberChips({ numbers, about }: { numbers: LevelNumbers; about?:
 }
 
 /** Starts a stopped line again: the one action. */
-export function ResumeButton({ line, size = "small", words = "Resume" }: { line: string; size?: "small" | "big" | ""; words?: string }) {
+/** `quiet`: the page has its one main button already, so this one is drawn as a plain one. */
+export function ResumeButton({ line, size = "small", words = "Resume", quiet = false }: { line: string; size?: "small" | "big" | ""; words?: string; quiet?: boolean }) {
   const { say } = useApp();
   const act = useAct();
   return (
     <>
       <button
         type="button"
-        className={`btn primary${size ? ` ${size}` : ""}`}
+        className={`btn${quiet ? "" : " primary"}${size ? ` ${size}` : ""}`}
         disabled={act.busy}
         data-do="resume"
         onClick={async () => {
@@ -119,7 +120,7 @@ export function ResumeButton({ line, size = "small", words = "Resume" }: { line:
           if (done) say(done.sentence);
         }}
       >
-        <Glyph name="play" s={size === "small" ? 12 : 14} c="#fff" w={2.2} /> {words}
+        <Glyph name="play" s={size === "small" ? 12 : 14} c={quiet ? "currentColor" : "#fff"} w={2.2} /> {words}
       </button>
       {act.problem && <ProblemLine problem={act.problem} />}
     </>
@@ -132,8 +133,8 @@ export function levelAsk(name: string, to: Level, how: "accept" | "lower" | "rai
   return {
     to,
     offer,
-    title: how === "accept" ? `Let ${name} do more` : how === "lower" ? `Lower ${name}` : how === "again" ? `Raise ${name} again` : `Step ${name} up`,
-    button: how === "accept" ? "Accept" : how === "lower" ? "Lower it" : how === "again" ? "Raise it again" : "Step up",
+    title: how === "accept" ? `Let ${name} do more` : how === "lower" ? `Lower ${name}` : how === "again" ? `Raise ${name} again` : `Let ${name} do more`,
+    button: how === "accept" ? "Accept" : how === "lower" ? "Lower it" : how === "again" ? "Raise it again" : "Let it do more",
     lead: `${words.name}. ${words.sentence}`,
   };
 }
@@ -169,7 +170,7 @@ export function OfferButtons({ offer, name, big = false }: { offer: OfferView; n
 
 function Steps({ line, level }: { line: LineDetail; level: LevelView }) {
   const [ask, setAsk] = useState<LevelAsk | null>(null);
-  // What a line may do is written in its text, so it is changed by whoever changes the text, where the text is kept.
+  // What a line may do is written in its file, so it is changed by whoever changes the file, where the file is kept.
   const may = useMay();
   const { now } = useApp();
   const { offer, toward, lowered } = level;
@@ -203,7 +204,7 @@ function Steps({ line, level }: { line: LineDetail; level: LevelView }) {
             )}
             {raises(step.id) && step.can === "raise" && (
               <button type="button" className={`btn small${lowered && top(step.id) ? " primary" : ""}`} data-raise={step.id} onClick={() => setAsk(levelAsk(line.name, step.id, lowered && top(step.id) ? "again" : "raise"))}>
-                {lowered && top(step.id) ? "Raise it again" : "Step up"}
+                {lowered && top(step.id) ? "Raise it again" : "Let it do this"}
               </button>
             )}
           </span>

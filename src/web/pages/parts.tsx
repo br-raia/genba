@@ -1,6 +1,6 @@
 /**
  * Parts more than one page shows: the plan before anything changes on
- * Sensei, an item's route, what its stations checked, its change, and the
+ * Sensei, the steps of an issue, what they checked, its change, and the
  * answer a person gives.
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -222,7 +222,7 @@ export function Journey({ item, small = false }: { item: ItemDetail; small?: boo
   return (
     <div ref={ref} className="journey">
       {width > 0 && (
-        <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`The route of ${item.ref}: ${all.map((stop) => `${stop.name} ${stop.done ? "passed" : (stop.under ?? (stop.reached ? "" : "ahead"))}`).join(", ")}`}>
+        <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`The steps of ${item.ref}: ${all.map((stop) => `${stop.name} ${stop.done ? "passed" : (stop.under ?? (stop.reached ? "" : "ahead"))}`).join(", ")}`}>
           <path d={`M${pad} ${y}H${reachedX}`} stroke={C.done} strokeWidth={small ? 5 : 6} strokeLinecap="round" />
           {reachedX < endX && <path d={`M${reachedX} ${y}H${endX}`} stroke={C.idle} strokeWidth={small ? 5 : 6} strokeLinecap="round" strokeDasharray={small ? "2 10" : "2 12"} />}
           <SourceMark kind={item.source.kind} x={pad} y={y} s={small ? 30 : 44} />
@@ -332,7 +332,7 @@ export function Checked({ item, most = 5 }: { item: ItemDetail; most?: number })
           <span>{text}</span>
         </div>
       ))}
-      {evidence.length > most && <p className="mute small">and {evidence.length - most} more in the journey below</p>}
+      {evidence.length > most && <p className="mute small">and {evidence.length - most} more in the story below</p>}
       {failed.map((text, at) => (
         <div className="ev" key={`f${at}`}>
           <Glyph name="warn" c={C.bad} />
@@ -373,7 +373,7 @@ export function ChangeCard({ item }: { item: ItemDetail }) {
           </Link>
         </>
       ) : (
-        <p className="nothing">This item has no change yet.</p>
+        <p className="nothing">No change was made yet.</p>
       )}
     </>
   );
@@ -396,6 +396,7 @@ export function AnswerButtons({
   pressed = null,
   big = false,
   wide = false,
+  says = false,
   extra = null,
 }: {
   id: string;
@@ -403,6 +404,8 @@ export function AnswerButtons({
   pressed?: Pressed | null;
   big?: boolean;
   wide?: boolean;
+  /** True: each answer has what it does written beside it. */
+  says?: boolean;
   /** A second action shown after the answers, such as asking someone else. */
   extra?: ReactNode;
 }) {
@@ -479,13 +482,31 @@ export function AnswerButtons({
       </form>
     );
   }
+  const buttons = question.choices.map((choice) => (
+    <button key={choice.decision} type="button" className={`${size}${choice.decision === "approve" ? " primary" : ""}`} disabled={act.busy} data-answer={choice.decision} onClick={() => choose(choice.decision)}>
+      {choice.label} <kbd>{choice.key}</kbd>
+    </button>
+  ));
+  if (says) {
+    // Each answer with what it does beside it, so nobody presses one to find out.
+    return (
+      <>
+        <ul className="answers" aria-label="The answers, and what each does">
+          {question.choices.map((choice, at) => (
+            <li key={choice.decision}>
+              {buttons[at]}
+              {choice.does && <span data-does={choice.decision}>{choice.does}</span>}
+            </li>
+          ))}
+        </ul>
+        {extra}
+        <ProblemLine problem={act.problem} seen />
+      </>
+    );
+  }
   return (
     <>
-      {question.choices.map((choice) => (
-        <button key={choice.decision} type="button" className={`${size}${choice.decision === "approve" ? " primary" : ""}`} disabled={act.busy} data-answer={choice.decision} onClick={() => choose(choice.decision)}>
-          {choice.label} <kbd>{choice.key}</kbd>
-        </button>
-      ))}
+      {buttons}
       {extra}
       <ProblemLine problem={act.problem} seen />
     </>
@@ -518,7 +539,7 @@ export function Strip({ stations, height = 52 }: { stations: readonly FloorStati
   return (
     <div className="strip" ref={ref}>
       {width > 0 && (
-        <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Stations: ${stations.map((station) => `${station.name} ${station.lamp === "asks" ? "asks" : station.lamp === "stopped" ? "stopped" : station.lamp === "working" ? "working" : ""}`).join(", ")}`}>
+        <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Steps: ${stations.map((station) => `${station.name} ${station.lamp === "asks" ? "asks" : station.lamp === "stopped" ? "stopped" : station.lamp === "working" ? "working" : ""}`).join(", ")}`}>
           <path d={`M10 ${mid}H${width - 10}`} stroke="#dcdce6" strokeWidth="6" strokeLinecap="round" />
           {stations.map((station, at) => {
             const place = places[at];
@@ -557,6 +578,18 @@ export function Head({ title, sub, children }: { title: string; sub?: string | n
     <div className="head">
       <h1>{title}</h1>
       {sub && <span className="sub">{sub}</span>}
+      {children}
+    </div>
+  );
+}
+
+/** What a part of Settings is, said before anything else on it: a headline, what it means, and whether anything needs doing. */
+export function SetSay({ part, say, children }: { part: string; say: { head: string; means: string }; children?: ReactNode }) {
+  return (
+    <div className="reposay" data-says={part}>
+      <p>
+        <b data-headline>{say.head}</b> {say.means}
+      </p>
       {children}
     </div>
   );

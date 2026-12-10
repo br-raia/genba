@@ -31,12 +31,12 @@ describe("what this Sensei can do", () => {
   });
 
   it.each([
-    ["step_policy", { step_policy: false }, "This Sensei cannot give a station its own rules yet, so pull requests are not drafts, do not close the issue, and a person is asked only about items sent by hand."],
-    ["sources", { sources: false }, "This Sensei cannot show what waits in a repository yet, so send an item by its issue number."],
+    ["step_policy", { step_policy: false }, "This Sensei cannot give a step its own rules yet, so pull requests are not drafts, do not close the issue, and a person is asked only about issues given by hand."],
+    ["sources", { sources: false }, "This Sensei cannot show what waits in a repository yet, so give a line an issue by its number."],
     ["rules", { rules: false }, "This Sensei cannot start a line from a label yet, so lines start by hand or on a schedule."],
     ["whoami", { me: false }, "This Sensei cannot say who you are or how much credit is left yet."],
     ["usage_events", { client_events: false }, "This Sensei does not take usage events yet, so Genba keeps them here and tries again later."],
-    ["ask_someone", { people: false }, "This Sensei cannot hand a waiting item's question to someone else yet."],
+    ["ask_someone", { people: false }, "This Sensei cannot hand a question that waits to someone else yet."],
   ] as const)("says in one sentence what is missing without %s", async (id, parts, sentence) => {
     const fake = fakeWith({ parts });
     const engine = engineFor(fake);
@@ -57,7 +57,7 @@ describe("what this Sensei can do", () => {
     expect(abilities(engine.ctx).abilities.find((ability) => ability.id === "pull_request_fate")).toEqual({
       id: "pull_request_fate",
       have: false,
-      sentence: "This Sensei cannot say what became of a pull request yet, so say how it turned out on the item.",
+      sentence: "This Sensei cannot say what became of a pull request yet, so say how it turned out on the issue's page.",
     });
     fake.advance(1);
   });
@@ -83,15 +83,15 @@ describe("working with an older Sensei", () => {
     const line = floorLine(engine.ctx, engine.ctx.line(LINE)!);
     expect(line.state).toBe("quiet");
     expect(line.source).toMatchObject({ kind: "hand", text: "By hand" });
-    expect(line.sentence).toBe("Nothing is on the line. Send it an item to start.");
+    expect(line.sentence).toBe("Nothing is being worked on. It starts when you give it an issue.");
     const sent = await sendItem(engine, LINE, 3);
-    expect(sent.sentence).toBe("#3 is on the line.");
+    expect(sent.sentence).toBe("#3 is being worked on.");
   });
 
   it("without a step's own rules, a person is still asked about an item sent by hand", async () => {
     const { fake, engine } = await engineWithout({ step_policy: false }, "hand");
     const plan = await planLine(engine, LINE);
-    expect(plan.notes.join(" ")).toMatch(/person is asked only about items sent by hand/);
+    expect(plan.notes.join(" ")).toMatch(/person is asked only about issues given by hand/);
     await turnOn(engine, LINE, plan.digest);
     const { item } = await sendItem(engine, LINE, 2);
     fake.advance(200);
@@ -107,7 +107,7 @@ describe("working with an older Sensei", () => {
 
   it("without sources, an item is sent by its number and nothing is said about its text", async () => {
     const { engine } = await engineWithout({ sources: false }, "hand");
-    await expect(sources(engine.ctx)).resolves.toMatchObject({ sources: [], sentence: "This Sensei cannot show what waits in a repository yet, so send an item by its issue number." });
+    await expect(sources(engine.ctx)).resolves.toMatchObject({ sources: [], sentence: "This Sensei cannot show what waits in a repository yet, so give a line an issue by its number." });
     await turnOn(engine, LINE, (await planLine(engine, LINE)).digest);
     const sent = await sendItem(engine, LINE, 4);
     expect(sent.item).toMatchObject({ ref: "#4", title: null });
@@ -163,7 +163,7 @@ describe("trying again", () => {
 
   it("does not try a read again when Sensei refuses it", async () => {
     const fake = fakeWith();
-    await expect(clientFor(fake).run("00000000-0000-4000-8000-000000000000")).rejects.toMatchObject({ status: 404, code: "run_not_found", message: "Sensei does not have this item." });
+    await expect(clientFor(fake).run("00000000-0000-4000-8000-000000000000")).rejects.toMatchObject({ status: 404, code: "run_not_found", message: "Sensei does not have this piece of work." });
     expect(fake.seen).toHaveLength(1);
   });
 

@@ -42,7 +42,7 @@ describe("a step's policy, as built", () => {
     const { line, problems } = parseLine(TWO_CHANGES, "two", "lines/two.yaml");
     expect(problems).toEqual([]);
     const steps = compile(line!, { step_policy: true }).agents.at(-1)?.steps as LineStep[];
-    expect(steps[0].policy).toEqual({ draft: true, closes: "$input.issue.number" });
+    expect(steps[0].policy).toEqual({ draft: true, closes: "$input.issue.number", title: "$input.issue.title" });
     expect(steps[1].policy).toEqual({ pr: "$build.output.pr_number" });
     expect(steps[1].when).toBe("$build.output.pr_number != null");
   });
@@ -50,7 +50,7 @@ describe("a step's policy, as built", () => {
   it("does not let a later change name a branch, because Sensei refuses it beside a pull request", () => {
     const text = TWO_CHANGES.replace("issue_labeled: genba", "schedule: every weekday at 09:00").replace("Tidy what Build changed.\n    changes_repo: true", "Tidy what Build changed.\n    changes_repo: true\n    branch: tidy");
     const { problems } = parseLine(text, "two", "lines/two.yaml");
-    expect(problems).toEqual([{ line: 14, sentence: "Station 2 works on the pull request that Build opened, so it pushes to that branch. Remove `branch`." }]);
+    expect(problems).toEqual([{ line: 14, sentence: "Step 2 works on the pull request that Build opened, so it pushes to that branch. Remove `branch`." }]);
   });
 
   it("runs both changes on one pull request, and a try stops after the first", async () => {
@@ -82,7 +82,7 @@ describe("a step's policy, as built", () => {
     expect(await check({ policy: { draft: true, closes: "$input.issue.number" } })).toBeUndefined();
     expect(await check({ policy: { pr: 12, branch: "x" } })).toBe('steps[0].policy: with "pr" there is no "branch", because a run on a pull request pushes to its branch.');
     expect(await check({ policy: { branch: 12 as unknown as string } })).toBe('steps[0].policy: "branch" must be text.');
-    expect(await check({ policy: { dry_run: true } as never })).toBe("steps[0].policy: unknown key 'dry_run'. Known: draft, closes, branch, pr, approve_before_push, open_pr, asks");
+    expect(await check({ policy: { dry_run: true } as never })).toBe("steps[0].policy: unknown key 'dry_run'. Known: draft, closes, title, branch, pr, approve_before_push, open_pr, asks");
     expect(await check({ policy: { closes: "$later.output.n" } })).toMatch(/^steps\[0\]\.policy: /);
     expect(await check({ agent: "reads", policy: { draft: true } })).toBe("steps[0].policy: policy says how a change to a repository is handed over: it goes on a step whose agent has a repo");
   });

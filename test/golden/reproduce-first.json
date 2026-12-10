@@ -72,8 +72,9 @@
             "question": "$reproduce.output.question"
           },
           "policy": {
-            "draft": true,
+            "draft": false,
             "closes": "$input.issue.number",
+            "title": "$input.issue.title",
             "approve_before_push": true
           }
         }
@@ -124,5 +125,5 @@
     }
   ],
   "notes": [],
-  "digest": "c8d3ef3ef9a6fff7"
+  "digest": "c8e114361b5bd29c"
 }

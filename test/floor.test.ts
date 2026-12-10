@@ -61,11 +61,11 @@ describe("the floor", () => {
 
     await on(engine);
     await pass(fake, engine, 0);
-    expect(line(engine)).toMatchObject({ state: "quiet", sentence: "Nothing is on the line. It starts when an issue gets the label genba." });
+    expect(line(engine)).toMatchObject({ state: "quiet", sentence: "Nothing is being worked on. It starts when an issue gets the label genba." });
 
     fake.label("acme/app", 1, "genba");
     await pass(fake, engine, 5);
-    expect(line(engine)).toMatchObject({ state: "flowing", on_the_line: 1, sentence: "1 item on the line." });
+    expect(line(engine)).toMatchObject({ state: "flowing", on_the_line: 1, sentence: "1 issue is being worked on." });
     expect(line(engine).stations.map((station) => [station.id, station.lamp, station.on])).toEqual([
       ["triage", "working", 1],
       ["build", "idle", 0],
@@ -130,7 +130,7 @@ describe("the floor", () => {
   it("shows the question, the change and the wait of an item that needs a person", async () => {
     const { fake, engine } = await floorOf();
     await on(engine);
-    fake.script(BUILD, { files: [{ path: "src/total.ts", added: 9, removed: 2 }], evidence: ["214 tests pass"], not_sure: ["The old export."] }, 3);
+    fake.script(BUILD, { files: [{ path: "src/total.ts", added: 9, removed: 2 }], check: { summary: "214 existing tests pass. 1 new test passes, and fails without the change.", level: "proven" } }, 3);
     fake.label("acme/app", 3, "genba");
     await pass(fake, engine, 150);
     await pass(fake, engine, 38 * 60);
@@ -147,7 +147,7 @@ describe("the floor", () => {
       ["reject", "R"],
     ]);
     expect(detail.change).toMatchObject({ total_files: 1, added: 9, removed: 2, files: [{ path: "src/total.ts", added: 9, removed: 2 }] });
-    expect(detail.stations[1]).toMatchObject({ id: "build", state: "passed", evidence: ["214 tests pass"], not_sure: ["The old export."] });
+    expect(detail.stations[1]).toMatchObject({ id: "build", state: "passed", evidence: ["214 existing tests pass. 1 new test passes, and fails without the change."], not_sure: [] });
     expect(detail.waited_s).toBeGreaterThanOrEqual(38 * 60);
     expect(detail.waited_s).toBeLessThan(41 * 60);
     expect(detail.can).toMatchObject({ answer: true, cancel: true });

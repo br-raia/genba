@@ -191,7 +191,7 @@ export function Lamp({ x, y, c, pulse = false }: { x: number; y: number; c: stri
 }
 
 const LAMP_TONE: Record<LampState, Tone> = { working: "work", asks: "ask", stopped: "bad", idle: "idle" };
-const LAMP_WORD: Record<LampState, string> = { working: "working", asks: "asks a person", stopped: "stopped", idle: "quiet" };
+const LAMP_WORD: Record<LampState, string> = { working: "working", asks: "asks a person", stopped: "stopped", idle: "idle" };
 
 export interface StationBoxProps {
   cx: number;
@@ -231,7 +231,7 @@ export function StationBox({ cx, top, w, name, kind, lamp, on, of, focus = false
   const border = tone === "bad" ? "#f1b5b7" : tone === "ask" ? "#f3d59a" : "#d9d9e4";
   return (
     <g className="st">
-      <title>{`${name}: ${done ? "done" : lamp === "asks" && who ? `asks ${who}` : LAMP_WORD[lamp]}, ${on} on it`}</title>
+      <title>{`${name}: ${done ? "done" : lamp === "asks" && who ? `asks ${who}` : LAMP_WORD[lamp]}, ${on} here`}</title>
       {focus && <rect x={x - 7} y={top - 7} width={w + 14} height={h + 14} rx="20" fill="none" stroke={C.work} strokeWidth="2" strokeDasharray="5 5" />}
       {/* A lamp that asks someone else is lit and still: it is not yours to do. */}
       <Lamp x={cx} y={top - 16} c={c} pulse={(tone === "ask" && !who) || tone === "bad"} />
@@ -352,13 +352,13 @@ export function Ring({ cx, cy, r, share, c, w = 6, track = "#ececf2" }: { cx: nu
 }
 
 const DOT_TONE: Record<Dot, Tone> = { done: "done", working: "work", asks: "ask", stopped: "bad", idle: "idle" };
-const DOT_WORD: Record<Dot, string> = { done: "done", working: "working", asks: "asks", stopped: "stopped", idle: "quiet" };
+const DOT_WORD: Record<Dot, string> = { done: "done", working: "working", asks: "asks", stopped: "stopped", idle: "idle" };
 
 /** A line as small as it gets: one dot a station, the one that asks lit. */
 export function Tiny({ dots, w = 96 }: { dots: readonly Dot[]; w?: number }) {
   const gap = dots.length > 1 ? (w - 16) / (dots.length - 1) : 0;
   return (
-    <svg width={w} height="16" viewBox={`0 0 ${w} 16`} role="img" aria-label={`Stations: ${dots.map((dot) => DOT_WORD[dot]).join(", ")}`}>
+    <svg width={w} height="16" viewBox={`0 0 ${w} 16`} role="img" aria-label={`Steps: ${dots.map((dot) => DOT_WORD[dot]).join(", ")}`}>
       <path d={`M8 8H${w - 8}`} stroke="#d6d6e2" strokeWidth="3" strokeLinecap="round" />
       {dots.map((dot, at) => {
         const x = dots.length > 1 ? 8 + at * gap : w / 2;
@@ -421,6 +421,8 @@ export interface LinePictureProps {
   focus?: string | null;
   /** Show stations with nothing on them as done, as a try that ended does. */
   doneWhenEmpty?: boolean;
+  /** With `doneWhenEmpty`: which of them are done. A station nothing got through is not. Left out: all. */
+  isDone?: (station: FloorStation) => boolean;
   /** Wraps a station so it can be opened. */
   link?: (station: FloorStation, drawn: ReactNode) => ReactNode;
   children?: ReactNode;
@@ -428,7 +430,7 @@ export interface LinePictureProps {
 }
 
 /** A line drawn in full: where work comes in, the belt, each station, where work goes out. */
-export function LinePicture({ layout, source, stations, atOnce, out, outWord, off = false, focus = null, doneWhenEmpty = false, link, children, label }: LinePictureProps) {
+export function LinePicture({ layout, source, stations, atOnce, out, outWord, off = false, focus = null, doneWhenEmpty = false, isDone, link, children, label }: LinePictureProps) {
   const { top } = layout;
   return (
     <svg className="pic" width={layout.width} height={layout.height} viewBox={`0 0 ${layout.width} ${layout.height}`} role="group" aria-label={label}>
@@ -450,7 +452,7 @@ export function LinePicture({ layout, source, stations, atOnce, out, outWord, of
             of={atOnce}
             focus={focus === station.id}
             compact={layout.compact}
-            done={doneWhenEmpty && station.on === 0 && station.lamp === "idle"}
+            done={doneWhenEmpty && station.on === 0 && station.lamp === "idle" && (isDone?.(station) ?? true)}
             who={station.waits_for}
             whoRoom={(layout.stations[at + 1]?.cx ?? layout.dockOut.cx) - place.cx - 30}
           />
@@ -488,7 +490,7 @@ export function MiniLine({
   );
   const boxH = height - 12;
   return (
-    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden={link ? undefined : true} role={link ? "group" : undefined} aria-label={link ? "The stations of this line" : undefined}>
+    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden={link ? undefined : true} role={link ? "group" : undefined} aria-label={link ? "The steps of this line" : undefined}>
       <Belt x1={34} x2={width - 34} y={height / 2 - 6} />
       <Mark kind={kind} x={4} y={height / 2 - 14} s={28} />
       {stations.map((station, at) => {

@@ -253,14 +253,14 @@ describe("the dialog: who can be asked", () => {
     const stage = await waiting();
     stage.fake.removePerson(stage.dara);
     stage.fake.removePerson(stage.sam);
-    expect(await askOptions(stage.engine, stage.item)).toMatchObject({ people: [{ label: "Ana Lima" }], cannot_answer: 1, sentence: "Nobody else on this account can answer items." });
+    expect(await askOptions(stage.engine, stage.item)).toMatchObject({ people: [{ label: "Ana Lima" }], cannot_answer: 1, sentence: "Nobody else on this account can answer a line's questions." });
   });
 
   it("is refused in one sentence for an item that does not wait", async () => {
     const stage = await waiting();
     await answerItem(stage.engine, stage.item, { decision: "approve" });
     await pass(stage, 30);
-    expect(await refusal(askOptions(stage.engine, stage.item))).toEqual({ code: "not_waiting", sentence: "This item is not waiting for an answer any more.", status: 409 });
+    expect(await refusal(askOptions(stage.engine, stage.item))).toEqual({ code: "not_waiting", sentence: "This issue is not waiting for an answer any more.", status: 409 });
     expect(item(stage, stage.item).can.ask).toBe(false);
   });
 });
@@ -269,9 +269,9 @@ describe("each refusal has its own sentence that says what to do", () => {
   const SENTENCES: Record<string, string> = {
     missing_person: "Pick who to ask.",
     invalid_note: "The note is too long. Keep it to 500 characters.",
-    run_not_found: "Sensei does not have this item.",
+    run_not_found: "Sensei does not have this piece of work.",
     person_not_found: "Sensei does not have this person any more. Pick someone else.",
-    person_cannot_answer: "This person cannot answer items on Sensei. Pick someone who can.",
+    person_cannot_answer: "This person cannot answer a line's questions on Sensei. Pick someone who can.",
     asked_too_often: "This question was handed on five times. It must be answered now.",
     body_too_large: "That is too much for Sensei to take at once. Make it shorter.",
     invalid_json: "Sensei could not read what Genba sent. Try again.",
@@ -317,7 +317,7 @@ describe("each refusal has its own sentence that says what to do", () => {
     expect(await refusal(askSomeone(stage.engine, stage.item, { person: stage.sam }))).toEqual({ code: "sensei_asked_too_often", sentence: SENTENCES.asked_too_often, status: 502 });
     expect(await askOptions(stage.engine, stage.item)).toMatchObject({ handed: 5, left: 0, sentence: "This question was handed on five times. It must be answered now." });
     expect(events(stage.engine, "item.asked").map((one) => one.data.handed)).toEqual([5, 4, 3, 2, 1]);
-    expect((await answerItem(stage.engine, stage.item, { decision: "reject" })).sentence).toBe("The item was sent back. Nothing was opened.");
+    expect((await answerItem(stage.engine, stage.item, { decision: "reject" })).sentence).toBe("The issue was stopped. Nothing was opened.");
   });
 });
 
@@ -477,11 +477,11 @@ describe("the commands", () => {
     expect(read("ask", "#316", "Dara Okafor")).toEqual({ name: "ask", item: "#316", person: "Dara Okafor", note: "" });
     expect(read("ask", "316", "dara", "can", "you", "look")).toEqual({ name: "ask", item: "316", person: "dara", note: "can you look" });
     expect(parseArgs(["people", "now"])).toEqual({ problem: "genba people takes nothing after it." });
-    expect(parseArgs(["ask", "316"])).toEqual({ problem: "Say which item and who to ask: genba ask <item> <person> [note words]. Put a name of two words in quotes." });
-    expect(parseArgs(["ask"])).toMatchObject({ problem: expect.stringContaining("genba ask <item> <person>") });
+    expect(parseArgs(["ask", "316"])).toEqual({ problem: "Say which issue and who to ask: genba ask <issue> <person> [note words]. Put a name of two words in quotes." });
+    expect(parseArgs(["ask"])).toMatchObject({ problem: expect.stringContaining("genba ask <issue> <person>") });
     expect(parseArgs(["ask", "316", "dara", "--demo"])).toEqual({ problem: "A demo has nothing on Sensei to act on. Leave out --demo." });
     expect(HELP).toContain("genba people ");
-    expect(HELP).toContain("genba ask <item> <person> [note words]");
+    expect(HELP).toContain("genba ask <issue> <person> [note words]");
     // A usage event names the command, never who or what was typed after it.
     expect(commandCode(command("ask", "316", "Dara Okafor", "a", "note"))).toBe("ask");
     expect(commandCode(command("people"))).toBe("people");
@@ -510,7 +510,7 @@ describe("the commands", () => {
     expect(await run(stage, "ask", stage.item, stage.sam)).toEqual({ said: ["Sam Reed was asked."], refused: null, code: null });
     expect(events(stage.engine, "item.asked").map((one) => one.data.with_note)).toEqual([false, true]);
     const listed = await run(stage, "needs");
-    expect(listed.said).toContain(`item   ${stage.item}  Issues to pull requests: #1 waits for Sam Reed at Review.`);
+    expect(listed.said).toContain(`issue  ${stage.item}  Issues to pull requests: #1 waits for Sam Reed at Review.`);
   });
 
   it("refuses an unknown or ambiguous name in one sentence that lists the names it could be, and names only", async () => {
@@ -530,8 +530,8 @@ describe("the commands", () => {
     });
     expect(await run(stage, "ask", "#1", "sa")).toEqual({ said: [], refused: "Nobody who can be asked is named sa. It could be Sam Reed, Samir Haddad and Sara Lind: give the whole name.", code: "unknown_person" });
     expect(await run(stage, "ask", "#1", "Zoe")).toEqual({ said: [], refused: "Nobody who can be asked is named Zoe. Run genba people to see who can be.", code: "unknown_person" });
-    expect(await run(stage, "ask", "#1", "kofi mensah")).toEqual({ said: [], refused: "Kofi Mensah cannot answer items on Sensei. Pick someone who can.", code: "person_cannot_answer" });
-    expect(await run(stage, "ask", "#99", "Dara Okafor")).toMatchObject({ refused: "No item #99 waits for an answer. genba needs lists what waits." });
+    expect(await run(stage, "ask", "#1", "kofi mensah")).toEqual({ said: [], refused: "Kofi Mensah cannot answer a line's questions on Sensei. Pick someone who can.", code: "person_cannot_answer" });
+    expect(await run(stage, "ask", "#99", "Dara Okafor")).toMatchObject({ refused: "No issue #99 waits for an answer. genba needs lists what waits." });
     expect(calls(stage.fake, from, /ask$/)).toEqual([]);
     // No refusal holds an id or an address.
     for (const typed of [["Sam Reed"], ["sa"], ["Zoe"]]) expect((await run(stage, "ask", "#1", ...typed)).refused).not.toMatch(/[0-9a-f]{8}-|@/);
@@ -568,7 +568,7 @@ describe("over HTTP, as the page asks", () => {
     expect(((await genba.api("GET", `/api/items/${stage.item}`)).json as ItemDetail).waits_for).toMatchObject({ sentence: "Dara Okafor was asked" });
 
     expect((await genba.api("POST", path, {})).json.error).toEqual({ code: "missing_person", sentence: "Pick who to ask." });
-    expect((await genba.api("POST", path, { person: stage.kofi })).json.error).toEqual({ code: "sensei_person_cannot_answer", sentence: "This person cannot answer items on Sensei. Pick someone who can." });
+    expect((await genba.api("POST", path, { person: stage.kofi })).json.error).toEqual({ code: "sensei_person_cannot_answer", sentence: "This person cannot answer a line's questions on Sensei. Pick someone who can." });
     const notMine = await genba.api("POST", `/api/items/${UNKNOWN}/ask`, { person: stage.dara });
     expect(notMine.status).toBe(404);
     // A write without the token is refused, as every write is.
@@ -590,7 +590,7 @@ describe("a Sensei without the routes", () => {
 
     const from = stage.fake.seen.length;
     const no = { code: "no_ask", sentence: WITHOUT.ask_someone, status: 409 };
-    expect(no.sentence).toBe("This Sensei cannot hand a waiting item's question to someone else yet.");
+    expect(no.sentence).toBe("This Sensei cannot hand a question that waits to someone else yet.");
     expect(await refusal(askOptions(stage.engine, stage.item))).toEqual(no);
     expect(await refusal(askSomeone(stage.engine, stage.item, { person: stage.dara }))).toEqual(no);
     expect(await refusal(peopleList(stage.engine))).toEqual(no);

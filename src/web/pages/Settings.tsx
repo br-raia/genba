@@ -1,7 +1,7 @@
 /**
  * Settings: this Genba (where it runs, its folder, the sign-in with no
- * secret), the limits of every line, each line's text with its state, and
- * the usage events with their switch.
+ * secret), the repositories it is connected to, the limits of every line,
+ * each line's file with its state, and the usage events with their switch.
  */
 import { useMemo, useState, type ReactNode } from "react";
 import type { Done, LimitView, SettingsResponse, SignedIn, TelemetryResponse, TelemetryState } from "../../shared/api.js";
@@ -10,8 +10,9 @@ import { Link, useAct, useApp, useLacks, useMay, useRead } from "../ctx.js";
 import { C, Crate } from "../draw.js";
 import { count, eventData, eventWords, moment, money } from "../lib/format.js";
 import { to, type Route } from "../lib/route.js";
+import { filesSay, limitsSay, thisGenbaSay } from "../lib/settings.js";
 import { Help, Lacks, Loading, PageProblem, Pager, ProblemLine, Seg, Switch, Unable } from "../ui.js";
-import { Head } from "./parts.js";
+import { Head, SetSay } from "./parts.js";
 import { SignOut, TeamAndServer } from "./Team.js";
 
 type SettingsRoute = Extract<Route, { page: "settings" }>;
@@ -41,8 +42,9 @@ function useWindow<T>(all: readonly T[], words: (one: T) => string): { shown: T[
             Show more
           </button>
         </div>
-      ) : fit.length === 0 ? (
-        <p className="nothing" style={{ padding: 18 }}>
+      ) : fit.length === 0 && all.length > 0 ? (
+        // With no line at all nothing was searched for: the page says there is no line, and this stays away.
+        <p className="nothing" style={{ padding: 18 }} data-empty="filtered">
           No line fits that.
         </p>
       ) : null,
@@ -63,6 +65,7 @@ function ThisGenba({ settings }: { settings: SettingsResponse }) {
   const from = signIn.key_from === "environment" ? "The key comes from SENSEI_API_KEY." : signIn.key_from === "sensei_command" ? "The key is the one the sensei command saved." : null;
   return (
     <div className="sets">
+      <SetSay part="genba" say={thisGenbaSay(signIn.state)} />
       <div className="card">
         <h3>This Genba</h3>
         <dl className="facts">
@@ -155,7 +158,7 @@ function ThisGenba({ settings }: { settings: SettingsResponse }) {
         )}
       </div>
       <div className="card">
-        <h3>Later</h3>
+        <h3>For a team</h3>
         <p className="mute">{settings.team.sentence}</p>
         <p className="mute">{settings.server.sentence}</p>
       </div>
@@ -201,7 +204,7 @@ function Rules({ settings }: { settings: SettingsResponse }) {
           ))}
         </svg>
         <span>
-          <b>A line stops itself</b> after {stop.after} items in a row fail the same way.
+          <b>A line stops itself</b> after {stop.after} issues in a row fail the same way.
         </span>
         <Help label="When a line stops itself">{stop.sentence}</Help>
       </div>
@@ -210,22 +213,22 @@ function Rules({ settings }: { settings: SettingsResponse }) {
           <path d="M1 15h12v-4h12V7h12V3h12" fill="none" stroke={C.work} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
         <span>
-          <b>A line is offered its next step</b> after
+          <b>A line is offered to do more by itself</b> after
         </span>
         {may.change ? (
           <span className="step">
-            <button type="button" aria-label="Five fewer items in a row" disabled={act.busy || offer.after <= offer.least} onClick={() => void change(Math.max(offer.least, offer.after - 5))}>
+            <button type="button" aria-label="Five fewer issues in a row" disabled={act.busy || offer.after <= offer.least} onClick={() => void change(Math.max(offer.least, offer.after - 5))}>
               −
             </button>
-            <b aria-label={`${offer.after} items in a row`}>{offer.after}</b>
-            <button type="button" aria-label="Five more items in a row" disabled={act.busy || offer.after >= offer.most} onClick={() => void change(Math.min(offer.most, offer.after + 5))}>
+            <b aria-label={`${offer.after} issues in a row`}>{offer.after}</b>
+            <button type="button" aria-label="Five more issues in a row" disabled={act.busy || offer.after >= offer.most} onClick={() => void change(Math.min(offer.most, offer.after + 5))}>
               +
             </button>
           </span>
         ) : (
-          <b aria-label={`${offer.after} items in a row`}>{offer.after}</b>
+          <b aria-label={`${offer.after} issues in a row`}>{offer.after}</b>
         )}
-        <span>items in a row came out without a correction.</span>
+        <span>issues in a row finished without a correction.</span>
         <Help label="How a line gets to do more">
           Genba only offers. A person says yes or no, and can lower a line at any time. Genba keeps both rules, so they hold only while it runs.
         </Help>
@@ -238,14 +241,16 @@ function Rules({ settings }: { settings: SettingsResponse }) {
 function Limits({ settings }: { settings: SettingsResponse }) {
   const lacks = useLacks("step_policy");
   const list = useWindow(settings.limits, (one) => one.name);
+  const may = useMay();
   return (
     <>
+      <SetSay part="limits" say={limitsSay(settings.limits.length, may.change)} />
       <Rules settings={settings} />
       <div className="list" data-list="limits">
         <div className="list-tools">
           <b>The limits of each line</b>
           <Help label="Who keeps a limit">
-            Sensei keeps most limits, so they hold while Genba is closed. A limit kept by Genba holds only while Genba runs. Change a limit from the line itself.
+            Sensei keeps most limits, so they hold while Genba is closed. A limit kept by Genba holds only while Genba runs. Open a line to change its limits.
           </Help>
           <span className="grow" />
           {list.tools}
@@ -253,13 +258,13 @@ function Limits({ settings }: { settings: SettingsResponse }) {
         <div className="limits-row hd">
           <span>Line</span>
           <span>At once</span>
-          <span>An item</span>
+          <span>An issue</span>
           <span>A day</span>
           <span>A month</span>
         </div>
         {list.shown.map((one) => (
           <div className="limits-row" key={one.line} data-line={one.line}>
-            <Link className="lnk" to={to.line(one.line, "now")}>
+            <Link className="lnk" to={to.line(one.line)}>
               {one.name}
             </Link>
             <Limit limit={one.limits.at_once} moneyOf={false} />
@@ -268,11 +273,7 @@ function Limits({ settings }: { settings: SettingsResponse }) {
             <Limit limit={one.limits.a_month} />
           </div>
         ))}
-        {settings.limits.length === 0 && (
-          <p className="nothing" style={{ padding: 18 }}>
-            There is no line yet.
-          </p>
-        )}
+        {settings.limits.length === 0 && <NoLine what="A line's limits are listed here once there is one." />}
         {list.more}
       </div>
       <Lacks sentence={lacks} />
@@ -295,12 +296,18 @@ const SYNC_TONE: Record<string, { tone: string; word: string }> = {
 function Lines({ settings }: { settings: SettingsResponse }) {
   const list = useWindow(settings.line_files, (one) => `${one.name ?? ""} ${one.file}`);
   const kept = settings.lines_kept_in;
+  const files = settings.line_files;
+  const bad = files.filter((one) => one.problems.length > 0).length;
+  const notSent = files.filter((one) => one.problems.length === 0 && one.sync.state === "not_pushed").length;
+  const changed = files.filter((one) => one.problems.length === 0 && one.sync.state !== "in_sync" && one.sync.state !== "not_pushed" && one.sync.state !== "not_known").length;
   return (
+    <>
+    <SetSay part="lines" say={filesSay(files.length, bad, changed, notSent)} />
     <div className="list" data-list="lines">
       <div className="list-tools">
-        <b>Each line and its text</b>
+        <b>Each line and its file</b>
         <Help label="Where lines are kept">
-          {kept ? `${kept.sentence} Genba reads them every minute, and a line that is on follows its text by itself.` : "A line is a text in the folder lines, beside where Genba runs. Open a line to read or change its text."}
+          {kept ? `${kept.sentence} Genba reads them every minute, and a line that is on follows its file by itself.` : "A line is a file in the folder lines, beside where Genba runs. Open a line's file to read or change it."}
         </Help>
         {kept && (
           <span className="mute" data-kept-in>
@@ -330,20 +337,31 @@ function Lines({ settings }: { settings: SettingsResponse }) {
                 <span className={`pill ${look.tone}`}>{look.word}</span>
                 {(one.problems.length > 0 || one.sync.state !== "in_sync") && <span className="mute">{one.problems[0]?.sentence ?? one.sync.sentence}</span>}
               </span>
-              <Link className="btn small" to={to.line(one.id)}>
-                Open its text
+              <Link className="btn small" to={to.line(one.id, "rules")}>
+                Open its file
               </Link>
             </li>
           );
         })}
       </ul>
-      {settings.line_files.length === 0 && (
-        <p className="nothing" style={{ padding: 18 }}>
-          There is no line yet.
-        </p>
-      )}
+      {settings.line_files.length === 0 && <NoLine what="A line's file is listed here once there is one." />}
       {list.more}
     </div>
+    </>
+  );
+}
+/** A list of lines with no line in it: why, and where a line is made. */
+function NoLine({ what }: { what: string }) {
+  const may = useMay();
+  return (
+    <p className="nothing" style={{ padding: 18 }} data-empty="no-line">
+      There is no line yet. {what}{" "}
+      {may.writes && (
+        <Link className="lnk" to={to.newLine()}>
+          Set up a line
+        </Link>
+      )}
+    </p>
   );
 }
 
@@ -384,9 +402,9 @@ function Usage() {
         </div>
         {offBy && <p className="mute">{offBy} The switch cannot turn them on while it is set.</p>}
         <ul className="collect">
-          <li>An event says what was done: a line was turned on, an item was answered, a page was opened.</li>
+          <li>An event says what was done: a line was turned on, a question was answered, a page was opened.</li>
           <li>It never holds the text of an issue, code, what you typed, a name, an email address or the Sensei key.</li>
-          <li>It holds the id of the line and of the station. If a line's name should stay private, turn them off.</li>
+          <li>It holds the id of the line and of the step. If a line's name should stay private, turn them off.</li>
         </ul>
         <p style={{ marginTop: 10 }}>
           <a className="lnk" href="/docs/telemetry.md" target="_blank" rel="noreferrer">
@@ -419,7 +437,7 @@ function Usage() {
               <span className="mute">{moment(event.at, now)}</span>
               <b className="ttl">{eventWords(event.kind)}</b>
               <span className="ttl mute" title={[event.line ? `line ${event.line}` : "", eventData(event.data)].filter(Boolean).join(", ")}>
-                {[event.line ? `line ${event.line}` : "", event.station ? `station ${event.station}` : "", eventData(event.data)].filter(Boolean).join(", ")}
+                {[event.line ? `line ${event.line}` : "", event.station ? `step ${event.station}` : "", eventData(event.data)].filter(Boolean).join(", ")}
               </span>
               <span className={`sent ${event.sent}`}>{SENT_WORD[event.sent] ?? event.sent}</span>
             </li>
@@ -438,29 +456,38 @@ function Usage() {
   );
 }
 
-export function SettingsPage({ route }: { route: SettingsRoute }) {
-  const settings = useRead<SettingsResponse>("/api/settings", ["settings", "session"]);
+/** The top of every page of Settings: its name and its parts. The repositories are one of the parts. */
+export function SettingsHead({ on }: { on: SettingsRoute["tab"] | "repositories" }) {
   // On a server the first tab is the team and the server, and the page's one action is to sign out.
   const { server } = useMay();
   return (
+    <Head title="Settings">
+      <Seg
+        label="Which settings to show"
+        on={on}
+        tabs={[
+          { id: "genba", name: server ? "Team and server" : "This Genba", to: to.settings("genba") },
+          { id: "repositories", name: "Repositories", to: to.sources() },
+          { id: "limits", name: "Limits", to: to.settings("limits") },
+          { id: "lines", name: "Files of the lines", to: to.settings("lines") },
+          { id: "usage", name: "Usage events", to: to.settings("usage") },
+        ]}
+      />
+      {server && (
+        <div className="end">
+          <SignOut />
+        </div>
+      )}
+    </Head>
+  );
+}
+
+export function SettingsPage({ route }: { route: SettingsRoute }) {
+  const settings = useRead<SettingsResponse>("/api/settings", ["settings", "session"]);
+  const { server } = useMay();
+  return (
     <>
-      <Head title="Settings">
-        <Seg
-          label="Which settings to show"
-          on={route.tab}
-          tabs={[
-            { id: "genba", name: server ? "Team and server" : "This Genba", to: to.settings("genba") },
-            { id: "limits", name: "Limits", to: to.settings("limits") },
-            { id: "lines", name: "Lines", to: to.settings("lines") },
-            { id: "usage", name: "Usage events", to: to.settings("usage") },
-          ]}
-        />
-        {server && (
-          <div className="end">
-            <SignOut />
-          </div>
-        )}
-      </Head>
+      <SettingsHead on={route.tab} />
       {server && route.tab === "genba" ? (
         <TeamAndServer />
       ) : route.tab === "usage" ? (

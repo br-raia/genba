@@ -455,7 +455,7 @@ describe("what the fake refuses, each with the contract's status and code", () =
     expect(refusalWords("github_did_not_answer", "revert")).toContain("does not know whether the pull request that reverts the change was opened");
     expect(refusalWords("github_did_not_answer", "look")).toContain("could not read the pull request");
     expect(refusalWords("not_open", "allow", "revert")).toBe("The pull request that reverts this change is not open any more. It was merged or closed on GitHub.");
-    expect(refusalWords("no_pull_request", "allow", "revert")).toContain("Revert the change again from its item.");
+    expect(refusalWords("no_pull_request", "allow", "revert")).toContain("Revert the change again from its issue's page.");
     expect(refusalWords("not_a_code", "allow")).toBeUndefined();
   });
 

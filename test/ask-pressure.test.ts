@@ -132,7 +132,7 @@ describe("what changed while the dialog was open", () => {
     const from = stage.fake.seen.length;
     expect(await refusal(askSomeone(stage.engine, stage.item, { person: stage.dara }))).toEqual({
       code: "not_waiting",
-      sentence: "This item is not waiting for an answer now. If it only just began to wait, ask again in a moment.",
+      sentence: "This issue is not waiting for an answer now. If it only just began to wait, ask again in a moment.",
     });
     expect(asked(stage.fake, stage.step)).toEqual([]);
     expect(events(stage.engine, "item.asked")).toEqual([]);
@@ -150,8 +150,8 @@ describe("what changed while the dialog was open", () => {
     await answerItem(stage.engine, stage.item, { decision: "reject" });
     await pass(stage, 3);
     const from = stage.fake.seen.length;
-    expect(await refusal(askSomeone(stage.engine, stage.item, { person: stage.dara }))).toEqual({ code: "not_waiting", sentence: "This item is not waiting for an answer any more." });
-    expect(await refusal(askOptions(stage.engine, stage.item))).toEqual({ code: "not_waiting", sentence: "This item is not waiting for an answer any more." });
+    expect(await refusal(askSomeone(stage.engine, stage.item, { person: stage.dara }))).toEqual({ code: "not_waiting", sentence: "This issue is not waiting for an answer any more." });
+    expect(await refusal(askOptions(stage.engine, stage.item))).toEqual({ code: "not_waiting", sentence: "This issue is not waiting for an answer any more." });
     expect(calls(stage.fake, from, /ask|people/)).toEqual([]);
   });
 
@@ -173,7 +173,7 @@ describe("what changed while the dialog was open", () => {
     const stage = await waiting();
     await askOptions(stage.engine, stage.item);
     stage.fake.world.people.find((person) => person.id === stage.sam)!.role = "user";
-    expect(await refusal(askSomeone(stage.engine, stage.item, { person: stage.sam }))).toEqual({ code: "sensei_person_cannot_answer", sentence: "This person cannot answer items on Sensei. Pick someone who can." });
+    expect(await refusal(askSomeone(stage.engine, stage.item, { person: stage.sam }))).toEqual({ code: "sensei_person_cannot_answer", sentence: "This person cannot answer a line's questions on Sensei. Pick someone who can." });
     expect(await askOptions(stage.engine, stage.item)).toMatchObject({ people: [{ label: "Ana Lima" }, { label: "Dara Okafor" }], cannot_answer: 2 });
   });
 });
@@ -181,7 +181,7 @@ describe("what changed while the dialog was open", () => {
 describe("a Sensei that has less", () => {
   it("A Sensei without the routes: the action is nowhere, the item reads and counts as before, and each way in refuses with the same sentence", async () => {
     const stage = await waiting({ fake: { parts: { people: false } } });
-    const sentence = "This Sensei cannot hand a waiting item's question to someone else yet.";
+    const sentence = "This Sensei cannot hand a question that waits to someone else yet.";
     expect(stage.engine.ctx.have.ask_someone).toBe(false);
     expect(item(stage, stage.item)).toMatchObject({ sentence: "It waits for you at Review.", can: { answer: true, ask: false } });
     expect(needsYou(stage.engine.ctx, 50, 0)).toMatchObject({ for_you: 1, for_others: 0, items: [{ can_ask: false }] });
@@ -210,7 +210,7 @@ describe("a Sensei that has less", () => {
   });
 
   it("A Sensei without the routes, lost while Genba runs: opening the dialog, the command, and the watcher's own reading each see it", async () => {
-    const sentence = "This Sensei cannot hand a waiting item's question to someone else yet.";
+    const sentence = "This Sensei cannot hand a question that waits to someone else yet.";
     for (const way of ["dialog", "command"] as const) {
       const stage = await waiting();
       stage.fake.world.parts.people = false;
@@ -242,7 +242,7 @@ describe("a Sensei that has less", () => {
     const stage = await waiting();
     expect(item(stage, stage.item).can.ask).toBe(true);
     stage.fake.world.parts.people = false;
-    expect(await refusal(askSomeone(stage.engine, stage.item, { person: stage.dara }))).toEqual({ code: "no_ask", sentence: "This Sensei cannot hand a waiting item's question to someone else yet." });
+    expect(await refusal(askSomeone(stage.engine, stage.item, { person: stage.dara }))).toEqual({ code: "no_ask", sentence: "This Sensei cannot hand a question that waits to someone else yet." });
     expect(stage.engine.ctx.have.ask_someone).toBe(false);
     expect(item(stage, stage.item)).toMatchObject({ sentence: "It waits for you at Review.", can: { answer: true, ask: false } });
     expect(needsYou(stage.engine.ctx, 50, 0).items[0]).toMatchObject({ can_ask: false });

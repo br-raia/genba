@@ -161,6 +161,13 @@ export interface Detail {
   /** The station run that holds the change's text. */
   patch_run: string | null;
   pr_url: string | null;
+  /**
+   * Whether the pull request was opened as a draft: what the station run
+   * that opened it carries in its own policy. Null: no station run opened
+   * one, or Sensei gave it no policy. Sensei does not say whether a person
+   * marked it ready for review on GitHub since.
+   */
+  draft: boolean | null;
   /** True when a person said no to the change: the item was sent back, it did not break. */
   rejected: boolean;
   /** Why it failed or was sent back, from the station's own run. */
@@ -182,6 +189,12 @@ export interface Detail {
    * wait began, or nobody when they had left by then. Genba hands nothing on.
    */
   sensei_asks?: boolean;
+  /**
+   * True: the steps were read and none of them waits for a person. Sensei
+   * shows the whole run as waiting for a moment after its question was
+   * answered. Nothing can be answered then, so the issue is not asked about.
+   */
+  none_waits?: boolean;
 }
 
 /** Who a waiting station run waits for, as Sensei defines it. */
@@ -213,15 +226,50 @@ export function askedOf(events: RunEvent[], startedBy: string | null): Omit<Wait
 const OVER = ["budget_usd", "budget_minutes", "out_of_credits"];
 
 const APPROVAL: Choice[] = [
-  { decision: "approve", label: "Open it", key: "A", needs_text: false },
-  { decision: "correct", label: "Say what to change", key: "C", needs_text: true },
-  { decision: "reject", label: "Do not open it", key: "R", needs_text: false },
+  { decision: "approve", label: "Open it", key: "A", needs_text: false, does: "Sensei opens a pull request on GitHub with this change." },
+  { decision: "correct", label: "Say what to change", key: "C", needs_text: true, does: "Sensei works on it again with your words, then asks you again." },
+  { decision: "reject", label: "Do not open it", key: "R", needs_text: false, does: "The change is dropped and nothing is opened. The issue stays as it is." },
+];
+/** The same question about a change that goes onto a pull request that is already open. */
+const ONTO: Choice[] = [
+  { ...APPROVAL[0], label: "Add it", does: "Sensei adds this change to the pull request on GitHub." },
+  APPROVAL[1],
+  { ...APPROVAL[2], label: "Do not add it", does: "The change is dropped. The pull request stays as it is." },
 ];
 const ACTION: Choice[] = [
-  { decision: "approve", label: "Let it", key: "A", needs_text: false },
-  { decision: "correct", label: "Say what to do instead", key: "C", needs_text: true },
-  { decision: "reject", label: "Do not let it", key: "R", needs_text: false },
+  { decision: "approve", label: "Let it", key: "A", needs_text: false, does: "The step does it and goes on." },
+  { decision: "correct", label: "Say what to do instead", key: "C", needs_text: true, does: "The step does what you say instead." },
+  { decision: "reject", label: "Do not let it", key: "R", needs_text: false, does: "The step does not do it." },
 ];
+
+/** What Sensei says of the check of a change, on the run that made it. */
+interface Check {
+  /** The check did not hold: tests fail with the change, or the check could not be made. */
+  failed: boolean;
+  /** Sensei's own sentence about the check: what ran, and what it showed. */
+  said: string | null;
+  /** The tests that were there pass, and nothing checks the new code. */
+  unproven: boolean;
+}
+
+/**
+ * Sensei puts the check of a change in `verification`: its `status`
+ * (`verified`, `failed` or `unverified`), a sentence, and for a verified
+ * change how far that goes (`level`). A run that changed nothing has none.
+ */
+function checkOf(result: Run["result"]): Check | null {
+  const check = result?.verification as { ok?: unknown; status?: unknown; summary?: unknown; level?: unknown } | null | undefined;
+  if (typeof check !== "object" || check === null) return null;
+  return {
+    failed: check.ok === false || check.status === "failed" || check.status === "unverified",
+    said: cut(check.summary, 300),
+    unproven: check.level === "existing_only",
+  };
+}
+
+const NOT_PASSED = "The change did not pass its check.";
+/** That the check did not hold, with what Sensei said of it. */
+const notPassed = (check: Check | null): string => (check?.said ? `${NOT_PASSED} ${check.said}` : NOT_PASSED);
 
 function question(child: Run, station: string | null, since: string | null): Question | null {
   if (child.status !== "waiting") return null;
@@ -229,7 +277,7 @@ function question(child: Run, station: string | null, since: string | null): Que
     const ask = child.ask ?? child.result?.ask;
     return {
       kind: "action",
-      text: "A station wants to do something that needs your yes.",
+      text: "A step wants to do something that needs your yes.",
       why: cut(ask?.why, 500),
       action: cut([ask?.tool, ask?.action].filter(Boolean).join("."), 120),
       station,
@@ -238,16 +286,16 @@ function question(child: Run, station: string | null, since: string | null): Que
     };
   }
   if (child.waiting_for !== "approval") return null;
-  const failed = (child.result?.verification as { ok?: unknown } | undefined)?.ok === false;
+  const check = checkOf(child.result);
   const onPull = typeof child.policy?.pr === "number";
   return {
     kind: "approval",
     text: onPull ? "Add this change to the pull request?" : "Open the pull request?",
-    why: failed ? "The change did not pass its check." : null,
+    why: check?.failed ? notPassed(check) : null,
     action: null,
     station,
     since,
-    choices: onPull ? APPROVAL.map((choice) => ({ ...choice, label: choice.label.replace("Open it", "Add it").replace("Do not open it", "Do not add it") })) : APPROVAL,
+    choices: onPull ? ONTO : APPROVAL,
   };
 }
 
@@ -360,6 +408,7 @@ export function detail(run: Run, stations: StationRef[], now: Date, events: Map<
   let change: Change | null = null;
   let patchRun: string | null = null;
   let prUrl: string | null = null;
+  let draft: boolean | null = null;
   let rejected = false;
   let why: string | null = null;
   // The reason is the error of the step that failed, whether or not the line has a station for that step.
@@ -424,8 +473,14 @@ export function detail(run: Run, stations: StationRef[], now: Date, events: Map<
     view.summary = cut(child.result?.summary, 600);
     view.evidence = texts(child.result?.evidence);
     view.not_sure = texts(child.result?.not_sure);
-    view.state = STATE[child.status] ?? "ahead";
-    if (child.status === "running") view.doing = doingNow(events.get(child.id));
+    // The check of a change is its proof. One that only shows the old tests still pass is said as what it is: not sure of the new code.
+    const check = checkOf(child.result);
+    if (check?.said && !check.failed) (check.unproven ? view.not_sure : view.evidence).unshift(check.said);
+    // A run that was cancelled ends at once. Its step is told to stop and says so a moment later, when nothing is read any more: it is not working.
+    const stopped = run.status === "cancelled" && !isFinished(child);
+    view.state = stopped ? "cancelled" : (STATE[child.status] ?? "ahead");
+    if (child.status === "running" && !stopped) view.doing = doingNow(events.get(child.id));
+    if (stopped) return view;
     if (approval && personAfter) view.state = "passed";
     else if (child.status === "waiting") asked = question(child, station.id, waitingSince);
     if (child.status === "cancelled" && personAfter && run.status !== "cancelled") view.state = "passed";
@@ -435,10 +490,14 @@ export function detail(run: Run, stations: StationRef[], now: Date, events: Map<
       view.why = cut(output.why, 300);
       why = view.why;
     } else if (child.status === "unverified") {
-      view.why = "The change did not pass its check.";
+      view.why = notPassed(check);
       why = view.why;
+    } else if (approval && check?.failed) {
+      // It waits for a person although its check did not hold: the step says so, as the question does.
+      view.why = notPassed(check);
     } else if (child.status === "failed") {
-      view.why = cut(child.error, 300);
+      // A change whose own tests fail ends as failed with no error: the check says why.
+      view.why = cut(child.error, 300) ?? (check?.failed ? notPassed(check) : null);
       why = view.why;
     }
     const size = changeOf(child);
@@ -447,6 +506,8 @@ export function detail(run: Run, stations: StationRef[], now: Date, events: Map<
       patchRun = child.id;
     }
     prUrl = cut(child.result?.pr_url, 300) ?? prUrl;
+    // The station that opened the pull request says how. One that worked on a pull request already open opened none.
+    if (cut(child.result?.pr_url, 300) && child.policy && child.policy.pr === undefined) draft = child.policy.draft === true;
     return view;
   });
 
@@ -457,6 +518,7 @@ export function detail(run: Run, stations: StationRef[], now: Date, events: Map<
     change,
     patch_run: patchRun,
     pr_url: prUrl ?? pullOf(run)?.url ?? null,
+    draft,
     rejected,
     why,
     failed_with: failedWith,
@@ -466,6 +528,7 @@ export function detail(run: Run, stations: StationRef[], now: Date, events: Map<
     waits_for: waitsFor,
     started_by: startedBy,
     ...(senseiAsks ? { sensei_asks: true } : {}),
+    ...(run.steps !== undefined && run.waiting_for !== "ask" && run.waiting_for !== "approval" && !children.some((one) => one.status === "waiting") ? { none_waits: true } : {}),
   };
 }
 
@@ -490,10 +553,15 @@ const FATE_WORDS: Record<Fate, string> = {
   not_known: "Not known",
 };
 
+/** What is left for a person when the pull request opened as a draft: GitHub merges none until it is marked ready. */
+export const DRAFT_LEFT = "What is left is yours: read it, press Ready for review on GitHub, then merge it. The issue closes then.";
+
 export function pullRequestView(
   url: string | null,
   known: Run["pull_request"] | undefined,
   outcome: Run["outcome"] | undefined,
+  /** Whether it opened as a draft a person has to mark ready. Null: Genba has not read that. */
+  opened: boolean | null = null,
 ): PullRequestView | null {
   const address = url ?? known?.url ?? null;
   if (!address) return null;
@@ -509,12 +577,15 @@ export function pullRequestView(
       missing: "The pull request is gone from GitHub.",
       not_known: "Sensei says something about this pull request that this Genba does not know.",
     }[state];
-    return { url: address, number, state, checks, fate, word: FATE_WORDS[fate], merged_at: known.merged_at, closed_at: known.closed_at, read_at: known.read_at ?? null, sentence };
+    // Merged, closed or gone, it is no draft to mark ready any more.
+    const draft = opened === true ? state === "open" || state === "not_known" : opened;
+    return { url: address, number, state, checks, fate, word: FATE_WORDS[fate], merged_at: known.merged_at, closed_at: known.closed_at, read_at: known.read_at ?? null, sentence, draft };
   }
   const said = outcome === "success" ? "A person said it was merged." : outcome === "failure" ? "A person said it was closed." : null;
   return {
     url: address,
     number,
+    draft: opened === true ? said === null : opened,
     state: "not_known",
     checks: "not_known",
     fate: "not_known",

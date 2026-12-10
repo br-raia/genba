@@ -939,7 +939,7 @@ export class Team {
     });
     if (was !== (to === "see")) this.#ctx.telemetry.record("team.level_lowered", {}, { to });
     this.#ctx.hub.changed("team", "session", "needs_you");
-    return { level: to, sentence: to === "see" ? `${name} can only see now.` : `${name} can answer and send items again.` };
+    return { level: to, sentence: to === "see" ? `${name} can only see now.` : `${name} can answer and give a line an issue again.` };
   }
 }
 

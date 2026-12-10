@@ -54,6 +54,8 @@ export interface Item {
   steps: [id: string, status: string][];
   why: string | null;
   pr_url: string | null;
+  /** Whether its pull request opened as a draft. Kept on the item, so it holds when the detail is let go. Null: its stations were not read. */
+  draft: boolean | null;
   pull: PullRequest | null;
   /** The latest allowance of a merge, as Sensei says it. Null: none, or this Sensei has no merging. */
   merge: Merge | null;
@@ -315,6 +317,7 @@ export class FloorStore {
       steps: read.steps,
       why: before?.detail?.why ?? read.why,
       pr_url: read.pr_url ?? before?.pr_url ?? null,
+      draft: before?.draft ?? null,
       // A Sensei that leaves the key out of one answer has not said the pull request is gone.
       pull: pullOf(run) ?? ("pull_request" in run ? null : (before?.pull ?? null)),
       // The same holds for the two keys of merging: left out of one answer is not taken back.
@@ -351,6 +354,7 @@ export class FloorStore {
     item.detail = detail;
     item.detail_print = item.fingerprint;
     item.pr_url = detail.pr_url ?? item.pr_url;
+    item.draft = detail.draft ?? item.draft;
     if (detail.why) item.why = detail.why;
     item.corrected = detail.corrected;
     if (detail.rejected && item.state === "failed") {
@@ -360,6 +364,13 @@ export class FloorStore {
       item.rejected = true;
     }
     if (item.failed) item.failed = { ...item.failed, reason: detail.failed_with, read: true };
+    if (item.state === "needs_person" && detail.none_waits === true) {
+      // Its question was answered a moment ago and Sensei has not said yet that the run goes on. No step waits, so it is not asked about again.
+      const at = stations.find((one) => one.id === item.station);
+      item.state = "working";
+      item.station = stations.find((one) => one.kind !== "person" && one.step === at?.step)?.id ?? item.station;
+      item.since = detail.read_at;
+    }
     if (item.state === "needs_person" && detail.waiting_since) item.since = detail.waiting_since;
     if (detail.question?.station) item.station = detail.question.station;
     this.#count(item, stations);
@@ -417,6 +428,17 @@ export class FloorStore {
 
   bucket(line: string, day: string): Bucket | undefined {
     return this.#buckets.get(line)?.get(day);
+  }
+
+  /** What a line's finished items came to over every day kept: how many ended, how many got through, how many opened a pull request. */
+  totals(line: string): { items: number; out: number; prs: number } {
+    const totals = { items: 0, out: 0, prs: 0 };
+    for (const bucket of this.#buckets.get(line)?.values() ?? []) {
+      totals.items += bucket.items;
+      totals.out += bucket.out;
+      totals.prs += bucket.prs;
+    }
+    return totals;
   }
 
   /** The lines that have numbers. */

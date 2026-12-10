@@ -19,9 +19,9 @@ import { toProblem, type SenseiProblem } from "../sensei/errors.js";
 import { seesOnly } from "../team/asks.js";
 import { mustItem } from "./items.js";
 
-const NOT_WAITING = "This item is not waiting for an answer any more.";
+const NOT_WAITING = "This issue is not waiting for an answer any more.";
 /** Sensei says the same code for a wait it has not written down yet, so the sentence covers both. */
-const NOT_WAITING_NOW = "This item is not waiting for an answer now. If it only just began to wait, ask again in a moment.";
+const NOT_WAITING_NOW = "This issue is not waiting for an answer now. If it only just began to wait, ask again in a moment.";
 
 const noRoutes = (): Refusal => new Refusal("no_ask", WITHOUT.ask_someone, 409);
 
@@ -105,7 +105,7 @@ export async function askOptions(engine: Engine, id: string): Promise<AskOptions
           : list.length <= 1
             ? answers.length > able.length
               ? "Nobody else can be asked here."
-              : "Nobody else on this account can answer items."
+              : "Nobody else on this account can answer a line's questions."
             : "It waits for you now.",
   };
 }
@@ -243,7 +243,7 @@ export async function personNamed(engine: Engine, text: string): Promise<string>
   if (able.length > 1) {
     throw new Refusal("ambiguous_person", `${able.length} people who can be asked are named ${able[0].name}. Give the id of one instead: genba people lists them.`, 409);
   }
-  if (exact.length > 0) throw new Refusal("person_cannot_answer", `${exact[0].name} cannot answer items on Sensei. Pick someone who can.`, 409);
+  if (exact.length > 0) throw new Refusal("person_cannot_answer", `${exact[0].name} cannot answer a line's questions on Sensei. Pick someone who can.`, 409);
   const close = [...new Set(named.filter((person) => person.can_answer && person.name.toLowerCase().includes(fold)).map((person) => person.name))];
   if (close.length > 0) throw new Refusal("unknown_person", `Nobody who can be asked is named ${wanted}. It could be ${listed(close)}: give the whole name.`, 404);
   throw new Refusal("unknown_person", `Nobody who can be asked is named ${wanted}. Run genba people to see who can be.`, 404);

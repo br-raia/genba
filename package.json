@@ -1,11 +1,26 @@
 {
-  "name": "genba",
+  "name": "@senselab-ai/genba",
   "version": "0.1.0",
-  "description": "The control room for standing lines of work on Sensei.",
+  "description": "A control room for a software factory worked by a swarm of coding agents, on Sensei.",
   "license": "Apache-2.0",
+  "keywords": [
+    "sensei",
+    "agents",
+    "coding-agents",
+    "github-issues",
+    "pull-requests",
+    "control-room"
+  ],
+  "homepage": "https://github.com/br-raia/genba#readme",
+  "bugs": {
+    "url": "https://github.com/br-raia/genba/issues"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/br-raia/genba.git"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "type": "module",
   "bin": {

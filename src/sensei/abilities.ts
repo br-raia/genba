@@ -12,27 +12,27 @@ import type { Definition, People, Rule, Run } from "./types.js";
 /** What it means for a person when Sensei lacks an ability. One sentence each. */
 export const WITHOUT: Record<AbilityId, string> = {
   step_policy:
-    "This Sensei cannot give a station its own rules yet, so pull requests are not drafts, do not close the issue, and a person is asked only about items sent by hand.",
-  sources: "This Sensei cannot show what waits in a repository yet, so send an item by its issue number.",
+    "This Sensei cannot give a step its own rules yet, so pull requests are not drafts, do not close the issue, and a person is asked only about issues given by hand.",
+  sources: "This Sensei cannot show what waits in a repository yet, so give a line an issue by its number.",
   rules: "This Sensei cannot start a line from a label yet, so lines start by hand or on a schedule.",
   whoami: "This Sensei cannot say who you are or how much credit is left yet.",
   pull_request_fate:
-    "This Sensei cannot say what became of a pull request yet, so say how it turned out on the item.",
+    "This Sensei cannot say what became of a pull request yet, so say how it turned out on the issue's page.",
   usage_events: "This Sensei does not take usage events yet, so Genba keeps them here and tries again later.",
-  ask_someone: "This Sensei cannot hand a waiting item's question to someone else yet.",
+  ask_someone: "This Sensei cannot hand a question that waits to someone else yet.",
   merge: "This Sensei cannot merge yet, so a line that may merge opens pull requests and a person merges them on GitHub.",
   asks_policy: "This Sensei cannot ask the person a line names by itself yet, so Genba asks them, which it does only while it runs.",
 };
 
 const NOT_KNOWN: Record<AbilityId, string> = {
-  step_policy: "Genba could not check whether this Sensei gives a station its own rules.",
+  step_policy: "Genba could not check whether this Sensei gives a step its own rules.",
   sources: "Genba could not check whether this Sensei shows what waits in a repository.",
   rules: "Genba could not check whether this Sensei starts a line from a label.",
   whoami: "Genba could not check whether this Sensei says who you are.",
-  pull_request_fate: "Genba will know whether this Sensei says what became of a pull request once a line has an item.",
+  pull_request_fate: "Genba will know whether this Sensei says what became of a pull request once a line has worked on an issue.",
   usage_events: "Genba could not check whether this Sensei takes usage events.",
-  ask_someone: "Genba could not check whether this Sensei can hand a waiting item's question to someone else.",
-  merge: "Genba will know whether this Sensei can merge once a line has an item.",
+  ask_someone: "Genba could not check whether this Sensei can hand a question that waits to someone else.",
+  merge: "Genba will know whether this Sensei can merge once a line has worked on an issue.",
   asks_policy: "Genba could not check whether this Sensei asks the person a line names by itself, so Genba asks them, which it does only while it runs.",
 };
 

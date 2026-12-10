@@ -150,6 +150,8 @@ export interface Choice {
   key: "A" | "C" | "R";
   /** `correct` needs the person to say what to change. */
   needs_text: boolean;
+  /** What this answer does, in one sentence. */
+  does?: string;
 }
 
 export interface Question {
@@ -254,6 +256,14 @@ export interface PullRequestView {
   /** When Sensei last read it from GitHub. Null when it does not say. */
   read_at: string | null;
   sentence: string;
+  /**
+   * True: it opened as a draft that a person marks ready for review on
+   * GitHub before it can be merged, and it is not merged or closed. False:
+   * it opened ready, or is no longer open. Null: Genba has not read how it
+   * opened, or its merge is offered here and Sensei marks it ready. Sensei
+   * does not say whether a person marked it ready since it opened.
+   */
+  draft: boolean | null;
 }
 
 /** Where the merge of a pull request stands. `none`: nobody allowed it yet. `not_known`: Sensei says a word this Genba does not know. */
@@ -367,6 +377,14 @@ export interface RevertView {
 export interface ItemDetail extends ItemBrief {
   line_name: string;
   sentence: string;
+  /** The state in plain words, for the top of the page: `It is waiting for you.` */
+  headline: string;
+  /** What that means, and what is needed now or happens next. */
+  means: string;
+  /** What is left for a person, or what happens by itself. Null when nothing is. */
+  after: string | null;
+  /** The try it is of. Null: it is the line's own work. */
+  try_id: string | null;
   source: { kind: SourceKind; text: string; url: string | null };
   stations: ItemStation[];
   question: Question | null;
@@ -759,8 +777,76 @@ export interface StationDetail {
   };
 }
 
+/** How a piece of work ended. `going`: it has not. */
+export type WorkEnded = "going" | "finished" | "stopped" | "failed" | "cancelled";
+
+/** One piece of work: an issue a line worked on, for real or in a try. */
+export interface WorkRow {
+  item: ItemBrief;
+  line_name: string;
+  ended: WorkEnded;
+  result: "working" | "waiting" | "pull_request" | "done" | "stopped" | "failed" | "cancelled";
+  /** `Opened pull request #501`, `Stopped at Triage`, `A try: it worked. Nothing was opened.` */
+  words: string;
+  /** Why it was stopped or failed. Other people's text. */
+  why: string | null;
+  pull: { number: number | null; url: string; word: string; fate: Fate } | null;
+  /** The try it is of. Null: it is the line's own work. */
+  try_id: string | null;
+  /** When it ended, or when it began while it has not. */
+  at: string;
+}
+
+/** `GET /api/work` */
+export interface WorkResponse extends Page<WorkRow> {
+  /** How many fit what was asked for. */
+  total: number;
+  /** How many pieces of work Genba holds in all. */
+  everything: number;
+  /** The lines, to filter by. */
+  lines: { id: string; name: string }[];
+  /** Why the list is empty, in one sentence. Null: it is not. */
+  empty: string | null;
+}
+
+/** A try, as a list shows it. */
+export interface TryRow {
+  id: string;
+  line: string;
+  line_name: string;
+  at: string;
+  /** `Tried on 3 issues: 2 of 3 worked.` */
+  said: string;
+  running: boolean;
+  worked: number;
+  issues: number;
+}
+
+/** `GET /api/tries` */
+export interface TriesResponse {
+  tries: TryRow[];
+}
+
+/** What a line's page says first: its state, what that means, and the one thing to do. */
+export interface LineNow {
+  headline: string;
+  means: string;
+  /** Null: nothing is needed, and `means` says what happens by itself. */
+  action: PathAction | null;
+  second: PathAction | null;
+}
+
 /** `GET /api/lines/:line` */
 export interface LineDetail extends FloorLine {
+  now: LineNow;
+  /** What starts it, in one sentence. */
+  starts: string;
+  /** Its tries, newest first. A few. */
+  tries: TryRow[];
+  /** How many tries Genba keeps of it. */
+  tried: number;
+  /** The newest of its own work. A few. */
+  recent: WorkRow[];
   /** The line as its file says it. Null when the file has problems. */
   definition: Line | null;
   /** What happened to the line itself, newest first. Only Genba keeps this. */
@@ -947,18 +1033,42 @@ export interface TryStarted {
   sentence: string;
 }
 
+/** One step of the line, for one issue of a try. */
+export interface TryStep {
+  id: string;
+  name: string;
+  kind: StationKind;
+  state: StationRunState;
+  /** Seconds Sensei worked on it, once it is done. */
+  seconds: number | null;
+  /** The state in a word or three: `done`, `working`, `not asked in a try`. */
+  words: string;
+}
+
 export interface TryItem {
   number: number;
-  /** The item to open for the whole journey. */
+  /** The item to open for the whole story. */
   item_id: string | null;
   ref: string;
   title: string | null;
-  result: "working" | "would_open" | "stopped" | "failed";
+  result: "working" | "would_open" | "stopped" | "failed" | "cancelled";
   sentence: string;
   station: string | null;
   change: Change | null;
-  /** The first thing it checked, such as "214 tests pass". */
+  /** The proof from the step that made the change, such as "214 tests pass". From the last step that gave any when none made a change. */
   checked: string | null;
+  /** What Sensei says of a check that does not prove the change: the tests that were there pass, and nothing checks the new code. Null when the check proves it, or there is none. */
+  unproven: string | null;
+  /** While it works: what the step it is at says it is doing. Null when the step has not said. */
+  doing: string | null;
+  /** While it works: when the step it is at began, to count from. */
+  step_since: string | null;
+  /** The steps of the line for this issue, in order. Empty until Genba has read them. */
+  steps: TryStep[];
+  /** What Sensei did, in the words of the step that made the change. Other people's text, cut short. */
+  did: string | null;
+  /** Why it was stopped or failed. Other people's text, cut short. */
+  why: string | null;
 }
 
 /** `GET /api/tries/:id` */
@@ -972,11 +1082,182 @@ export interface TryView {
   cost_usd: number;
   seconds: number;
   source: LineSource;
-  stations: FloorStation[];
+  /** The stations as a try sees them: `on` counts the tried issues at each, `got_through` those that passed it, and `said` says it in words. */
+  stations: (FloorStation & { said: string; got_through: number })[];
   items: TryItem[];
   summary: string;
   /** What an item costs from here on. */
   from_here: string;
+  /** The state in one sentence: `It worked on 3 of 3 issues.` */
+  headline: string;
+  /** What that means, in one sentence. */
+  means: string;
+  /** What a try does not do, said once it has ended: nothing changed on GitHub. Null while it runs. */
+  did_not: string | null;
+  /** How long an issue of this line usually takes, when Genba has finished ones to go by. */
+  usual: string | null;
+  /** The one thing to do next, with what it does. Null while it runs. */
+  next: PathAction | null;
+  /** Whether the line is on by now. */
+  line_on: boolean;
+}
+
+// ---------------------------------------------------------------- the path, and home
+
+/** Where a link leads. The page makes the address. */
+export type GoTo =
+  | { page: "setup"; line: string | null }
+  | { page: "try"; id: string }
+  | { page: "item"; id: string }
+  /** A line's own page. `tab`: its file (`rules`), what it may do (`may`) or its issues (`history`). Left out: the page itself. */
+  | { page: "line"; id: string; tab?: "rules" | "may" | "history" }
+  | { page: "needs_you"; at: string | null }
+  /** The list of lines. */
+  | { page: "lines" }
+  /** Everything that ran. With a line, only its work. */
+  | { page: "work"; line?: string }
+  | { page: "url"; url: string };
+
+/** The one thing to do next. */
+export interface PathAction {
+  /** The words on the button. */
+  label: string;
+  /** What pressing it does, in one sentence. */
+  does: string;
+  /** `turn_on`: the button opens the plan of turning the line on. `resume`: it starts a line that is paused again. `go`: it leads to `to`. */
+  do: "go" | "turn_on" | "resume";
+  to: GoTo;
+  /** The level a person needs for it. Null: anyone who can see. */
+  needs: "answer" | "change" | null;
+}
+
+export type PathStepId = "make" | "try" | "turn_on" | "give" | "decide" | "result";
+
+export interface PathStep {
+  id: PathStepId;
+  /** `Try it`, `Turn it on`. */
+  name: string;
+  state: "done" | "now" | "ahead" | "skipped";
+  /** What came of a step that is done: `Tried on 3 issues: 3 of 3 worked.` */
+  said: string | null;
+  /** Where its result is. */
+  to: GoTo | null;
+}
+
+/** Where a line is on the way from being made to its first pull request. */
+export type PathAt =
+  | "no_line"
+  | "problems"
+  /** Sensei has a line of this name that this Genba did not send. Nothing is done to it from here until it is taken over. */
+  | "elsewhere"
+  | "made"
+  | "trying"
+  | "tried"
+  | "tried_none"
+  | "on"
+  | "held"
+  | "working"
+  | "waiting"
+  | "waiting_other"
+  | "stopped"
+  | "done";
+
+export interface PathView {
+  /** Null when there is no line yet. */
+  line: string | null;
+  line_name: string | null;
+  at: PathAt;
+  /** The state in one sentence. */
+  headline: string;
+  /** What it means, and what happens by itself when there is nothing to do. */
+  means: string;
+  /** The one thing to do. Null: nothing, and `means` says what happens by itself. */
+  action: PathAction | null;
+  /** A second, smaller way on. */
+  second: PathAction | null;
+  steps: PathStep[];
+  /** One short line for the strip under the top bar: `Next: turn on Issues to pull requests.` */
+  next: string;
+  /** The issue the path is about now, when there is one. */
+  item: HomeWork | null;
+  /** The first pull request, once it is open. */
+  pull: { number: number | null; url: string; word: string } | null;
+  /** Once the path is complete: how to use the line from now on. */
+  after: string[];
+  /** Names this place on the path, so a browser can remember that a person hid it. */
+  key: string;
+}
+
+/** A line in setup that is not the one the path is about. */
+export interface PathRow {
+  line: string;
+  line_name: string;
+  next: string;
+  to: GoTo;
+}
+
+/** `GET /api/path` */
+export interface PathResponse {
+  /** Null: no line is in setup. */
+  path: PathView | null;
+  others: PathRow[];
+  /** Lines in setup that are not listed. */
+  more: number;
+}
+
+/** An issue that is being worked on. */
+export interface HomeWork {
+  item: ItemBrief;
+  line_name: string;
+  /** The name of the step it is at. */
+  step: string | null;
+  /** What that step says it is doing. Other people's text. */
+  doing: string | null;
+  /** When that step began, to count from. */
+  since: string | null;
+  /** The try it is of. Null: it is the line's own work. */
+  try_id: string | null;
+  /** In one sentence: `Build is working on it.` */
+  sentence: string;
+}
+
+/** Something that ended. */
+export interface HomeDid {
+  item: ItemBrief;
+  line_name: string;
+  result: "pull_request" | "done" | "stopped" | "failed" | "cancelled";
+  /** `Opened pull request #501`, `Stopped at Triage`. */
+  words: string;
+  /** Why it was stopped or failed. Other people's text. */
+  why: string | null;
+  pull: { number: number | null; url: string; word: string; fate: Fate } | null;
+  try_id: string | null;
+  at: string | null;
+}
+
+/** `GET /api/home` */
+export interface HomeResponse extends PathResponse {
+  /** How many lines there are. */
+  lines: number;
+  needs: {
+    for_you: number;
+    for_others: number;
+    /** The first few, what waits longest first. */
+    items: Need[];
+    /** When nothing waits for you: what happens by itself. */
+    idle: string;
+  };
+  working: {
+    items: HomeWork[];
+    more: number;
+    /** When nothing is being worked on: what starts the next issue. */
+    idle: string;
+  };
+  did: {
+    items: HomeDid[];
+    /** When nothing ended yet: what will be listed here. */
+    idle: string;
+  };
 }
 
 /** `POST /api/stop-all` */
@@ -1120,6 +1401,11 @@ export interface NumbersResponse {
   };
   /** What the numbers are built from, said plainly. */
   built_from: { items: number; sentence: string };
+  /** Set when there is nothing to count: why, and what fills the page. */
+  /** `line`: the one line the action is about, when it is about one. */
+  empty: { headline: string; means: string; action: PathAction | null; line?: { id: string; name: string } } | null;
+  /** Tries are not counted. How many were run, a sentence that says so, and the newest few to open. */
+  tries: { count: number; sentence: string; newest: TryRow[] };
 }
 
 // ---------------------------------------------------------------- sources
@@ -1150,6 +1436,8 @@ export interface SourcesResponse {
 /** `GET /api/sources/:id/shape` */
 export interface SourceShape {
   labels: { name: string; color: string | null }[];
+  /** The labels of this repository that already start a line on Sensei, with the name of what each starts. Sensei keeps a label to one. */
+  starts: { label: string; by: string }[];
   columns: string[];
   assignees: string[];
 }

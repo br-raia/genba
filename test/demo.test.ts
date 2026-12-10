@@ -53,7 +53,7 @@ describe("the demo", () => {
 
     expect(bugs).toMatchObject({ id: "bugs-reproduced-first", state: "flowing", out_today: 5, week: [1, 2, 4, 3, 4, 5, 5], source: { label: "bug" } });
     expect(checks).toMatchObject({ id: "fix-failing-checks", state: "stopped", paused: { by: "itself" }, week: [3, 4, 2, 3, 1, 0, 0] });
-    expect(checks.sentence).toBe("This line stopped itself: Fix failed the same way three times. Look at the last item, then resume the line.");
+    expect(checks.sentence).toBe("This line stopped itself: Fix failed the same way three times. Look at the last issue, then resume the line.");
     expect(checks.stations.map((station) => station.name)).toEqual(["Read it", "Fix", "Review"]);
 
     // The fourth may merge: it has no person station, and what waits on it is a merge to allow.

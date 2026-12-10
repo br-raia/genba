@@ -25,6 +25,8 @@ export type PolicyValue = boolean | number | string;
 export interface StepPolicy {
   draft?: PolicyValue;
   closes?: PolicyValue;
+  /** The title of the pull request and its commit: text, or an expression. Only on a Sensei that has the key. */
+  title?: string;
   /** Text only: a branch's name, or an expression. */
   branch?: string;
   pr?: PolicyValue;
