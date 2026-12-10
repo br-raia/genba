@@ -1,6 +1,6 @@
 ---
 name: Genba on Sensei
-overview: "Genba is an open-source control room for standing lines of work on Sensei. A line takes work in (a labelled issue, a failed check, a Monday morning), passes it through checked stations, asks a person only where it must, and puts out pull requests. A person runs Genba on their own machine with nothing but a Sensei sign-in, or a team runs it on a server. The pressure test changed one thing above all: Genba does not run the lines, Sensei does. Genba writes them, shows the floor, collects what needs a person, and keeps the numbers. Nothing is built yet; this is the plan and its mock screens."
+overview: "Genba is an open-source control room for a software factory that a swarm of coding agents works in, on Sensei. The factory has lines. A line takes work in (a labelled issue, a failed check, a Monday morning), passes it through checked stations, asks a person only where it must, and puts out pull requests. A person runs Genba on their own machine with nothing but a Sensei sign-in, or a team runs it on a server. The pressure test changed one thing above all: Genba does not run the lines, Sensei does. Genba writes them, shows the floor, collects what needs a person, and keeps the numbers. Nothing is built yet; this is the plan and its mock screens."
 todos:
   - id: decide
     content: "Owner decided on 4 Dec: Sensei runs the lines and Genba is the control room; the Sensei additions may be planned after Stage 0. The picture-first screens are agreed and all nine are drawn. Sources has its own plan : GitHub Issues first, then Linear, Jira later. The repository is `br-raia/genba` (his own GitHub account, private until he says otherwise). Telemetry is decided too: usage events, on by default, described in docs/telemetry.md"
@@ -24,7 +24,7 @@ todos:
 
 # Genba on Sensei
 
-Genba (現場) is the place where the work is really done, and where a manager goes to see it. That is what this is: the floor of standing lines that run on Sensei, and the one place to see them.
+Genba (現場) is the place where the work is really done, and where a manager goes to see it. That is what this is: the floor of a software factory that a swarm of coding agents works in, on Sensei, and the one place to see it.
 
 **The words here.** This plan was written before the pages changed their words. What it calls an item is an issue a line works on, a station is a step of a line, and the floor is Home. The API and a line's file keep the older names. `docs/first-use.md` has the old words beside the new.
 
@@ -66,9 +66,9 @@ A limit that a sleeping laptop enforces is not a limit. Every limit in dollars m
 
 Factory starts from a marketplace of prompts. Genba starts from what is already waiting in the person's repositories ("14 open issues are labelled bug"), and runs a line on the last few of them without opening anything, for a price shown first. That is the moment a person sees what a line does, on their own code, before turning anything on.
 
-**6. The pitch is narrower and stronger.**
+**6. The pitch.**
 
-Not "a software factory". It is: **lines where every station is checked and priced, that keep working when you close the lid, in a tool you own.**
+A software factory that a swarm of coding agents works in: **lines where every station is checked and priced, that keep working when you close the lid, in a tool you own.** This point first said that Genba is not "a software factory". The owner decided otherwise on 10 Dec (Decided, 9).
 
 ## Against Factory
 
@@ -356,6 +356,7 @@ The label that starts a line is `genba`. The command is `genba`.
 6. **The shape (4 Dec).** Sensei runs the lines as a saved agent with steps. Genba is the control room.
 7. **Sensei additions (4 Dec).** May be planned once Stage 0 says which are needed. A plan only: nothing is built without the owner's word.
 8. **Direction of the pages (4 Dec, owner's note).** Picture first, fewer words and numbers, tabs, a factory you can click into. Work starts from Jira, Linear or GitHub Issues in a few clicks.
+9. **What Genba is (10 Dec).** A control room for a software factory that a swarm of coding agents works in. Each step of a line is worked by an agent of its own, and issues do not wait for each other. The README opens with it.
 
 For you to decide now:
 
