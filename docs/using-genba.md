@@ -24,7 +24,7 @@ The demo shows four made-up lines at work. It needs no account and nothing leave
 
 Genba has no accounts of its own. You sign in to it with your Sensei account, and what the agents do is charged to that account's credit.
 
-Make the account at [sensei.sense-lab.ai/signup](https://sensei.sense-lab.ai/signup), with Google, GitHub, or an email address and a password. The first time, Sensei asks for your name and the tools you use, and shows its Terms.
+Make the account at [sensei.sense-lab.ai/signup](https://sensei.sense-lab.ai/signup), with Google, GitHub, or an email address and a password.
 
 ![Sensei's page to create an account: Google, GitHub, or an email address and a password](pictures/guide-sensei-create-account.png)
 
@@ -33,11 +33,11 @@ Make the account at [sensei.sense-lab.ai/signup](https://sensei.sense-lab.ai/sig
 Sensei has to be let in to a repository before a line can read its issues or open a pull request there. You do this once for each repository, on Sensei:
 
 1. Open [sensei.sense-lab.ai/sensei/runs](https://sensei.sense-lab.ai/sensei/runs) and press Connections.
-2. Under Repositories, add one, and choose GitHub through Sensei's App.
-3. GitHub asks which owner and which repositories the App may reach. Choose yours.
-4. Back on Sensei, pick the repository from the list.
+2. Under Repositories, press Add, and continue to GitHub.
+3. On GitHub, choose the owner and the repositories that Sensei's App may reach. You come back to Sensei.
+4. On Sensei, pick the repository from the list of the ones you can push to.
 
-Connect it through the App. A repository that is connected with a token can be read and pushed to, but nothing can start from its issues, and Genba shows it greyed out.
+Connect it through the App. A repository that is connected with a token can be read and pushed to, but nothing can start from its issues, so Genba lists it and does not let you choose it.
 
 A line starts when an issue gets a label, and Genba cannot make a label. Make one on GitHub now, under Issues, then Labels. This page uses `genba`.
 
@@ -63,7 +63,7 @@ With the `sensei` command. Install it once:
 curl -fsSL https://runs.sense-lab.ai/install.sh | sh
 ```
 
-`uv tool install senselab-sensei` and `pipx install senselab-sensei` install the same command. Then run `sensei login` in another terminal on the same machine. Sensei opens in your browser. Sign in there and press Connect. Back in Genba, press "I did. Look again".
+`uv tool install senselab-sensei` and `pipx install senselab-sensei` install the same command. Then run `sensei login` in another terminal on the same machine. Sensei opens in your browser. Sign in there and press Connect. The first time, it asks for your name and the tools you use, and shows its Terms. Back in Genba, press "I did. Look again".
 
 With a key. On Sensei, open [Keys](https://sensei.sense-lab.ai/sensei/keys) and create one. Paste it under "A Sensei key" and press "Save the key". Genba saves it where the `sensei` command keeps its key, in `~/.config/sensei/config.json`, and never shows it again.
 
@@ -139,7 +139,7 @@ After "Open it" the page links to the pull request. Reading it and merging it on
 
 - Needs you lists everything that waits for a person, from every line.
 - Work lists everything the lines worked on. Numbers counts what they finished, what it cost, and what became of the pull requests.
-- Settings has the limits: how many issues a line works on at once, and what it may spend on one issue, in a day and in a month.
+- Settings lists the limits of each line: how many issues it works on at once, and what it may spend on one issue, in a day and in a month. Open a line to change them.
 - "Stop all lines" in the top bar pauses every line.
 - A second line is made the same way, from "New line" on Home. [sentence.md](sentence.md) says how to draft one from a sentence.
 - [The README](../README.md) has the commands, a line's file, and what a line may do. [merging.md](merging.md) is about lines that may offer a merge.
@@ -147,8 +147,8 @@ After "Open it" the page links to the pull request. Reading it and merging it on
 
 ## If something is not as this page says
 
-- The repository is not listed in step 5, or is greyed out. It is not connected to Sensei, or it is connected with a token. Go back to step 3.
-- An issue in the list cannot be ticked. Sensei starts only on an issue whose author can push to the repository.
+- The repository is not listed in step 5, or cannot be chosen. It is not connected to Sensei, or it is connected with a token. Go back to step 3.
+- An issue in the list cannot be ticked. The list says why beside it. Sensei starts only on an issue whose author can push to the repository, and not on one it already works on.
 - The label on an issue starts nothing. Check that the line is on, that the repository has the label, and that it is the label the line names.
 - Genba says Sensei refused the key. Sign in again, with either way of step 4.
 - Sensei says your role can read runs but not start them. Ask an admin of the account for the developer role.
