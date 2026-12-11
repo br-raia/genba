@@ -6,6 +6,8 @@ Genba is an open-source control room for a software factory that a swarm of codi
 
 Sensei runs the agents. Genba is where you write the lines, see what every agent is doing, answer what waits for a person, and keep the numbers.
 
+New here? [docs/using-genba.md](docs/using-genba.md) goes from nothing to a first pull request, with a picture of each step: the demo, an account on Sensei, a connected repository, signing in, and a first line.
+
 ## A software factory, worked by a swarm of agents
 
 The words are a factory's, and each means something exact here.
@@ -60,6 +62,8 @@ npx @senselab-ai/genba --demo
 ```
 
 `--demo` shows four made-up lines. It needs no Sensei key and nothing leaves your machine. `--demo=many` shows seventeen lines. `--demo=first` shows the first run: signing in, starting a line, trying it on a few issues and turning it on. `--demo=team` shows Genba on a server, with made-up people to sign in as.
+
+Your own work needs an account on Sensei, which you make at [sensei.sense-lab.ai/signup](https://sensei.sense-lab.ai/signup), and a repository that is connected to it. [docs/using-genba.md](docs/using-genba.md) has every step.
 
 To run it on your own work, start it in a folder that holds your lines, without `--demo`:
 
