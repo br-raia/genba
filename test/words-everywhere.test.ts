@@ -153,7 +153,7 @@ describe("one word for one thing, everywhere", () => {
   });
 
   it("says no older word in the README or the docs a person reads", () => {
-    const docs = ["README.md", "docs/first-use.md", "docs/telemetry.md"];
+    const docs = ["README.md", "docs/first-use.md", "docs/telemetry.md", "docs/using-genba.md"];
     const old: string[] = [];
     for (const doc of docs) {
       let fenced = false;
